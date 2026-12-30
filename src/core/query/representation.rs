@@ -24,7 +24,12 @@ impl GroupCounts {
         if self.field == 0 || self.group_in_school == 0 {
             return None;
         }
-        Some(share(self.group_in_field, self.field) / share(self.group_in_school, self.school))
+        // One division of whole numbers: dividing twice can put an exact tie, like 4.125,
+        // just below it, and the tie then rounds down.
+        Some(share(
+            self.group_in_field * self.school,
+            self.field * self.group_in_school,
+        ))
     }
 
     /// Normalized percentage: 50 times the parity, so 50 means the two shares are equal. An
@@ -33,9 +38,21 @@ impl GroupCounts {
     pub(super) fn normalized_pct(self) -> Option<f64> {
         self.parity().map(|parity| round2(50.0 * parity))
     }
+
+    /// The parity as a representation ratio, 1.0 when the two shares are equal.
+    pub(super) fn representation_ratio(self) -> Option<f64> {
+        self.parity().map(round2)
+    }
+
+    /// Whether the field would have fewer than `cutoff` of the group's graduates if it had
+    /// the school's share of them. Compared in whole numbers, so the cutoff itself is exact.
+    pub(super) const fn expects_fewer_than(self, cutoff: i64) -> bool {
+        self.field * self.group_in_school < cutoff * self.school
+    }
 }
 
-/// `part` of `whole`, for counts of graduates, which are far below the 2^53 an `f64` holds.
+/// `part` of `whole`, for counts of graduates and products of two of them, which stay below
+/// the 2^53 an `f64` holds exactly: IPEDS counts about 6 million awards a year.
 #[allow(clippy::cast_precision_loss)]
 pub(super) fn share(part: i64, whole: i64) -> f64 {
     part as f64 / whole as f64
@@ -111,5 +128,36 @@ mod tests {
         ] {
             assert_eq!(group.normalized_pct(), None, "{name}");
         }
+    }
+
+    #[test]
+    fn a_ratio_is_the_parity_from_the_counts() {
+        for (name, group, expected) in [
+            (
+                "Colorado State 2025, URM",
+                counts(39, 276, 909, 5492),
+                Some(0.85),
+            ),
+            ("Duke 2025, URM", counts(45, 238, 437, 2258), Some(0.98)),
+            ("a tie, 4.125, rounds up", counts(2, 3, 80, 495), Some(4.13)),
+            (
+                "none of the group at the school",
+                counts(0, 6, 0, 100),
+                None,
+            ),
+        ] {
+            assert_eq!(group.representation_ratio(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn small_fields_are_judged_by_the_graduates_expected_not_the_ones_there() {
+        // 276 * 909 / 5492 is 45.7 expected; 4 * 38 / 220 is 0.7.
+        assert!(!counts(39, 276, 909, 5492).expects_fewer_than(10));
+        assert!(counts(2, 4, 38, 220).expects_fewer_than(10));
+        // Exactly the cutoff is not fewer, however many there are.
+        assert!(!counts(0, 100, 10, 100).expects_fewer_than(10));
+        assert!(counts(50, 100, 9, 100).expects_fewer_than(10));
+        assert!(!counts(0, 0, 0, 0).expects_fewer_than(0));
     }
 }

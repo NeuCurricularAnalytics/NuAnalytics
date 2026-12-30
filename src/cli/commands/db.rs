@@ -2012,6 +2012,8 @@ fn demographics_request(
         cip_codes: args.cip_codes.clone(),
         award_level: args.award_level,
         major_num: args.major_num,
+        urm_groups: args.urm_groups.clone(),
+        small_n_cutoff: args.small_n_cutoff,
         year: args.year,
         // `--raw` is the opt-out: both figures is the useful default, and the ratios are
         // what make counts comparable across schools of different sizes.
@@ -2474,6 +2476,8 @@ mod tests {
             year: None,
             award_level: None,
             major_num: None,
+            urm_groups: None,
+            small_n_cutoff: None,
             state: None,
             control: None,
             carnegie_class: None,
@@ -2644,7 +2648,12 @@ mod tests {
         a.state = Some("MA".into());
         a.cip = Some("11.".into());
         a.cip_codes = Some("11.0701".into());
+        (a.urm_groups, a.small_n_cutoff) = (Some("black".into()), Some(5));
         let r = demographics_request(&a);
+        assert_eq!(
+            (r.urm_groups.as_deref(), r.small_n_cutoff),
+            (Some("black"), Some(5))
+        );
         assert_eq!(
             (r.hbcu, r.tribal, r.include_representation),
             (Some(true), Some(true), Some(false)),

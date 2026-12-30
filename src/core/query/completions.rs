@@ -36,6 +36,7 @@ use std::ops::AddAssign;
 use std::sync::Arc;
 
 use super::catalog;
+use super::race::{Pooling, Race};
 use super::representation::{round2, share, GroupCounts};
 use super::sql::SqlError;
 use crate::core::database::models::DemographicRepresentation;
@@ -150,6 +151,18 @@ pub struct CompletionDemographicsRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_representation: Option<bool>,
+    /// The groups the pooled `URM` row adds up, comma-separated.
+    #[schemars(
+        description = "Groups the pooled URM row adds up, comma-separated: hispanic, black, american_indian, native_hawaiian (the default four), two_or_more, asian, white, nonresident_alien, unknown_race"
+    )]
+    #[serde(default)]
+    pub urm_groups: Option<String>,
+    /// Graduates expected at the school's rate, below which a `URM` row is `small_n`.
+    #[schemars(
+        description = "The URM row is marked small_n when the field would have fewer URM graduates than this at the school's rate (default 10)"
+    )]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_i64")]
+    pub small_n_cutoff: Option<i64>,
     /// `school` only: skip schools with fewer selected completions than this.
     #[schemars(description = "group_by=school only: skip schools with fewer selected completions")]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_i64")]
@@ -355,6 +368,14 @@ fn baseline_majors(req: &CompletionDemographicsRequest) -> Option<&'static str> 
     }
 }
 
+/// What the request's `URM` rows add up.
+///
+/// # Errors
+/// A message naming the groups that do not exist.
+pub(super) fn pooling(req: &CompletionDemographicsRequest) -> Result<Pooling, String> {
+    Pooling::of(req.urm_groups.as_deref(), req.small_n_cutoff)
+}
+
 /// Whether the request asks for representation ratios, and so for a baseline.
 fn wants_baseline(req: &CompletionDemographicsRequest) -> bool {
     req.include_representation.unwrap_or(true)
@@ -410,6 +431,9 @@ struct DemographicsResponse {
     institutions_matched: usize,
     /// See [`baseline_majors`].
     baseline_majors: Option<&'static str>,
+    /// The groups the `URM` row adds up.
+    urm_groups: Vec<&'static str>,
+    small_n_cutoff: i64,
     total_completions: i64,
     demographics: Vec<DemographicRepresentation>,
     /// Race × gender cross-tabulation — gender parity within each racial group
@@ -441,11 +465,16 @@ struct RowDemographic {
     group: String,
     count: i64,
     cip_pct: f64,
+    baseline_completions: Option<i64>,
     baseline_pct: Option<f64>,
     representation_ratio: Option<f64>,
-    /// As [`DemographicRepresentation::normalized_pct`].
+    // The rest as in [`DemographicRepresentation`].
     #[serde(skip_serializing_if = "Option::is_none")]
     normalized_pct: Option<f64>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pooled: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    small_n: Option<bool>,
 }
 
 #[derive(Debug, Serialize)]
@@ -470,6 +499,9 @@ struct InstitutionCompletionsResponse {
     cip_prefix: String,
     /// See [`baseline_majors`].
     baseline_majors: Option<&'static str>,
+    /// The groups the `URM` rows add up.
+    urm_groups: Vec<&'static str>,
+    small_n_cutoff: i64,
     total_rows: usize,
     note: &'static str,
     rows: Vec<CompletionRow>,
@@ -664,12 +696,21 @@ pub async fn execute(
     client: &DbClient,
     req: &CompletionDemographicsRequest,
 ) -> Result<Demographics, SqlError> {
+    let pooling = match pooling(req) {
+        Ok(pooling) => pooling,
+        Err(message) => {
+            return Ok(Demographics(Answer::Json(serde_json::json!({
+                "error": message,
+                "code": error_code::BAD_ARGUMENTS,
+            }))));
+        }
+    };
     let cip = CipSelection::of(req);
     match req.group_by.unwrap_or_default() {
         DemographicsGroupBy::Total => {
             let params = TotalParams::of(req, &cip);
             let env = catalog::run_one(client, &catalog::COMPLETIONS_TOTAL, &params).await?;
-            Ok(Demographics(total_response(env, req, cip.label)))
+            Ok(Demographics(total_response(env, req, cip.label, &pooling)))
         }
         DemographicsGroupBy::School => {
             let params = SchoolParams {
@@ -678,7 +719,9 @@ pub async fn execute(
                 limit: school_limit(req),
             };
             let env = catalog::run_one(client, &catalog::COMPLETIONS_BY_SCHOOL, &params).await?;
-            Ok(Demographics(schools_response(env, req, &cip.label)))
+            Ok(Demographics(schools_response(
+                env, req, &cip.label, &pooling,
+            )))
         }
         DemographicsGroupBy::Cip => {
             let Some(unitid) = req.unitid else {
@@ -698,7 +741,7 @@ pub async fn execute(
                 with_baseline: wants_baseline(req),
             };
             let env = catalog::run_one(client, &catalog::COMPLETIONS_BY_CIP, &params).await?;
-            Ok(Demographics(cip_response(env, req, cip.label)))
+            Ok(Demographics(cip_response(env, req, cip.label, &pooling)))
         }
     }
 }
@@ -734,6 +777,7 @@ fn total_response(
     env: TotalEnvelope,
     req: &CompletionDemographicsRequest,
     cip_label: String,
+    pooling: &Pooling,
 ) -> Answer {
     if env.institutions_matched == 0 {
         return Answer::Json(serde_json::json!({
@@ -768,8 +812,10 @@ fn total_response(
         },
         institutions_matched: env.institutions_matched,
         baseline_majors: baseline_majors(req),
+        urm_groups: pooling.labels(),
+        small_n_cutoff: pooling.small_n_cutoff,
         total_completions: env.counts.total,
-        demographics: build_demographics(&env.counts, baseline.as_ref()),
+        demographics: build_demographics(&env.counts, baseline.as_ref(), pooling),
         cross_tab: build_cross_tab(&env.counts, baseline.as_ref()),
     })
 }
@@ -778,6 +824,7 @@ fn schools_response(
     env: SchoolsEnvelope,
     req: &CompletionDemographicsRequest,
     cip_label: &str,
+    pooling: &Pooling,
 ) -> Answer {
     if env.institutions_matched == 0 {
         let suggestion = if req.unitid.is_some() {
@@ -804,7 +851,7 @@ fn schools_response(
                 carnegie_class: s.carnegie_class,
                 year,
                 total_completions: s.counts.total,
-                demographics: build_demographics(&s.counts, baseline.as_ref()),
+                demographics: build_demographics(&s.counts, baseline.as_ref(), pooling),
                 cross_tab: build_cross_tab(&s.counts, baseline.as_ref()),
             }
         })
@@ -814,6 +861,8 @@ fn schools_response(
         "count": schools.len(),
         "institutions_matched": env.institutions_matched,
         "baseline_majors": baseline_majors(req),
+        "urm_groups": pooling.labels(),
+        "small_n_cutoff": pooling.small_n_cutoff,
         "filters": {
             "unitid": req.unitid,
             "carnegie_class": req.carnegie_class,
@@ -835,6 +884,7 @@ fn cip_response(
     env: CipEnvelope,
     req: &CompletionDemographicsRequest,
     cip_label: String,
+    pooling: &Pooling,
 ) -> Answer {
     if env.rows.is_empty() {
         return Answer::Json(serde_json::json!({
@@ -859,7 +909,7 @@ fn cip_response(
     let rows: Vec<CompletionRow> = env
         .rows
         .into_iter()
-        .map(|row| build_completion_row(row, baseline.as_ref()))
+        .map(|row| build_completion_row(row, baseline.as_ref(), pooling))
         .collect();
     Answer::Cip(InstitutionCompletionsResponse {
         group_by: DemographicsGroupBy::Cip.as_str(),
@@ -869,6 +919,8 @@ fn cip_response(
         award_level: req.award_level,
         cip_prefix: cip_label,
         baseline_majors: baseline_majors(req),
+        urm_groups: pooling.labels(),
+        small_n_cutoff: pooling.small_n_cutoff,
         total_rows: rows.len(),
         note: cip_note(req),
         rows,
@@ -887,10 +939,14 @@ const fn cip_note(req: &CompletionDemographicsRequest) -> &'static str {
 }
 
 /// One CIP row with its demographic breakdown against the school baseline.
-fn build_completion_row(row: CipRow, school: Option<&DemographicCounts>) -> CompletionRow {
+fn build_completion_row(
+    row: CipRow,
+    school: Option<&DemographicCounts>,
+    pooling: &Pooling,
+) -> CompletionRow {
     CompletionRow {
         year: row.year,
-        demographics: build_row_demographics(&row.counts, school),
+        demographics: build_row_demographics(&row.counts, school, pooling),
         cip_code: row.cip_code,
         cip_title: row.cip_title,
         award_level: row.award_level,
@@ -903,16 +959,20 @@ fn build_completion_row(row: CipRow, school: Option<&DemographicCounts>) -> Comp
 fn build_row_demographics(
     row: &DemographicCounts,
     school: Option<&DemographicCounts>,
+    pooling: &Pooling,
 ) -> Vec<RowDemographic> {
-    compare_groups(row, school)
+    compare_groups(row, school, pooling)
         .into_iter()
         .map(|g| RowDemographic {
             group: g.label.to_string(),
             count: g.count,
             cip_pct: g.pct,
+            baseline_completions: g.baseline_count,
             baseline_pct: g.baseline_pct,
             representation_ratio: g.ratio,
             normalized_pct: g.normalized_pct,
+            pooled: g.pooled,
+            small_n: g.small_n,
         })
         .collect()
 }
@@ -928,76 +988,61 @@ struct Group {
     kind: GroupKind,
 }
 
-/// Whether a group is a gender or a race, which decides the fields its row has.
+/// Which fields a group's row has.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum GroupKind {
     Gender,
     Race,
+    Pooled,
 }
+
+/// The name of the row that adds up the underrepresented minority groups.
+const URM: &str = "URM";
 
 /// One racial/ethnic group's completions.
 struct RaceCounts {
-    label: &'static str,
+    race: Race,
     men: i64,
     women: i64,
 }
 
+impl RaceCounts {
+    const fn total(&self) -> i64 {
+        self.men + self.women
+    }
+}
+
 impl DemographicCounts {
-    /// The racial/ethnic groups IPEDS reports, in the order every answer lists them.
-    fn races(&self) -> [RaceCounts; 9] {
-        let race = |label, men, women| RaceCounts { label, men, women };
-        [
-            race("Hispanic/Latino", self.hispanic_men, self.hispanic_women),
-            race(
-                "Black or African American",
-                self.black_men,
-                self.black_women,
-            ),
-            race("Asian", self.asian_men, self.asian_women),
-            race("White", self.white_men, self.white_women),
-            race(
-                "American Indian/Alaska Native",
-                self.american_indian_men,
-                self.american_indian_women,
-            ),
-            race(
-                "Native Hawaiian/Pacific Islander",
-                self.native_hawaiian_men,
-                self.native_hawaiian_women,
-            ),
-            race(
-                "Two or More Races",
-                self.two_or_more_men,
-                self.two_or_more_women,
-            ),
-            race(
-                "Nonresident Alien",
-                self.nonresident_alien_men,
-                self.nonresident_alien_women,
-            ),
-            race(
-                "Unknown Race/Ethnicity",
-                self.unknown_race_men,
-                self.unknown_race_women,
-            ),
-        ]
+    /// One group's completions, from its own columns.
+    const fn race(&self, race: Race) -> RaceCounts {
+        let (men, women) = match race {
+            Race::Hispanic => (self.hispanic_men, self.hispanic_women),
+            Race::Black => (self.black_men, self.black_women),
+            Race::Asian => (self.asian_men, self.asian_women),
+            Race::White => (self.white_men, self.white_women),
+            Race::AmericanIndian => (self.american_indian_men, self.american_indian_women),
+            Race::NativeHawaiian => (self.native_hawaiian_men, self.native_hawaiian_women),
+            Race::TwoOrMore => (self.two_or_more_men, self.two_or_more_women),
+            Race::NonresidentAlien => (self.nonresident_alien_men, self.nonresident_alien_women),
+            Race::Unknown => (self.unknown_race_men, self.unknown_race_women),
+        };
+        RaceCounts { race, men, women }
     }
 
-    /// Women, men, then each racial/ethnic group: the rows of a demographics answer.
-    fn groups(&self) -> Vec<Group> {
-        [("Women", self.total_women), ("Men", self.total_men)]
-            .into_iter()
-            .map(|(label, count)| Group {
-                label,
-                count,
-                kind: GroupKind::Gender,
-            })
-            .chain(self.races().into_iter().map(|r| Group {
-                label: r.label,
-                count: r.men + r.women,
-                kind: GroupKind::Race,
-            }))
-            .collect()
+    /// Women, men, each racial/ethnic group, then the groups `pooling` adds up: the rows of
+    /// a demographics answer.
+    fn groups(&self, pooling: &Pooling) -> Vec<Group> {
+        let row = |label, count, kind| Group { label, count, kind };
+        let races = Race::ALL.map(|r| row(r.label(), self.race(r).total(), GroupKind::Race));
+        let pooled = pooling.groups.iter().map(|&r| self.race(r).total()).sum();
+        [
+            row("Women", self.total_women, GroupKind::Gender),
+            row("Men", self.total_men, GroupKind::Gender),
+        ]
+        .into_iter()
+        .chain(races)
+        .chain([row(URM, pooled, GroupKind::Pooled)])
+        .collect()
     }
 }
 
@@ -1010,16 +1055,19 @@ struct GroupComparison {
     baseline_pct: Option<f64>,
     ratio: Option<f64>,
     normalized_pct: Option<f64>,
+    pooled: bool,
+    small_n: Option<bool>,
 }
 
 /// Every group of `counts` ([`DemographicCounts::groups`]) compared with `baseline`.
 fn compare_groups(
     counts: &DemographicCounts,
     baseline: Option<&DemographicCounts>,
+    pooling: &Pooling,
 ) -> Vec<GroupComparison> {
-    let baseline_groups = baseline.map(DemographicCounts::groups);
+    let baseline_groups = baseline.map(|b| b.groups(pooling));
     counts
-        .groups()
+        .groups(pooling)
         .into_iter()
         .enumerate()
         .map(|(i, Group { label, count, kind })| {
@@ -1032,17 +1080,28 @@ fn compare_groups(
             });
             let share = pct(count, counts.total);
             let baseline_pct = raw.map(|r| pct(r.group_in_school, r.school));
-            GroupComparison {
+            let mut row = GroupComparison {
                 label,
                 count,
                 pct: share,
                 baseline_count: raw.map(|r| r.group_in_school),
                 baseline_pct,
                 ratio: baseline_pct.and_then(|bp| representation_ratio(share, bp)),
-                normalized_pct: raw
-                    .filter(|_| kind == GroupKind::Gender)
-                    .and_then(GroupCounts::normalized_pct),
+                normalized_pct: None,
+                pooled: kind == GroupKind::Pooled,
+                small_n: None,
+            };
+            match (kind, raw) {
+                (GroupKind::Gender, Some(raw)) => row.normalized_pct = raw.normalized_pct(),
+                (GroupKind::Pooled, Some(raw)) => {
+                    // From the counts. The other rows keep the ratio of their rounded
+                    // percentages: changing it would move answers people have saved.
+                    row.ratio = raw.representation_ratio();
+                    row.small_n = Some(raw.expects_fewer_than(pooling.small_n_cutoff));
+                }
+                (GroupKind::Race, _) | (_, None) => {}
             }
+            row
         })
         .collect()
 }
@@ -1054,18 +1113,18 @@ fn compare_groups(
 /// - `women/men_pct_of_total` — each gender-race cell as share of all selected completions
 /// - `women/men_representation_ratio` — cell vs the baseline (none without one)
 fn build_cross_tab(c: &DemographicCounts, inst: Option<&DemographicCounts>) -> Vec<CrossTabRow> {
-    c.races()
+    Race::ALL
         .into_iter()
-        .enumerate()
-        .map(|(i, race)| {
+        .map(|race| {
+            let race = c.race(race);
             let women_pct_of_total = pct(race.women, c.total);
             let men_pct_of_total = pct(race.men, c.total);
             let ratio = |share: f64, count: fn(&RaceCounts) -> i64| {
                 let inst = inst?;
-                representation_ratio(share, pct(count(&inst.races()[i]), inst.total))
+                representation_ratio(share, pct(count(&inst.race(race.race)), inst.total))
             };
             CrossTabRow {
-                group: race.label,
+                group: race.race.label(),
                 women_count: race.women,
                 men_count: race.men,
                 women_pct_within_group: pct(race.women, race.women + race.men),
@@ -1096,8 +1155,9 @@ fn representation_ratio(comp_pct: f64, baseline_pct: f64) -> Option<f64> {
 fn build_demographics(
     c: &DemographicCounts,
     baseline: Option<&DemographicCounts>,
+    pooling: &Pooling,
 ) -> Vec<DemographicRepresentation> {
-    compare_groups(c, baseline)
+    compare_groups(c, baseline, pooling)
         .into_iter()
         .map(|g| DemographicRepresentation {
             group: g.label.to_string(),
@@ -1109,6 +1169,8 @@ fn build_demographics(
             baseline_pct: g.baseline_pct,
             representation_ratio: g.ratio,
             normalized_pct: g.normalized_pct,
+            pooled: g.pooled,
+            small_n: g.small_n,
         })
         .collect()
 }
@@ -1162,6 +1224,10 @@ mod tests {
             major_num: Some(1),
             counts: c,
         }
+    }
+
+    fn urm() -> Pooling {
+        Pooling::of(None, None).expect("the default groups exist")
     }
 
     fn request(group_by: DemographicsGroupBy) -> CompletionDemographicsRequest {
@@ -1401,6 +1467,7 @@ mod tests {
             env,
             &request(DemographicsGroupBy::Total),
             "11.".into(),
+            &urm(),
         )));
         let at = |key: &str| text.find(&format!("\"{key}\"")).expect(key);
         assert!(
@@ -1424,6 +1491,7 @@ mod tests {
             env,
             &request(DemographicsGroupBy::Total),
             "11.".into(),
+            &urm(),
         ));
         assert_eq!(out["group_by"], "total");
         assert_eq!(out["institutions_matched"], 3);
@@ -1435,15 +1503,42 @@ mod tests {
         assert_eq!(women["representation_ratio"], 1.0);
     }
 
+    /// Colorado State's bachelor's first majors in 2025, in computing (CIP 11.0101 and
+    /// 11.0701) and in every field. Each group's graduates are all in its men column: only
+    /// the sums are read here.
+    fn colorado_state_2025() -> (DemographicCounts, DemographicCounts) {
+        let field = DemographicCounts {
+            total: 276,
+            total_men: 232,
+            total_women: 44,
+            hispanic_men: 35,
+            black_men: 4,
+            two_or_more_men: 10,
+            ..Default::default()
+        };
+        let school = DemographicCounts {
+            total: 5492,
+            total_men: 2423,
+            total_women: 3069,
+            hispanic_men: 784,
+            black_men: 94,
+            american_indian_men: 22,
+            native_hawaiian_men: 9,
+            two_or_more_men: 258,
+            ..Default::default()
+        };
+        (field, school)
+    }
+
     /// Answer `req` at every grouping from a stub that has one school, and return what each
     /// query was sent beside what the caller gets.
     async fn ask_every_grouping(
         req: &CompletionDemographicsRequest,
     ) -> Vec<(serde_json::Value, serde_json::Value)> {
-        // Colorado State's bachelor's first majors in 2025: computing, and every field.
-        let field = serde_json::to_value(counts(276, 232, 44)).unwrap();
+        let (field, school) = colorado_state_2025();
+        let field = serde_json::to_value(field).unwrap();
         // The queries return a null baseline unless asked for one.
-        let school = wants_baseline(req).then(|| counts(5492, 2423, 3069));
+        let school = wants_baseline(req).then_some(school);
         let school = serde_json::to_value(school).unwrap();
         let mut row = field.clone();
         row["cip_code"] = "11.0701".into();
@@ -1466,6 +1561,8 @@ mod tests {
                 unitid: Some(1),
                 major_num: req.major_num,
                 include_representation: req.include_representation,
+                urm_groups: req.urm_groups.clone(),
+                small_n_cutoff: req.small_n_cutoff,
                 ..Default::default()
             };
             let answer = execute(&backend.client, &req).await.expect("answered");
@@ -1522,6 +1619,112 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn every_grouping_ends_with_one_pooled_urm_row() {
+        // 39 of 276 against 909 of 5,492: 14.13% and 16.55%, a ratio of 0.854. Averaging the
+        // four groups' own ratios would give 0.43.
+        for (_, answer) in ask_every_grouping(&CompletionDemographicsRequest::default()).await {
+            let rows = group_rows(&answer);
+            let (urm, others) = rows.split_last().unwrap();
+            assert_eq!(
+                (urm["group"].as_str(), urm["pooled"].as_bool()),
+                (Some("URM"), Some(true))
+            );
+            assert!(
+                others.iter().all(|row| row.get("pooled").is_none()),
+                "{answer}"
+            );
+            let graduates = urm.get("completions").or_else(|| urm.get("count"));
+            assert_eq!(graduates, Some(&39.into()), "{urm}");
+            assert_eq!(urm["baseline_completions"], 909, "{urm}");
+            assert_eq!(urm["baseline_pct"], 16.55, "{urm}");
+            assert_eq!(urm["representation_ratio"], 0.85, "{urm}");
+            assert_eq!(urm["small_n"], false, "46 URM graduates expected: {urm}");
+            assert_eq!(urm.get("normalized_pct"), None, "{urm}");
+            assert_eq!(
+                answer["urm_groups"],
+                serde_json::json!([
+                    "Hispanic/Latino",
+                    "Black or African American",
+                    "American Indian/Alaska Native",
+                    "Native Hawaiian/Pacific Islander"
+                ])
+            );
+            assert_eq!(answer["small_n_cutoff"], 10);
+        }
+    }
+
+    #[tokio::test]
+    async fn the_groups_pooled_and_the_small_n_cutoff_can_be_chosen() {
+        // The school's rate gives 276 * 909 / 5492 = 45.7 expected URM graduates.
+        for (cutoff, small) in [(45, false), (46, true)] {
+            let req = CompletionDemographicsRequest {
+                small_n_cutoff: Some(cutoff),
+                ..Default::default()
+            };
+            for (_, answer) in ask_every_grouping(&req).await {
+                assert_eq!(
+                    group_rows(&answer).last().unwrap()["small_n"],
+                    small,
+                    "{answer}"
+                );
+                assert_eq!(answer["small_n_cutoff"], cutoff, "{answer}");
+            }
+        }
+        // With Two or More Races: 49 of 276 against 1,167 of 5,492 is 0.836.
+        let req = CompletionDemographicsRequest {
+            urm_groups: Some("hispanic,black,american_indian,native_hawaiian,two_or_more".into()),
+            ..Default::default()
+        };
+        for (_, answer) in ask_every_grouping(&req).await {
+            assert_eq!(
+                group_rows(&answer).last().unwrap()["representation_ratio"],
+                0.84
+            );
+            assert_eq!(answer["urm_groups"][4], "Two or More Races", "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_urm_row_without_a_baseline_has_its_counts_only() {
+        let req = CompletionDemographicsRequest {
+            include_representation: Some(false),
+            ..Default::default()
+        };
+        for (_, answer) in ask_every_grouping(&req).await {
+            let urm = group_rows(&answer).last().unwrap();
+            assert_eq!(urm["pooled"], true, "{urm}");
+            assert_eq!(
+                urm["representation_ratio"],
+                serde_json::Value::Null,
+                "{urm}"
+            );
+            assert_eq!(urm.get("small_n"), None, "{urm}");
+        }
+    }
+
+    #[tokio::test]
+    async fn an_unknown_urm_group_is_refused_before_any_query() {
+        for (group_by, degree_id) in [
+            (Some(DemographicsGroupBy::Total), None),
+            (Some(DemographicsGroupBy::School), None),
+            (Some(DemographicsGroupBy::Cip), None),
+            (None, Some("cs".to_string())),
+        ] {
+            let req = CompletionDemographicsRequest {
+                group_by,
+                degree_id,
+                unitid: Some(1),
+                urm_groups: Some("latinx".into()),
+                ..Default::default()
+            };
+            let v: serde_json::Value =
+                serde_json::from_str(&execute_json(&offline(), req).await).expect("json");
+            assert_eq!(v["code"], error_code::BAD_ARGUMENTS, "{v}");
+            assert!(v["error"].as_str().unwrap().contains("latinx"), "{v}");
+        }
+    }
+
+    #[tokio::test]
     async fn counts_without_a_baseline_name_no_baseline_majors() {
         let req = CompletionDemographicsRequest {
             major_num: Some(1),
@@ -1571,6 +1774,7 @@ mod tests {
             none_matched,
             &request(DemographicsGroupBy::Total),
             String::new(),
+            &urm(),
         ));
         assert!(out["error"].as_str().unwrap().contains("No institutions"));
 
@@ -1584,6 +1788,7 @@ mod tests {
             no_rows,
             &request(DemographicsGroupBy::Total),
             "01.".into(),
+            &urm(),
         ));
         assert_eq!(out["total_rows"], 0);
         assert_eq!(out["institutions_checked"], 5);
@@ -1605,6 +1810,7 @@ mod tests {
             env,
             &request(DemographicsGroupBy::Total),
             String::new(),
+            &urm(),
         ));
         assert!(out["demographics"][0]["representation_ratio"].is_null());
     }
@@ -1628,6 +1834,7 @@ mod tests {
             env,
             &request(DemographicsGroupBy::School),
             "11.",
+            &urm(),
         ));
         assert_eq!(out["count"], 2);
         assert_eq!(out["institutions_matched"], 147);
@@ -1648,7 +1855,7 @@ mod tests {
         };
         let mut req = request(DemographicsGroupBy::School);
         req.unitid = Some(1);
-        let out = to_json(schools_response(env, &req, ""));
+        let out = to_json(schools_response(env, &req, "", &urm()));
         assert!(out["suggestion"].as_str().unwrap().contains("unitid"));
     }
 
@@ -1668,7 +1875,7 @@ mod tests {
         };
         let mut req = request(DemographicsGroupBy::Cip);
         req.cip_prefix = Some("11.".into());
-        let out = to_json(cip_response(env, &req, "11.".into()));
+        let out = to_json(cip_response(env, &req, "11.".into(), &urm()));
         assert_eq!(out["total_rows"], 2);
         assert_eq!(out["rows"][0]["cip_title"], "Computer Science");
         assert!(out["rows"][1]["cip_title"].is_null());
@@ -1700,6 +1907,7 @@ mod tests {
             env,
             &request(DemographicsGroupBy::Cip),
             "01.".into(),
+            &urm(),
         ));
         assert_eq!(out["total_rows"], 0);
         assert_eq!(out["nearby_cips_with_data"][0]["cip_code"], "11.0101");
@@ -1735,13 +1943,16 @@ mod tests {
     // ── build_row_demographics() / build_completion_row() ────────────────────
 
     #[test]
-    fn test_build_row_demographics_returns_11_groups() {
-        assert_eq!(build_row_demographics(&counts(100, 60, 40), None).len(), 11);
+    fn test_build_row_demographics_lists_11_groups_and_the_pooled_row() {
+        assert_eq!(
+            build_row_demographics(&counts(100, 60, 40), None, &urm()).len(),
+            12
+        );
     }
 
     #[test]
     fn test_build_row_demographics_gender_counts() {
-        let groups = build_row_demographics(&counts(100, 60, 40), None);
+        let groups = build_row_demographics(&counts(100, 60, 40), None, &urm());
         let women = groups.iter().find(|d| d.group == "Women").unwrap();
         let men = groups.iter().find(|d| d.group == "Men").unwrap();
         assert_eq!(women.count, 40);
@@ -1763,7 +1974,7 @@ mod tests {
             white_women: 85,
             ..Default::default()
         };
-        let groups = build_row_demographics(&row, None);
+        let groups = build_row_demographics(&row, None, &urm());
         let hispanic = groups
             .iter()
             .find(|d| d.group == "Hispanic/Latino")
@@ -1780,7 +1991,7 @@ mod tests {
             total_women: 120,
             ..Default::default()
         };
-        let groups = build_row_demographics(&counts(100, 40, 60), Some(&school));
+        let groups = build_row_demographics(&counts(100, 40, 60), Some(&school), &urm());
         let women = groups.iter().find(|d| d.group == "Women").unwrap();
         // women cip_pct=60%, baseline_pct=60% → ratio=1.0
         assert_float_opt_eq(women.baseline_pct, Some(60.0));
@@ -1798,6 +2009,7 @@ mod tests {
         let row = build_completion_row(
             cip_row("11.0101", Some("Computer Science"), counts(100, 60, 40)),
             Some(&school),
+            &urm(),
         );
         assert_eq!(row.cip_code, "11.0101");
         assert_eq!(row.cip_title.as_deref(), Some("Computer Science"));
@@ -2081,14 +2293,14 @@ mod tests {
     }
 
     #[test]
-    fn test_build_demographics_returns_11_groups() {
-        let result = build_demographics(&DemographicCounts::default(), None);
-        assert_eq!(result.len(), 11);
+    fn test_build_demographics_lists_11_groups_and_the_pooled_row() {
+        let result = build_demographics(&DemographicCounts::default(), None, &urm());
+        assert_eq!(result.len(), 12);
     }
 
     #[test]
     fn test_build_demographics_group_names() {
-        let result = build_demographics(&DemographicCounts::default(), None);
+        let result = build_demographics(&DemographicCounts::default(), None, &urm());
         let names: Vec<&str> = result.iter().map(|g| g.group.as_str()).collect();
         assert!(names.contains(&"Women"));
         assert!(names.contains(&"Men"));
@@ -2104,7 +2316,7 @@ mod tests {
             total_men: 6,
             ..Default::default()
         };
-        let group = serde_json::to_value(&build_demographics(&c, Some(&c))[0]).unwrap();
+        let group = serde_json::to_value(&build_demographics(&c, Some(&c), &urm())[0]).unwrap();
         let keys: std::collections::BTreeSet<&str> = group
             .as_object()
             .unwrap()
@@ -2127,7 +2339,7 @@ mod tests {
             .into_iter()
             .collect()
         );
-        let row = serde_json::to_value(&build_row_demographics(&c, Some(&c))[0]).unwrap();
+        let row = serde_json::to_value(&build_row_demographics(&c, Some(&c), &urm())[0]).unwrap();
         let row_keys: std::collections::BTreeSet<&str> = row
             .as_object()
             .unwrap()
@@ -2137,6 +2349,7 @@ mod tests {
         assert_eq!(
             row_keys,
             [
+                "baseline_completions",
                 "baseline_pct",
                 "cip_pct",
                 "count",
@@ -2157,7 +2370,7 @@ mod tests {
             total_men: 40,
             ..Default::default()
         };
-        let result = build_demographics(&c, None);
+        let result = build_demographics(&c, None, &urm());
         let women = result.iter().find(|g| g.group == "Women").unwrap();
         assert_eq!(women.completions, 60);
         assert_float_eq(women.completion_pct, 60.0);
@@ -2179,7 +2392,7 @@ mod tests {
             total_men: 80,
             ..Default::default()
         };
-        let result = build_demographics(&c, Some(&e));
+        let result = build_demographics(&c, Some(&e), &urm());
         let women = result.iter().find(|g| g.group == "Women").unwrap();
         assert_float_opt_eq(women.representation_ratio, Some(1.0));
     }
@@ -2226,9 +2439,11 @@ mod tests {
         let groups: Vec<(&str, i64)> = [("Women", 174_762), ("Men", 87_381)]
             .into_iter()
             .chain(RACES.map(|(label, men, women)| (label, men + women)))
+            // 3 Hispanic, 12 Black, 768 American Indian and 3,072 Native Hawaiian.
+            .chain([("URM", 3_855)])
             .collect();
 
-        let demographics = build_demographics(&counts, Some(&counts));
+        let demographics = build_demographics(&counts, Some(&counts), &urm());
         let listed: Vec<_> = demographics
             .iter()
             .map(|d| (d.group.as_str(), d.completions))
@@ -2239,7 +2454,7 @@ mod tests {
             .all(|d| d.baseline_completions == Some(d.completions)
                 && d.baseline_total == Some(counts.total)));
 
-        let rows = build_row_demographics(&counts, Some(&counts));
+        let rows = build_row_demographics(&counts, Some(&counts), &urm());
         let listed: Vec<_> = rows.iter().map(|r| (r.group.as_str(), r.count)).collect();
         assert_eq!(listed, groups);
         assert!(rows.iter().all(|r| r.baseline_pct == Some(r.cip_pct)));

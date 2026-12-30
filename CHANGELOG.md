@@ -21,6 +21,14 @@ project uses semantic versioning.
   equals their share of all graduates and less means underrepresented, so schools with
   different gender mixes can be compared. At a school where women earn 56% of all degrees and 16% of those in computer
   science, it is 14.
+- **Pooled URM parity**: completion demographics end with a `URM` row that adds up the
+  underrepresented minority groups and compares them as one. Averaging the groups' ratios
+  gives a wrong figure. The row is marked `pooled: true`, because its graduates are in their
+  own rows too, and `small_n` says whether the field is too small for its ratio to mean much.
+  `urm_groups` and `small_n_cutoff` (`--urm-groups`, `--small-n-cutoff`) change the groups,
+  which definitions disagree on, and the cutoff. Code that adds up every row must skip this
+  one.
+- `group_by=cip` rows have `baseline_completions`, the count behind `baseline_pct`.
 - `db query demographics --major-num <1|2>` counts first or second majors only, as
   `major_num` does over MCP.
 

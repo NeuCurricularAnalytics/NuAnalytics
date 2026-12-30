@@ -214,6 +214,15 @@ pub struct DemographicRepresentation {
     /// graduates, and when the baseline has none of the group.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub normalized_pct: Option<f64>,
+    /// Whether the row adds up others (the URM row), so that a caller who sums the rows can
+    /// leave it out. Only written when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pooled: bool,
+    /// Pooled rows only: whether the field is too small for its ratio to mean much, because
+    /// it would have few graduates of these groups even at the school's rate. Left out
+    /// without a baseline.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub small_n: Option<bool>,
 }
 
 // =============================================================================

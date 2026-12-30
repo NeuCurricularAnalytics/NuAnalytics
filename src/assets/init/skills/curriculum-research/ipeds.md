@@ -70,10 +70,20 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   the ratio passes 2. It is 50 times the ratio, from the counts, so it can differ slightly
   from 50 times the rounded `representation_ratio`. Reweighting a school to exactly half
   women is a different calculation, with a slightly different answer.
+- **The `URM` row** is last and marked `pooled: true`. It adds up the underrepresented
+  minority groups and compares them as one. Use it instead of averaging their ratios: two
+  groups with a handful of graduates would weigh as much as the rest. Its graduates are in
+  their own rows too, so leave it out of any sum. The answer lists what it adds up in
+  `urm_groups`: Hispanic/Latino, Black or African American, American Indian/Alaska Native
+  and Native Hawaiian/Pacific Islander. Definitions vary, so name them; the `urm_groups`
+  argument changes them, for example to add `two_or_more`.
+- **`small_n: true`** on that row means the field would have fewer than 10 of these
+  graduates even at the school's rate (`small_n_cutoff` changes the 10). Give the counts,
+  and draw no conclusion from the ratio.
 - **The baseline is all completions at the same schools, in every field.** For
   `group_by="total"` it is pooled across the matched schools; otherwise it is each
   school's own. The response carries it as `baseline_completions`, `baseline_total` and
-  `baseline_pct` (`baseline_pct` alone in `group_by="cip"` rows). The database holds no
+  `baseline_pct`, without `baseline_total` in `group_by="cip"` rows. The database holds no
   enrollment data.
 - **`major_num`:** 1 is a graduate's first major and 2 the second. The default counts
   both, so a CS–math double major appears under both CIPs. Totals across CIPs then
@@ -86,7 +96,8 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   all of them. The same holds for `major_num` with `degree_id`.
 - **Race categories** are the IPEDS ones, including "Nonresident Alien" (international
   students, counted in no race group) and "Unknown Race/Ethnicity". Say which groups a
-  figure leaves out.
+  figure leaves out. Both count in every total, so a field with many international students
+  shows lower ratios for the others, `URM` included.
 - **Small cells.** A school with 12 CS graduates can swing from 0 to 2.0 on one student.
   Put the counts beside every ratio. When ranking schools, set `min_completions`.
 - **Year.** The default is the latest year with data for the matched schools. Name the

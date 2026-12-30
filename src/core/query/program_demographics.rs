@@ -150,6 +150,7 @@ fn refuse_arguments(req: &CompletionDemographicsRequest) -> Result<(&str, i32), 
             filters.join(", ")
         )));
     }
+    completions::pooling(req).map_err(bad_arguments)?;
     Ok((degree_id, unitid))
 }
 
@@ -272,6 +273,8 @@ async fn yearly_answers(
             year: Some(y.year),
             major_num: req.major_num,
             include_representation: req.include_representation,
+            urm_groups: req.urm_groups.clone(),
+            small_n_cutoff: req.small_n_cutoff,
             ..CompletionDemographicsRequest::default()
         };
         let answer = completions::execute(client, &per_cip)
@@ -614,7 +617,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_a_program_compares_the_majors_asked_for_in_every_year() {
+    async fn test_a_program_answers_as_asked_in_every_year() {
         let counts = |total: i64| -> serde_json::Value {
             let mut c = serde_json::to_value(completions::empty_counts()).unwrap();
             (c["total"], c["total_women"]) = (total.into(), (total / 2).into());
@@ -641,6 +644,8 @@ mod tests {
             degree_id: Some("cs".into()),
             unitid: Some(1),
             major_num: Some(1),
+            urm_groups: Some("two_or_more".into()),
+            small_n_cutoff: Some(3),
             ..Default::default()
         };
         let v: serde_json::Value =
@@ -648,7 +653,13 @@ mod tests {
         let years = v["years"].as_array().unwrap();
         assert_eq!(years.len(), 2, "{v}");
         for year in years {
-            assert_eq!(year["demographics"]["baseline_majors"], "first", "{year}");
+            let answer = &year["demographics"];
+            assert_eq!(answer["baseline_majors"], "first", "{year}");
+            assert_eq!(
+                answer["urm_groups"],
+                serde_json::json!(["Two or More Races"])
+            );
+            assert_eq!(answer["small_n_cutoff"], 3, "{year}");
         }
         let sent: Vec<_> = backend
             .params_sent()
