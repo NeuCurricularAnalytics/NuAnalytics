@@ -9,8 +9,8 @@
 //! The checks are returned as data, not printed, so the ordering and the pass/fail
 //! judgement are testable without a terminal.
 
-use super::client::DbClient;
-use super::tables;
+use super::client::{AnonAnswer, DbClient};
+use super::{codes, functions, tables};
 use crate::core::config::{endpoint_label, DatabaseConfig};
 
 /// Expected `cip_codes` row count for a correctly seeded deployment.
@@ -122,7 +122,7 @@ pub async fn diagnose(config: &DatabaseConfig) -> Report {
         return report;
     }
 
-    if !append_reachability(&mut report, config).await {
+    if !append_anonymous_checks(&mut report, config).await {
         skip_remaining(&mut report, &REACHABILITY_DEPENDENTS, "backend unreachable");
         return report;
     }
@@ -153,8 +153,10 @@ pub async fn diagnose(config: &DatabaseConfig) -> Report {
 }
 
 /// Checks that cannot run without a reachable backend.
-const REACHABILITY_DEPENDENTS: [&str; 7] = [
+const REACHABILITY_DEPENDENTS: [&str; 9] = [
     "anon-key read",
+    "anon SQL",
+    "sign-ups",
     "session",
     "authenticated read",
     "schema",
@@ -213,21 +215,33 @@ fn configuration_check(config: &DatabaseConfig) -> Check {
     )
 }
 
-/// Probe with the anon key alone, before any authenticated call.
+/// Everything that can be asked with the anon key alone, before any authenticated call.
 ///
 /// Separates "cannot reach it, or TLS is broken" from "reached it but the session is
-/// bad", which the authenticated path conflates. Returns whether to keep going.
-async fn append_reachability(report: &mut Report, config: &DatabaseConfig) -> bool {
+/// bad", which the authenticated path conflates — and shows what a stranger can do, since
+/// the anon key is public. Returns whether to keep going.
+async fn append_anonymous_checks(report: &mut Report, config: &DatabaseConfig) -> bool {
     let backend = endpoint_label(&config.endpoint);
-    let probe = DbClient::new(&config.endpoint, &config.anon_key, "unused".into());
-    let status = match probe {
-        Ok(client) => client.anon_read_status(tables::CIP_CODES).await,
+    let probe = match DbClient::new(&config.endpoint, &config.anon_key, "unused".into()) {
+        Ok(client) => client
+            .anon_read(tables::CIP_CODES)
+            .await
+            .map(|answer| (client, answer)),
         Err(e) => Err(e),
     };
-    match status {
-        Ok(status) => {
+    match probe {
+        Ok((client, answer)) => {
             report.push("reachability", Outcome::Pass(format!("{backend} answered")));
-            report.push("anon-key read", anon_read_outcome(status));
+            report.push("anon-key read", anon_read_outcome(&answer));
+            let sql = client
+                .anon_rpc(
+                    functions::QUERY_READONLY,
+                    &serde_json::json!({ "q": "SELECT 1 AS t\n", "max_rows": 1 }),
+                )
+                .await;
+            report.push("anon SQL", unless_unreachable(sql, anon_sql_outcome));
+            let settings = client.auth_settings().await;
+            report.push("sign-ups", unless_unreachable(settings, sign_ups_outcome));
             true
         }
         Err(e) => {
@@ -238,6 +252,17 @@ async fn append_reachability(report: &mut Report, config: &DatabaseConfig) -> bo
             false
         }
     }
+}
+
+/// Judge an answer, or report that none came.
+fn unless_unreachable(
+    answer: super::DatabaseResult<AnonAnswer>,
+    judge: fn(&AnonAnswer) -> Outcome,
+) -> Outcome {
+    answer.map_or_else(
+        |e| Outcome::Warn(format!("not checked: {e}")),
+        |a| judge(&a),
+    )
 }
 
 /// Build the real client, reporting the session state. `None` means stop.
@@ -287,22 +312,74 @@ async fn schema_outcome(client: &DbClient) -> Outcome {
     ))
 }
 
-/// Judge the status code from an anon-key-only read.
-fn anon_read_outcome(status: u16) -> Outcome {
+/// Whether an answer is the database refusing the anon role, rather than the gateway
+/// refusing the key itself: both can be a 401.
+fn database_refused(answer: &AnonAnswer) -> bool {
+    matches!(answer.status, 401 | 403) && answer.body.contains(codes::INSUFFICIENT_PRIVILEGE)
+}
+
+/// Judge an anon-key-only read. Healthy backends differ: where the anon role was granted
+/// the tables, row-level security answers with no rows; where it was not, the read is
+/// refused.
+fn anon_read_outcome(answer: &AnonAnswer) -> Outcome {
+    let status = answer.status;
     match status {
-        200 => Outcome::Pass(
-            "200 — row-level security filters an unauthenticated read rather than rejecting it"
+        200 if answer.body.trim() == "[]" => {
+            Outcome::Pass("no rows without signing in, as intended".into())
+        }
+        200 => Outcome::Fail(
+            "rows come back without signing in: row-level security is off. Re-apply \
+             docs/database/schema.sql"
                 .into(),
         ),
+        _ if database_refused(answer) => {
+            Outcome::Pass("refused without signing in, as intended".into())
+        }
         401 | 403 => Outcome::Fail(format!(
-            "{status} — the anon key alone is refused. Policies should filter to an empty \
-             result instead; a rejection breaks the login bootstrap"
+            "{status} — the backend does not accept the anon key: {}. Check \
+             `database.anon_key`",
+            answer.body.trim()
         )),
         404 => Outcome::Fail(format!(
             "{status} — the table is absent, so the schema was not applied to this backend"
         )),
         other => Outcome::Warn(format!(
             "{other} — expected 200; check the gateway in front of PostgREST"
+        )),
+    }
+}
+
+/// Judge an attempt to run SQL with the anon key alone, which must not work.
+fn anon_sql_outcome(answer: &AnonAnswer) -> Outcome {
+    match answer.status {
+        200 => Outcome::Fail(format!(
+            "{} runs SQL without signing in, for anyone who has the anon key. On an older \
+             self-hosted stack that can expose the JWT secret. To close it, {}, then see \
+             \"Databases set up before 0.8.0\" in docs/database/setup.md",
+            functions::QUERY_READONLY,
+            functions::INSTALL_STEP
+        )),
+        // PostgREST hides a function the role may not call, or says so.
+        401 | 403 | 404 => Outcome::Pass("refused without signing in, as intended".into()),
+        other => Outcome::Warn(format!("not checked: the backend answered {other}")),
+    }
+}
+
+/// Judge the auth server's settings: may a stranger become a member?
+fn sign_ups_outcome(answer: &AnonAnswer) -> Outcome {
+    let disabled = serde_json::from_str::<serde_json::Value>(&answer.body)
+        .ok()
+        .and_then(|settings| settings.get("disable_signup")?.as_bool());
+    match disabled {
+        Some(true) => Outcome::Pass("closed; only an administrator adds accounts".into()),
+        Some(false) => Outcome::Warn(
+            "open: anyone can create an account, and every signed-in account can change \
+             the data. Turn sign-ups off (docs/database/setup.md)"
+                .into(),
+        ),
+        None => Outcome::Warn(format!(
+            "not checked: the auth server answered {} without saying",
+            answer.status
         )),
     }
 }
@@ -333,6 +410,10 @@ async fn cip_seed_outcome(client: &DbClient) -> Outcome {
 /// an HTTP 200, so it is the threshold the row-limit check probes against. The SQL-backed
 /// queries return one `jsonb` value and are not subject to the cap.
 pub const MCP_MAX_REQUEST_ROWS: usize = 5_000;
+
+/// The `PGRST_DB_MAX_ROWS` to recommend: above every single request this client makes,
+/// `db validate`'s included, which reads all of `institutions` at once.
+const RECOMMENDED_MAX_ROWS: usize = 10_000;
 
 /// Tables the row-limit check will probe, widest first, as `(table, narrow column)`.
 ///
@@ -373,8 +454,9 @@ async fn row_limit_outcome(client: &DbClient) -> Outcome {
             return Outcome::Fail(format!(
                 "{table} returned {got} rows for a {want}-row request — PGRST_DB_MAX_ROWS \
                  is capping responses at {got}. Large queries truncate silently with HTTP \
-                 200, so analytics come out wrong rather than failing. Leave it unset or \
-                 set it to at least {MCP_MAX_REQUEST_ROWS}"
+                 200, so analytics come out wrong rather than failing. Set it to \
+                 {RECOMMENDED_MAX_ROWS} or more: Supabase's compose file uses 1000 when it is \
+                 unset"
             ));
         }
 
@@ -394,7 +476,7 @@ async fn row_limit_outcome(client: &DbClient) -> Outcome {
 
     Outcome::Warn(format!(
         "no table has enough rows to test the row cap — import IPEDS data, then re-run to \
-         check PGRST_DB_MAX_ROWS is not below {MCP_MAX_REQUEST_ROWS}"
+         check PGRST_DB_MAX_ROWS is at least {RECOMMENDED_MAX_ROWS}"
     ))
 }
 
@@ -424,7 +506,7 @@ fn classify_function_probe(
         Ok(v) => FunctionProbe::Unexpected(format!("answered {v}")),
         Err(e)
             if e.backend_error()
-                .is_some_and(|b| b.code == super::codes::FUNCTION_NOT_FOUND) =>
+                .is_some_and(|b| b.code == codes::FUNCTION_NOT_FOUND) =>
         {
             FunctionProbe::Missing
         }
@@ -438,7 +520,7 @@ fn classify_function_probe(
 /// compiled into nuanalytics, so either one missing breaks something that otherwise looks
 /// like a working deployment.
 async fn query_functions_outcome(client: &DbClient) -> Outcome {
-    use super::functions::{QUERY_READONLY, QUERY_READONLY_PARAMS};
+    use functions::{QUERY_READONLY, QUERY_READONLY_PARAMS};
     let plain = client
         .rpc(
             QUERY_READONLY,
@@ -485,7 +567,7 @@ fn query_functions_verdict(probes: &[(&str, FunctionProbe)]) -> Outcome {
         .any(|(_, p)| matches!(p, FunctionProbe::Missing | FunctionProbe::Outdated));
     let problems = problems.join("; ");
     Outcome::Fail(if installable {
-        format!("{problems} — {}", super::functions::INSTALL_STEP)
+        format!("{problems} — {}", functions::INSTALL_STEP)
     } else {
         problems
     })
@@ -499,29 +581,45 @@ fn query_functions_verdict(probes: &[(&str, FunctionProbe)]) -> Outcome {
 mod tests {
     use super::*;
 
+    fn answer(status: u16, body: &str) -> AnonAnswer {
+        AnonAnswer {
+            status,
+            body: body.to_string(),
+        }
+    }
+
+    const PERMISSION_DENIED: &str =
+        r#"{"code":"42501","message":"permission denied for table cip_codes"}"#;
+
     #[test]
-    fn anon_read_200_is_the_healthy_case() {
-        // RLS should filter an unauthenticated read to nothing, not refuse it.
-        let outcome = anon_read_outcome(200);
-        assert!(matches!(outcome, Outcome::Pass(_)), "{outcome:?}");
-        assert!(outcome.detail().contains("filters"), "{outcome:?}");
+    fn an_anonymous_read_is_healthy_when_empty_or_refused_by_the_database() {
+        // Older Supabase installations grant the anon role every table, new ones none.
+        for healthy in [answer(200, "[]"), answer(401, PERMISSION_DENIED)] {
+            let outcome = anon_read_outcome(&healthy);
+            assert!(matches!(outcome, Outcome::Pass(_)), "{outcome:?}");
+        }
     }
 
     #[test]
-    fn anon_read_rejection_is_a_failure_that_explains_the_consequence() {
+    fn an_anonymous_read_that_returns_rows_fails() {
+        let outcome = anon_read_outcome(&answer(200, r#"[{"cip_code":"11.0701"}]"#));
+        assert!(matches!(outcome, Outcome::Fail(_)), "{outcome:?}");
+        assert!(outcome.detail().contains("row-level security"));
+    }
+
+    #[test]
+    fn a_refused_anon_key_is_not_mistaken_for_a_refused_role() {
         for status in [401, 403] {
-            let outcome = anon_read_outcome(status);
+            let outcome = anon_read_outcome(&answer(status, r#"{"message":"Invalid API key"}"#));
             assert!(matches!(outcome, Outcome::Fail(_)), "{status}: {outcome:?}");
-            assert!(
-                outcome.detail().contains("login bootstrap"),
-                "must say why a rejection matters, not just that it happened: {outcome:?}"
-            );
+            assert!(outcome.detail().contains("Invalid API key"), "{outcome:?}");
+            assert!(outcome.detail().contains("anon_key"), "{outcome:?}");
         }
     }
 
     #[test]
     fn anon_read_404_is_reported_as_a_missing_schema_not_a_policy_problem() {
-        let outcome = anon_read_outcome(404);
+        let outcome = anon_read_outcome(&answer(404, ""));
         assert!(matches!(outcome, Outcome::Fail(_)));
         assert!(
             outcome.detail().contains("schema was not applied"),
@@ -531,12 +629,41 @@ mod tests {
 
     #[test]
     fn an_unexpected_anon_status_warns_rather_than_asserting_a_cause() {
-        let outcome = anon_read_outcome(502);
+        let outcome = anon_read_outcome(&answer(502, ""));
         assert!(matches!(outcome, Outcome::Warn(_)), "{outcome:?}");
         assert!(
             outcome.detail().contains("gateway"),
             "a 502 points at the proxy, but the check must not claim to know: {outcome:?}"
         );
+    }
+
+    #[test]
+    fn sql_that_runs_without_signing_in_fails_and_says_how_to_close_it() {
+        let open = anon_sql_outcome(&answer(200, r#"[{"t":1}]"#));
+        assert!(matches!(open, Outcome::Fail(_)), "{open:?}");
+        assert!(open.detail().contains("programs-schema.sql"), "{open:?}");
+        for refused in [401, 403, 404] {
+            let outcome = anon_sql_outcome(&answer(refused, ""));
+            assert!(
+                matches!(outcome, Outcome::Pass(_)),
+                "{refused}: {outcome:?}"
+            );
+        }
+        let unknown = anon_sql_outcome(&answer(502, ""));
+        assert!(matches!(unknown, Outcome::Warn(_)), "{unknown:?}");
+    }
+
+    #[test]
+    fn open_sign_ups_warn_and_an_unreadable_answer_claims_nothing() {
+        let closed = sign_ups_outcome(&answer(200, r#"{"disable_signup":true}"#));
+        assert!(matches!(closed, Outcome::Pass(_)), "{closed:?}");
+        let open = sign_ups_outcome(&answer(200, r#"{"disable_signup":false}"#));
+        assert!(matches!(open, Outcome::Warn(_)), "{open:?}");
+        assert!(open.detail().contains("anyone can create"), "{open:?}");
+        for unreadable in [answer(200, "{}"), answer(404, "not found")] {
+            let outcome = sign_ups_outcome(&unreadable);
+            assert!(outcome.detail().starts_with("not checked"), "{outcome:?}");
+        }
     }
 
     #[test]
@@ -675,7 +802,7 @@ mod tests {
     async fn a_disabled_backend_is_reported_as_configuration_not_unreachable() {
         let config = DatabaseConfig {
             enabled: false,
-            endpoint: "https://nu.example.com".to_string(),
+            endpoint: "https://db.example.com".to_string(),
             anon_key: "k".to_string(),
             ..DatabaseConfig::default()
         };
@@ -751,6 +878,7 @@ mod tests {
         save_auth_state(
             &session,
             &AuthState {
+                endpoint: url.clone(),
                 access_token: "jwt".into(),
                 refresh_token: String::new(),
                 expires_at: i64::MAX,

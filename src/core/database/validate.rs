@@ -628,26 +628,31 @@ pub async fn fetch_institutions(client: &DbClient) -> DatabaseResult<BTreeMap<i3
         .await?;
     let rows: Vec<Institution> = serde_json::from_value(body)
         .map_err(|e| DatabaseError::ParseError(format!("cannot read stored institutions: {e}")))?;
-    // A capped read is an HTTP 200 with fewer rows and nothing to say so, and every
-    // absent row would then be reported as "in the file, not in the backend" — a
-    // confident wrong diagnosis. `count=exact` is not subject to the cap, so comparing
-    // the two turns a silent truncation into a refusal to guess.
-    if u64::try_from(rows.len()).is_ok_and(|got| got != expected) {
-        return Err(DatabaseError::QueryError(format!(
-            "read {} of {expected} institutions — the backend truncated the response. Run \
-             `nuanalytics db doctor` and check its row-limit line (PGRST_DB_MAX_ROWS)",
-            rows.len()
-        )));
-    }
+    refuse_truncated(rows.len(), expected, tables::INSTITUTIONS)?;
     Ok(rows.into_iter().map(|i| (i.unitid, i)).collect())
+}
+
+/// Refuse to compare against a read the backend cut short.
+///
+/// A capped read is an HTTP 200 with fewer rows and nothing to say so, and every absent
+/// row would then be reported as "in the file, not in the backend" — a confident wrong
+/// diagnosis. `count=exact` is not subject to the cap, so comparing the two turns a silent
+/// truncation into a refusal to guess.
+fn refuse_truncated(got: usize, expected: u64, table: &str) -> DatabaseResult<()> {
+    if u64::try_from(got).is_ok_and(|got| got == expected) {
+        return Ok(());
+    }
+    Err(DatabaseError::QueryError(format!(
+        "read {got} of the {expected} {table} rows to compare — the backend truncated the \
+         response. Set PGRST_DB_MAX_ROWS above {expected} for this command"
+    )))
 }
 
 /// Upper bound on rows fetched for a comparison.
 ///
 /// `institutions` is ~6.5k rows, so one request covers it. A backend capping responses
-/// below this would make the comparison wrong rather than slow — which is exactly what
-/// `db doctor`'s row-limit check is for, and why `db validate` reports coverage counts
-/// instead of assuming it saw everything.
+/// below this would make the comparison wrong rather than slow, so every read is checked
+/// against an exact count first ([`refuse_truncated`]).
 const FETCH_LIMIT: usize = 50_000;
 
 // ============================================================================
@@ -855,11 +860,15 @@ pub async fn fetch_completions(
         .eq("year", Some(year))
         .in_list("unitid", &list);
 
+    let expected = client
+        .count_rows_filtered(tables::COMPLETIONS, &filters)
+        .await?;
     let body = client
         .select(tables::COMPLETIONS, "*", &filters, Some(FETCH_LIMIT))
         .await?;
     let rows: Vec<Completion> = serde_json::from_value(body)
         .map_err(|e| DatabaseError::ParseError(format!("cannot read stored completions: {e}")))?;
+    refuse_truncated(rows.len(), expected, tables::COMPLETIONS)?;
     let total = rows.len();
     let keyed: BTreeMap<CompletionKey, Completion> = rows
         .into_iter()
@@ -962,6 +971,15 @@ mod tests {
 
     fn map(rows: Vec<Institution>) -> BTreeMap<i32, Institution> {
         rows.into_iter().map(|i| (i.unitid, i)).collect()
+    }
+
+    #[test]
+    fn a_truncated_read_is_refused_rather_than_compared() {
+        assert!(refuse_truncated(7_800, 7_800, "completions").is_ok());
+        let err = refuse_truncated(5_000, 7_800, "completions").unwrap_err();
+        let text = err.to_string();
+        assert!(text.contains("5000 of the 7800 completions"), "{text}");
+        assert!(text.contains("PGRST_DB_MAX_ROWS"), "{text}");
     }
 
     #[test]
@@ -1424,7 +1442,7 @@ mod tests {
     #[test]
     fn carnegie_candidates_are_empty_when_the_file_has_none() {
         let (_dir, path) = csv_file("UNITID,INSTNM\n1,A College\n");
-        assert!(read_carnegie_candidates(&path).expect("read").is_empty());
+        crate::test_util::assert_empty(&read_carnegie_candidates(&path).expect("read"));
     }
 
     #[test]

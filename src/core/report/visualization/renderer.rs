@@ -11,6 +11,7 @@ use std::fmt::Write as FmtWrite;
 use serde::Serialize;
 
 use super::curriculum_graph::{CourseNode, CurriculumGraphSpec, EdgeType, GraphEdge};
+use crate::core::report::markup::{escape_html, script_json};
 
 // ── Embedded JS asset ─────────────────────────────────────────────────────────
 
@@ -294,6 +295,7 @@ fn render_graph_html(spec: &CurriculumGraphSpec, id: &str, out: &mut String) {
     let node_by_id: HashMap<&str, &CourseNode> =
         spec.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
 
+    let id = escape_html(id);
     let _ = writeln!(out, "<div class=\"curriculum-graph-wrapper\">");
     let _ = writeln!(out, "<div class=\"curriculum-graph\" id=\"graph-{id}\">");
 
@@ -314,6 +316,7 @@ fn render_graph_html(spec: &CurriculumGraphSpec, id: &str, out: &mut String) {
             let complexity = node.map_or(0, |n| n.complexity);
             let name = node.map_or("", |n| n.name.as_str());
             let cls = complexity_class(complexity);
+            let course_id = escape_html(course_id);
 
             let _ = writeln!(
                 out,
@@ -400,14 +403,12 @@ impl<'a> From<&'a CourseNode> for NodeJs<'a> {
 /// The shared `GRAPH_VANILLA_JS` asset is included inline but guards itself with
 /// `if (!window.nuGraphs)` so it is safe to emit multiple times on one page.
 fn render_script(spec: &CurriculumGraphSpec, id: &str, out: &mut String, include_library: bool) {
-    // serde_json::to_string never fails for these fully-owned, finite types.
     let edges_js: Vec<EdgeJs<'_>> = spec.edges.iter().map(EdgeJs::from).collect();
     let nodes_js: Vec<NodeJs<'_>> = spec.nodes.iter().map(NodeJs::from).collect();
-    let edges_json = serde_json::to_string(&edges_js).unwrap_or_else(|_| "[]".to_string());
-    let nodes_json = serde_json::to_string(&nodes_js).unwrap_or_else(|_| "[]".to_string());
-    let critical_json =
-        serde_json::to_string(&spec.critical_path_ids).unwrap_or_else(|_| "[]".to_string());
-    let id_json = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".to_string());
+    let edges_json = script_json(&edges_js);
+    let nodes_json = script_json(&nodes_js);
+    let critical_json = script_json(&spec.critical_path_ids);
+    let id_json = script_json(id);
 
     let library = if include_library {
         GRAPH_VANILLA_JS
@@ -437,18 +438,6 @@ const fn complexity_class(c: usize) -> &'static str {
         6..=15 => "complexity-medium",
         _ => "complexity-high",
     }
-}
-
-/// Escape HTML special characters for safe embedding in element content.
-///
-/// `pub` rather than `pub(crate)` so the binary crate can reach it — the OAuth callback
-/// page in `cli::commands::db` renders provider-supplied text and must escape it.
-#[must_use]
-pub fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -581,14 +570,6 @@ mod tests {
         assert_eq!(complexity_class(6), "complexity-medium");
         assert_eq!(complexity_class(15), "complexity-medium");
         assert_eq!(complexity_class(16), "complexity-high");
-    }
-
-    #[test]
-    fn test_escape_html_special_chars() {
-        assert_eq!(escape_html("<script>"), "&lt;script&gt;");
-        assert_eq!(escape_html("a&b"), "a&amp;b");
-        assert_eq!(escape_html("\"quoted\""), "&quot;quoted&quot;");
-        assert_eq!(escape_html("plain"), "plain");
     }
 
     #[test]

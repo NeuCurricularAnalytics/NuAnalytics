@@ -1223,7 +1223,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(report.unconfirmed, ["p:1"]);
-        assert!(report.changed.is_empty());
+        crate::test_util::assert_empty(&report.changed);
         assert_eq!(backend.write_count(), 1);
     }
 
@@ -1277,7 +1277,7 @@ mod tests {
             .map(|c| c.program_key.as_str())
             .collect();
         assert_eq!(changed, ["p:2023"], "{:?}", r.reapplied);
-        assert!(r.reapplied.uncovered.is_empty());
+        crate::test_util::assert_empty(&r.reapplied.uncovered);
         assert_eq!(
             backend.write_count(),
             0,
@@ -1404,7 +1404,7 @@ mod tests {
         assert_eq!(unbuilt.len(), 1);
         // An empty registry reads nothing more.
         let empty = test_backend::routed(Vec::new()).await;
-        assert!(list(&empty.client, &[], false).await.unwrap().is_empty());
+        crate::test_util::assert_empty(&list(&empty.client, &[], false).await.unwrap());
     }
 
     #[tokio::test]

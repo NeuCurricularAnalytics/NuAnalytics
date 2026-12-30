@@ -2,12 +2,15 @@
 
 This roadmap organizes planned features by functional area. Items marked with ✅ are implemented, 🚧 are in progress, and 📋 are planned.
 
-## Current status (v0.6.0)
+**Commands shown under items marked 🚧 or 📋 are proposals. They do not work yet, unless the
+item's status says so.** `nuanalytics --help` lists the commands that exist.
+
+## Current status (v0.8.0)
 
 ### Implemented ✅
 - **Curriculum CSV analysis** (`planner`): delay, blocking, complexity, centrality and chain length per course; term scheduling; HTML, Markdown and PDF reports.
 - **Degree programs** (`degree`): YAML and unified JSON; validation and audit; plan enumeration with statistics across plans; shortest, longest, calc-ready and sampled plans; `--include`; trim, convert and the JSON Schema.
-- **Database**: a Supabase backend, cloud or self-hosted — IPEDS institutions and completions (2022–2025), stored degree programs with their analysis runs, the `db` commands, and `db doctor` and `db validate` for checking a deployment and its data.
+- **Database**: a Supabase backend, cloud or self-hosted — IPEDS institutions and completions, stored degree programs with their analysis runs, the `db` commands, and `db doctor` and `db validate` for checking a deployment and its data.
 - **MCP server**: degree, stored-program and IPEDS tools, read-only SQL, and five Claude Code skills shipped by `nuanalytics init`.
 
 ---
@@ -85,8 +88,7 @@ This roadmap organizes planned features by functional area. Items marked with �
 **Goal**: Store and query curriculum data across institutions with version tracking.
 
 ### 2.1 Database Schema and Backend
-- **Status**: ✅ Implemented — Supabase (PostgreSQL behind PostgREST), cloud or self-hosted; every deployment is a fresh install, so there is no migration system yet
-- **Backend Options**: SQLite (local), PostgreSQL (production), Firebase (cloud sync)
+- **Status**: ✅ Implemented — Supabase (PostgreSQL behind PostgREST), cloud or self-hosted. The schema files are safe to run again; there is no migration system yet
 - **Schema Design**:
   - **Institutions**: Name, IPEDS ID, type, location, calendar system
   - **Degrees**: Linked to institutions, versioned by catalog year
@@ -110,7 +112,7 @@ This roadmap organizes planned features by functional area. Items marked with �
 - **Storage**: Download and cache IPEDS CSV files locally, import into database
 
 ### 2.3 Data Management Commands
-- **Status**: 🚧 Partial — `db import` (files or directories, institution resolution by UNITID then name and CIP) and `db prune` exist; plan import and course editing do not. Writes are open to every signed-in member by design: per-institution ownership was implemented and reverted, because it stopped `db import --replace` from updating another member's row
+- **Status**: 🚧 Partial — `db import` (files or directories, institution resolution by UNITID then name and CIP) and `db prune` exist; plan import and course editing do not. Writes are open to every signed-in account by design, so that one member can update a program another member imported
 - **CLI Commands**:
   
   **Add/Update/Delete**
@@ -398,7 +400,7 @@ This roadmap organizes planned features by functional area. Items marked with �
 ### Code Quality
 - ✅ Linting with Clippy (configured to deny perf/correctness)
 - ✅ Pre-commit hooks (formatting, linting, commit messages)
-- ✅ Test suite of about 1,500 tests, run in CI on three feature sets
+- ✅ Test suite, run in CI on three feature sets
 - 📋 Measure and raise test coverage
 - 📋 Add property-based testing for complex algorithms
 - 🚧 Performance benchmarks (`benches/render_perf` covers report rendering; plan enumeration has none)

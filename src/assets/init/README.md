@@ -8,11 +8,11 @@ curriculum-plan analyses, driven either from the CLI or from Claude via MCP.
 
 - `degrees/` — degree program files (`*.yaml` or `*.unified.json`). Drop new programs here.
 - `plans/` — curriculum-plan CSVs in CurricularAnalytics.org format.
-- `metrics/` — generated CSV metrics (created on first run).
+- `metrics/` — generated metrics files (created on first run).
 - `reports/` — generated HTML/Markdown/PDF reports (created on first run).
-- `nuanalytics.toml` — local config; overrides the user/global config.
-- `.mcp.json` — project-root MCP server registration (read by Claude Code and compatible clients).
-- `.claude/` — Claude Code MCP wiring and SKILL.md skills.
+- `nuanalytics.toml` — this project's settings. They override your own.
+- `.mcp.json` — registers the NuAnalytics MCP server with Claude Code and similar clients.
+- `.claude/` — Claude Code settings and skills.
 
 ## Common commands
 
@@ -21,19 +21,19 @@ curriculum-plan analyses, driven either from the CLI or from Claude via MCP.
 nuanalytics degree validate degrees/my-program.yaml
 nuanalytics degree validate degrees/my-program.unified.json
 
-# Full plan-enumeration analysis (writes CSV + HTML)
+# Analyze its plans (writes metrics files and an HTML report)
 nuanalytics degree analyze degrees/my-program.yaml
 
-# Batch-analyze every degree file in this project
-nuanalytics degree analyze degrees/*.yaml degrees/*.unified.json
+# Analyze every YAML degree in this project
+nuanalytics degree analyze degrees/*.yaml
 
-# Trim alternatives down to a single shared shortest path
+# Reduce it to one prerequisite path per course
 nuanalytics degree trim degrees/my-program.yaml -o trimmed/
 
-# Plan analysis on a curriculum CSV (both metrics + HTML report)
+# Analyze a curriculum CSV (metrics CSV and HTML report)
 nuanalytics planner plans/my-plan.csv
 
-# Inspect or change the merged config
+# Show the settings in effect
 nuanalytics config
 ```
 
@@ -45,9 +45,10 @@ server, but Claude Code honours project settings only in a trusted folder. Accep
 trust prompt the first time you open the project.
 
 The server's tools validate, audit, analyze and render degrees; read the stored programs
-and their analysis; and query IPEDS completion data. The database tools need a backend
-configured (`database.endpoint` and `database.anon_key`) and a signed-in session
-(`nuanalytics db login`); the rest work without one.
+and their analysis; and query IPEDS (U.S. Department of Education) data on the degrees
+colleges award. The database tools need a backend configured (`database.endpoint` and
+`database.anon_key`) and a signed-in session (`nuanalytics db login`). The rest work
+without one.
 
 Five skills load on their own when a request matches:
 

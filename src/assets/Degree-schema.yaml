@@ -32,107 +32,82 @@
 # QUICKSTART
 # =============================================================================
 #
-# A complete, valid degree YAML in ~60 lines. Copy this and modify. Key each course
-# by its prefix and full number (CS1100): a key of 2-4 letters and a number below 100,
-# or one starting ELEC, is read as an elective placeholder.
-# For full reference, request section="all" or one of the dedicated
-# sections: degree, requirements, courses, examples.
+# A complete degree that validates. To use it, copy it, remove the "# " that starts each
+# line, and change it. Key each course by its prefix and full number (CS1100): patterns
+# such as CS:300+ match on the key.
+#
+# `category` decides what varies between plans. Choices in `major` and `elective`
+# requirements do. A `supporting` or `gen_ed` requirement, or one with no category, uses
+# one fixed choice in every plan.
+#
+# For the full reference, request section="all" or one of the dedicated sections: degree,
+# requirements, courses, examples.
 
 # degree:
 #   id: example-bs-cs-2024
 #   institution: Example University
 #   program: B.S. Computer Science
 #   catalog_year: "2024-2025"
-#   total_credits: 120
+#   total_credits: 24
 #   gpa_minimum: 2.0
 #   major_subjects: ["CS", "MATH"]
 #   allow_double_counting: false
 #
 # requirements:
 #
-#   # type: all — every listed course must be completed
+#   # type: all — take every listed course
 #   intro_sequence:
 #     name: Introductory CS
 #     type: all
 #     category: major
 #     courses: [CS1100, CS2100]
 #
-#   # type: select — choose N courses (or N credits) from a pool
+#   # type: select — take `count` courses (or `credits`) from a pool
 #   cs_electives:
 #     name: Upper-division CS electives
 #     type: select
 #     category: major
-#     count: 3
+#     count: 2
 #     from:
-#       pattern: "CS:3000+"           # match all CS courses numbered 3000+
-#       exclude: [CS5000]              # optional — exclude specific matches
+#       pattern: "CS:3000+"            # every CS course below numbered 3000 or above
+#       exclude: [CS3999]              # optional — leave out specific matches
 #
-#   # type: select with explicit course list
+#   # type: one_of — take one option; each option has its own requirements
 #   quant_reasoning:
 #     name: Quantitative reasoning
-#     type: select
-#     category: gen_ed
-#     count: 1
-#     from:
-#       courses: [MATH1100, STAT2100]
-#
-#   # type: one_of with nested select requirements — model
-#   # "(intro pair A or intro pair B) + (data structures pair X or pair Y)"
-#   # i.e. pick one course from EACH of two pools as a single mutually
-#   # exclusive group. Each option's `requirements` block can hold any
-#   # mix of `all` and `select` requirements; the option is satisfied
-#   # only when all of them are.
-#   intro_track:
-#     name: Introductory track
 #     type: one_of
 #     category: major
 #     options:
-#       - id: track_a
-#         name: Track A (CS1100 + CS2100)
+#       - id: calculus
+#         name: Calculus
 #         requirements:
-#           - name: Intro pair
-#             type: select
-#             count: 1
-#             from:
-#               courses: [CS1100, CS1100H]
-#           - name: Data structures pair
-#             type: select
-#             count: 1
-#             from:
-#               courses: [CS2100, CS2100F]
-#       - id: track_b
-#         name: Track B (alt sequence)
-#         requirements:
-#           - name: Alt intro
+#           - name: Calculus I
 #             type: all
-#             courses: [CS1105, CS2105]
+#             courses: [MATH1100]
+#       - id: statistics
+#         name: Statistics
+#         requirements:
+#           - name: One statistics course
+#             type: select
+#             count: 1
+#             from:
+#               courses: [STAT2100, STAT2200]
 #
 # courses:
 #
-#   CS1100:
-#     title: Introduction to Computing
-#     prefix: CS
-#     number: "1100"
-#     credits: 4
-#
+#   CS1100: { title: Introduction to Computing, prefix: CS, number: "1100", credits: 4 }
 #   CS2100:
 #     title: Data Structures
 #     prefix: CS
 #     number: "2100"
 #     credits: 4
-#     prerequisites_raw: "CS1100"        # boolean expression: course IDs joined by & |
-#
-#   MATH1100:
-#     title: Calculus I
-#     prefix: MATH
-#     number: "1100"
-#     credits: 4
-#
-#   STAT2100:
-#     title: Probability and Statistics
-#     prefix: STAT
-#     number: "2100"
-#     credits: 3
+#     prerequisites_raw: "CS1100"      # course keys joined by & (and) and | (or)
+#   CS3000: { title: Algorithms, prefix: CS, number: "3000", credits: 4, prerequisites_raw: "CS2100" }
+#   CS3200: { title: Databases, prefix: CS, number: "3200", credits: 4, prerequisites_raw: "CS2100" }
+#   CS3999: { title: Directed Study, prefix: CS, number: "3999", credits: 4, prerequisites_raw: "CS2100" }
+#   MATH1100: { title: Calculus I, prefix: MATH, number: "1100", credits: 4 }
+#   STAT2100: { title: Probability and Statistics, prefix: STAT, number: "2100", credits: 3 }
+#   STAT2200: { title: Statistical Methods, prefix: STAT, number: "2200", credits: 3 }
 
 # =============================================================================
 # DEGREE METADATA
@@ -193,6 +168,9 @@ requirements:
   requirement_id:                     # Unique key for this requirement
     name: string                      # Human-readable name
     type: all | select | one_of
+    # What varies between plans: choices in `major` and `elective` requirements. A
+    # `supporting` or `gen_ed` requirement, or one with no category, uses one fixed choice
+    # in every plan. `supporting` is for required courses outside the major, such as math.
     category: major | supporting | gen_ed | elective
 
     # -------------------------------------------------------------------------
@@ -364,6 +342,8 @@ requirements:
 # 4. Choice (pick one, interchangeable):
 #    "{CS250, CS270}"
 #    Any one of these courses satisfies the requirement
+#    In a type: all list the plans use the first one written. To compare the choices, write
+#    a select with count: 1 instead.
 #
 # 5. Choice of groups (take one group of courses, "CHEM 111-112, or CHEM 107"):
 #    "{[CHEM111, CHEM112], [CHEM107]}"   or   "{[CHEM111, CHEM112], CHEM107}"

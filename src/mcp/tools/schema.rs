@@ -91,4 +91,26 @@ mod tests {
             "quickstart must not include the schema header"
         );
     }
+
+    /// The first thing a model writing a degree copies, so it must be one the tools accept.
+    #[test]
+    fn the_quickstart_validates_once_uncommented() {
+        let section = execute(Some("quickstart"));
+        let (_, body) = section
+            .split_once("\n# degree:")
+            .expect("the example starts at `degree:`");
+        let commented = format!("# degree:{body}");
+        let yaml = commented
+            .lines()
+            .map(|line| {
+                line.strip_prefix("# ")
+                    .unwrap_or_else(|| line.trim_start_matches('#'))
+            })
+            .collect::<Vec<_>>()
+            .join("\n");
+        let report = crate::mcp::tools::validate::execute(&yaml, false, true);
+        assert_eq!(report.parse_error, None, "{yaml}");
+        assert!(report.is_valid, "{:#?}", report.errors);
+        crate::test_util::assert_empty(&report.errors);
+    }
 }

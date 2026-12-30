@@ -24,6 +24,25 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::{BTreeMap, HashSet};
 
+/// Deepest parenthesis nesting an expression may have. No catalog comes near it.
+///
+/// The parsers recurse once per level, so without a limit a file of nothing but parentheses
+/// overflows the stack and aborts the process.
+pub const MAX_NESTING_DEPTH: usize = 64;
+
+/// Whether `raw` nests parentheses deeper than [`MAX_NESTING_DEPTH`].
+///
+/// Reading a degree refuses such an expression, naming the course. The parsers here check
+/// too, for callers that build a course themselves, and read it as no prerequisites.
+#[must_use]
+pub fn exceeds_max_nesting(raw: &str) -> bool {
+    let mut depth = 0usize;
+    raw.chars().any(|c| {
+        depth = level_after(depth, c);
+        depth > MAX_NESTING_DEPTH
+    })
+}
+
 /// AND/OR tree form of a prerequisite expression.
 ///
 /// Mirrors the original expression structure (unlike [`parse_to_dnf`], which
@@ -179,8 +198,9 @@ impl<'de> Deserialize<'de> for PrereqExpr {
 
 /// Parse a prerequisite expression into a structural AND/OR tree.
 ///
-/// Returns `None` for empty input. Operator precedence matches
-/// [`parse_to_dnf`]: `&` binds tighter than `|`, parens override.
+/// Returns `None` for empty input and for one nested too deep ([`exceeds_max_nesting`]).
+/// Operator precedence matches [`parse_to_dnf`]: `&` binds tighter than `|`, parens
+/// override.
 ///
 /// # Examples
 /// ```
@@ -194,6 +214,9 @@ impl<'de> Deserialize<'de> for PrereqExpr {
 /// ```
 #[must_use]
 pub fn parse_to_ast(raw: &str) -> Option<PrereqExpr> {
+    if exceeds_max_nesting(raw) {
+        return None;
+    }
     let cleaned = remove_grade_requirements(raw);
     parse_ast_recursive(&cleaned)
 }
@@ -247,7 +270,8 @@ fn parse_ast_recursive(s: &str) -> Option<PrereqExpr> {
 /// * `raw` - The raw prerequisite expression string
 ///
 /// # Returns
-/// A vector of paths, where each path is a vector of course keys
+/// A vector of paths, where each path is a vector of course keys; none for an expression
+/// nested too deep ([`exceeds_max_nesting`])
 ///
 /// # Examples
 /// ```
@@ -260,6 +284,9 @@ fn parse_ast_recursive(s: &str) -> Option<PrereqExpr> {
 /// ```
 #[must_use]
 pub fn parse_to_dnf(raw: &str) -> Vec<Vec<String>> {
+    if exceeds_max_nesting(raw) {
+        return Vec::new();
+    }
     let cleaned = remove_grade_requirements(raw);
     parse_dnf_recursive(&cleaned)
 }
@@ -305,10 +332,13 @@ pub fn parse_to_edges(raw: &str) -> Vec<(String, bool, Option<usize>)> {
 ///
 /// `(MATH124 & MATH126) | MATH127` is one OR-group of three edges whose branches are
 /// `[MATH124, MATH126]` and `[MATH127]`: the edges alone would read as "any one of the
-/// three".
+/// three". An expression nested too deep ([`exceeds_max_nesting`]) has neither.
 #[must_use]
 pub fn parse_prerequisites(raw: &str) -> ParsedPrerequisites {
     let mut result = ParsedPrerequisites::default();
+    if exceeds_max_nesting(raw) {
+        return result;
+    }
     let mut or_group_counter = 0;
 
     let cleaned = remove_grade_requirements(raw);
@@ -565,18 +595,12 @@ fn remove_grade_requirements(s: &str) -> String {
 fn split_at_level(s: &str, delimiter: char) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
-    let mut level: i32 = 0;
+    let mut level = 0usize;
 
     for c in s.chars() {
-        if c == '(' {
-            level += 1;
-            current.push(c);
-        } else if c == ')' {
-            level = level.saturating_sub(1);
-            current.push(c);
-        } else if c == delimiter && level == 0 {
-            parts.push(current.clone());
-            current.clear();
+        level = level_after(level, c);
+        if c == delimiter && level == 0 {
+            parts.push(std::mem::take(&mut current));
         } else {
             current.push(c);
         }
@@ -591,39 +615,45 @@ fn split_at_level(s: &str, delimiter: char) -> Vec<String> {
 
 /// Check if a delimiter exists at top level (not in parentheses)
 fn contains_at_level(s: &str, delimiter: char) -> bool {
-    let mut level: i32 = 0;
-
-    for c in s.chars() {
-        if c == '(' {
-            level += 1;
-        } else if c == ')' {
-            level = level.saturating_sub(1);
-        } else if c == delimiter && level == 0 {
-            return true;
-        }
-    }
-
-    false
+    let mut level = 0usize;
+    s.chars().any(|c| {
+        level = level_after(level, c);
+        c == delimiter && level == 0
+    })
 }
 
-/// Unwrap outer parentheses if they wrap the entire string
+/// The parenthesis level after reading `c` at `level`.
+///
+/// A `)` with nothing open leaves the level at zero. Going below it would hide every later
+/// operator from the top-level tests, and `CS101) & CS102` would read as one course.
+const fn level_after(level: usize, c: char) -> usize {
+    match c {
+        '(' => level + 1,
+        ')' => level.saturating_sub(1),
+        _ => level,
+    }
+}
+
+/// Unwrap outer parentheses, however many pairs wrap the entire string
 fn unwrap_parens(s: &str) -> &str {
-    let trimmed = s.trim();
-    if trimmed.starts_with('(') && trimmed.ends_with(')') {
-        let mut level = 0;
-        for (i, c) in trimmed.chars().enumerate() {
-            if c == '(' {
-                level += 1;
-            } else if c == ')' {
-                level -= 1;
-                if level == 0 && i < trimmed.len() - 1 {
-                    return trimmed;
-                }
-            }
-        }
-        return &trimmed[1..trimmed.len() - 1];
+    let mut trimmed = s.trim();
+    while let Some(inner) = strip_outer_pair(trimmed) {
+        trimmed = inner.trim();
     }
     trimmed
+}
+
+/// The inside of `s` when its first `(` is closed by its last `)`.
+fn strip_outer_pair(s: &str) -> Option<&str> {
+    let inner = s.strip_prefix('(')?.strip_suffix(')')?;
+    let mut level = 1usize;
+    for c in inner.chars() {
+        level = level_after(level, c);
+        if level == 0 {
+            return None;
+        }
+    }
+    Some(inner)
 }
 
 /// Clean a course key (remove parens, trim whitespace)
@@ -767,13 +797,13 @@ mod tests {
     #[test]
     fn test_parse_empty_string() {
         let result = parse_to_dnf("");
-        assert!(result.is_empty());
+        crate::test_util::assert_empty(&result);
     }
 
     #[test]
     fn test_parse_whitespace_only() {
         let result = parse_to_dnf("   ");
-        assert!(result.is_empty());
+        crate::test_util::assert_empty(&result);
     }
 
     #[test]
@@ -811,8 +841,55 @@ mod tests {
     fn test_parse_malformed_parens() {
         // Extra closing paren - should still parse what it can
         let result = parse_to_dnf("CS101)");
-        assert!(!result.is_empty());
+        assert!(!result.is_empty(), "expected at least one entry");
         assert!(result[0].contains(&"CS101".to_string()));
+    }
+
+    /// A stray `)` closes nothing, so the operator after it still splits the expression.
+    #[test]
+    fn test_an_unmatched_closing_paren_does_not_hide_later_operators() {
+        let both = strings(&["CS101", "CS102"]);
+        assert_eq!(parse_to_dnf("CS101) & CS102"), vec![both.clone()]);
+        assert_eq!(edge_shape("CS101) & CS102"), (both, Vec::new()));
+        assert_eq!(edge_shape("CS101) | CS102").1.len(), 1);
+    }
+
+    /// Parentheses are matched by position, so a character of more than one byte (here a
+    /// no-break space pasted from a web page) does not stop the outer pair coming off.
+    #[test]
+    fn test_outer_parens_come_off_around_non_ascii_text_and_when_doubled() {
+        let both = strings(&["CS101", "CS102"]);
+        for raw in ["(CS101\u{a0}& CS102)", "((CS101 & CS102))"] {
+            assert_eq!(parse_to_dnf(raw), vec![both.clone()], "{raw}");
+            assert_eq!(edge_shape(raw).0, both, "{raw}");
+        }
+    }
+
+    /// Every parser recurses once per parenthesis level, so an expression of nothing but
+    /// parentheses is refused before it can overflow the stack.
+    #[test]
+    fn test_nesting_past_the_limit_is_refused_by_every_parser() {
+        let nested = |depth: usize| {
+            let open = "(CS102 | (CS103 & ".repeat(depth / 2);
+            format!("{open}CS101{}", ")".repeat(depth / 2 * 2))
+        };
+        let deepest = nested(MAX_NESTING_DEPTH);
+        assert!(!exceeds_max_nesting(&deepest));
+        assert!(parse_to_ast(&deepest).is_some());
+
+        let hostile = [
+            nested(MAX_NESTING_DEPTH + 2),
+            format!("{}CS101{}", "(".repeat(100_000), ")".repeat(100_000)),
+            nested(100_000),
+            "(".repeat(100_000),
+        ];
+        for raw in &hostile {
+            assert!(exceeds_max_nesting(raw));
+            assert_eq!(parse_to_ast(raw), None);
+            crate::test_util::assert_empty(&parse_to_dnf(raw));
+            assert_eq!(parse_prerequisites(raw), ParsedPrerequisites::default());
+            assert!(extract_strict_prerequisites(raw).is_empty());
+        }
     }
 
     #[test]
@@ -833,7 +910,7 @@ mod tests {
     fn test_parse_with_numbers_only() {
         let result = parse_to_dnf("CS101 & 123");
         // Parser will attempt to parse "123" as a course
-        assert!(!result.is_empty());
+        assert!(!result.is_empty(), "expected at least one entry");
         assert!(result[0].contains(&"CS101".to_string()));
         // The number "123" might be included since it's > 1 char
         // This is expected behavior - parser doesn't validate course format
@@ -1146,7 +1223,7 @@ mod tests {
     fn test_extract_all_with_special_chars() {
         let result = extract_all_courses("CS-101 & CS_102[A] | CS.103");
         // Should extract courses even with special chars
-        assert!(!result.is_empty());
+        assert!(!result.is_empty(), "expected at least one entry");
     }
 
     #[test]
@@ -1192,6 +1269,6 @@ mod tests {
             .join(" | ");
         let paths = parse_to_dnf(&expr);
         assert!(paths.len() <= MAX_DNF_PATHS, "wide OR must be capped");
-        assert!(!paths.is_empty());
+        assert!(!paths.is_empty(), "expected at least one path");
     }
 }

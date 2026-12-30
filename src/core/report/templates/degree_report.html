@@ -617,16 +617,9 @@
     </div>
 
     <script>
-        // Major subject codes for highlighting and sorting
-        const majorSubjects = {{major_subjects_json}};
-
-        // Check if a course ID belongs to a major subject
-        function isMajorCourse(courseId) {
-            if (!majorSubjects || majorSubjects.length === 0) return false;
-            for (const subj of majorSubjects) {
-                if (courseId.startsWith(subj)) return true;
-            }
-            return false;
+        // Whether a row is a course of the major, as the report marked it
+        function isMajorRow(row) {
+            return row.classList.contains('major-course');
         }
 
         // Parse the metric value from "Med / Min / Max" format
@@ -666,8 +659,8 @@
                         if (colIdx === 0) {
                             const aId = aCell.querySelector('strong')?.textContent || aCell.textContent;
                             const bId = bCell.querySelector('strong')?.textContent || bCell.textContent;
-                            const aMajor = isMajorCourse(aId);
-                            const bMajor = isMajorCourse(bId);
+                            const aMajor = isMajorRow(a);
+                            const bMajor = isMajorRow(b);
 
                             // Major courses always first when sorting ascending
                             if (aMajor !== bMajor) {

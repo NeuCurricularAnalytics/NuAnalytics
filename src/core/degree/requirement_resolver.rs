@@ -3,6 +3,11 @@
 //! Converts degree requirements into concrete sets of course options that can
 //! be combined to generate all possible degree plans.
 
+use super::choice_space::{ChoiceOption, ChoiceSpace};
+use super::course_pattern::{self, extract_subject, ExactNumber};
+use super::course_reference::{expand_course_list, reference_credits};
+use super::credit_choices::CreditPool;
+use super::placeholder::placeholder_names_from;
 use crate::core::models::course::Course;
 use crate::core::models::degree::{FromClause, Requirement, RequirementType};
 use fastrand::Rng;
@@ -29,16 +34,19 @@ pub struct ResolvedRequirement {
     /// Category (major, supporting, elective, etc.)
     pub category: Option<String>,
 
-    /// All possible ways to satisfy this requirement
-    /// Each inner Vec is one valid combination of courses
-    pub choices: Vec<Vec<String>>,
+    /// The ways to satisfy this requirement
+    pub choices: ChoiceSpace,
 
     /// Whether this requirement contributes to plan explosion
     /// (has multiple choices that affect metrics)
     pub is_variable: bool,
 
-    /// Estimated contribution to total plan count
+    /// Estimated contribution to total plan count (`usize::MAX` when it is larger)
     pub choice_count: usize,
+
+    /// Whether a `select` pool here had too many combinations to list, so `choices` holds
+    /// only a sample of them and `choice_count` undercounts
+    pub pool_sampled: bool,
 
     /// Whether to exclude courses already used in prior requirements
     pub exclude_used: bool,
@@ -49,6 +57,10 @@ pub struct ResolvedRequirement {
 
     /// For `exclude_used` requirements: the number of courses needed
     pub courses_needed: Option<usize>,
+
+    /// For `exclude_used` requirements whose choices take different numbers of courses: the
+    /// credits needed, in place of `courses_needed`
+    pub credits_needed: Option<f32>,
 }
 
 impl ResolvedRequirement {
@@ -59,24 +71,26 @@ impl ResolvedRequirement {
             id,
             name,
             category,
-            choices: vec![courses],
+            choices: vec![courses].into(),
             is_variable: false,
             choice_count: 1,
+            pool_sampled: false,
             exclude_used: false,
             available_pool: None,
             courses_needed: None,
+            credits_needed: None,
         }
     }
 
     /// Create a variable requirement with multiple choices
     #[must_use]
-    #[allow(clippy::missing_const_for_fn)] // Vec::len() is not const
     pub fn variable(
         id: String,
         name: String,
         category: Option<String>,
-        choices: Vec<Vec<String>>,
+        choices: impl Into<ChoiceSpace>,
     ) -> Self {
+        let choices = choices.into();
         let choice_count = choices.len();
         Self {
             id,
@@ -85,9 +99,11 @@ impl ResolvedRequirement {
             choices,
             is_variable: choice_count > 1,
             choice_count,
+            pool_sampled: false,
             exclude_used: false,
             available_pool: None,
             courses_needed: None,
+            credits_needed: None,
         }
     }
 
@@ -118,6 +134,11 @@ pub struct RequirementResolver<'a> {
     /// Courses from fixed (type: all) requirements that should be excluded
     /// from select requirements with `exclude_used`
     fixed_courses: HashSet<String>,
+
+    /// The next number for a placeholder, by prefix. `free_electives` and
+    /// `foreign_experience` both make `FE…`, and a plan holds each name once, so two
+    /// requirements that numbered from 1 lost the credits of the names they shared.
+    next_placeholder: HashMap<String, u32>,
 }
 
 impl<'a> RequirementResolver<'a> {
@@ -128,6 +149,7 @@ impl<'a> RequirementResolver<'a> {
             courses,
             pattern_cache: HashMap::new(),
             fixed_courses: HashSet::new(),
+            next_placeholder: HashMap::new(),
         }
     }
 
@@ -146,8 +168,9 @@ impl<'a> RequirementResolver<'a> {
         &mut self,
         requirements: &HashMap<String, Requirement>,
     ) -> Vec<ResolvedRequirement> {
-        // Clear fixed courses from any previous resolution
+        // Nothing carries over from any previous resolution
         self.fixed_courses.clear();
+        self.next_placeholder.clear();
 
         // Sort requirements: fixed (type: all) first, then non-exclude_used, then exclude_used
         // This ensures we know which courses are fixed before processing select requirements
@@ -216,7 +239,7 @@ impl<'a> RequirementResolver<'a> {
     ) -> ResolvedRequirement {
         let courses = req.courses.clone().unwrap_or_default();
         // Expand any bundles/equivalents in the course list
-        let expanded = self.expand_course_list(&courses);
+        let expanded = expand_course_list(&courses);
 
         // Track these as fixed courses for exclude_used filtering
         for course in &expanded {
@@ -294,6 +317,31 @@ impl<'a> RequirementResolver<'a> {
             .with_exclude_used(exclude_used);
         }
 
+        let wanted = if req.count.is_some() {
+            None
+        } else {
+            stated_credits(req)
+        };
+        if let Some(target) = wanted {
+            let credits = CreditPool::new(&pool, target, |item| self.item_credits(item));
+            if credits.fixed_count().is_none() {
+                let (choices, sampled) = credits.choices(MAX_MATERIALIZED_COMBINATIONS);
+                let mut resolved = ResolvedRequirement::variable(
+                    id.to_string(),
+                    name.to_string(),
+                    category,
+                    choices,
+                )
+                .with_exclude_used(exclude_used);
+                resolved.pool_sampled = sampled;
+                if exclude_used {
+                    resolved.credits_needed = Some(target);
+                    resolved.available_pool = Some(pool);
+                }
+                return resolved;
+            }
+        }
+
         // Determine how many to select
         let count = self.determine_selection_count(req, &pool);
 
@@ -303,6 +351,9 @@ impl<'a> RequirementResolver<'a> {
                 .with_exclude_used(exclude_used);
         }
 
+        let pool_sampled =
+            Self::combinations_exceed(pool.len(), count, MAX_MATERIALIZED_COMBINATIONS);
+
         // Generate combinations of size `count`, bounding the materialized set so
         // an oversized pool can't exhaust memory (see MAX_MATERIALIZED_COMBINATIONS).
         let combinations = self.bounded_combinations(&pool, count);
@@ -311,6 +362,7 @@ impl<'a> RequirementResolver<'a> {
         let mut resolved =
             ResolvedRequirement::variable(id.to_string(), name.to_string(), category, combinations)
                 .with_exclude_used(exclude_used);
+        resolved.pool_sampled = pool_sampled;
 
         // If exclude_used is true, store the pool for dynamic selection during plan building
         if exclude_used {
@@ -363,8 +415,7 @@ impl<'a> RequirementResolver<'a> {
     /// When a requirement specifies credits but uses a wildcard pattern (like "*:*")
     /// that doesn't match any defined courses, we create placeholder courses to
     /// represent those credits in the plan.
-    #[allow(clippy::unused_self)]
-    fn generate_placeholder_courses(&self, req_id: &str, req: &Requirement) -> Vec<String> {
+    fn generate_placeholder_courses(&mut self, req_id: &str, req: &Requirement) -> Vec<String> {
         // Determine how many credits are needed
         let credits_needed = req
             .credits
@@ -376,14 +427,16 @@ impl<'a> RequirementResolver<'a> {
 
         // Exact: a remainder of 1 is a 1-credit placeholder. It used to be written as the
         // 2-credit short form, so a block stating 10 credits counted as 11.
-        crate::core::degree::placeholder::placeholder_names(
-            &sanitize_placeholder_prefix(req_id),
-            credits,
-            2,
-        )
+        let prefix = sanitize_placeholder_prefix(req_id);
+        let next = self.next_placeholder.entry(prefix.clone()).or_insert(1);
+        let names = placeholder_names_from(&prefix, *next, credits, 2);
+        *next += u32::try_from(names.len()).unwrap_or(0);
+        names
     }
 
     /// Resolve a `one_of` requirement (mutually exclusive paths)
+    ///
+    /// The nested pools stay factored: see [`super::choice_space`].
     fn resolve_oneof_requirement(
         &mut self,
         id: &str,
@@ -391,37 +444,45 @@ impl<'a> RequirementResolver<'a> {
         category: Option<String>,
         req: &Requirement,
     ) -> ResolvedRequirement {
-        let options = req.options.as_ref();
-
-        if options.is_none() || options.unwrap().is_empty() {
-            return ResolvedRequirement::fixed(
-                id.to_string(),
-                name.to_string(),
-                category,
-                Vec::new(),
-            );
-        }
-
-        let mut all_choices: Vec<Vec<String>> = Vec::new();
-
-        for option in options.unwrap() {
-            // Resolve nested requirements for this option
-            let nested_courses = self.resolve_nested_requirements(&option.requirements);
-
-            // Each option produces one or more course combinations
-            // For simplicity, we flatten nested choices into single combinations
-            // More complex handling could preserve nested variability
-            for combo in nested_courses {
-                all_choices.push(combo);
+        let mut pool_sampled = false;
+        // A plan takes one option, so each numbers its placeholders from the same place:
+        // two options of 6 free credits stay the same choice. What follows numbers past
+        // them all.
+        let before = self.next_placeholder.clone();
+        let mut after = before.clone();
+        let mut options = Vec::new();
+        for option in req.options.iter().flatten() {
+            self.next_placeholder.clone_from(&before);
+            let parts = self.resolve_option(&option.requirements);
+            pool_sampled |= parts.iter().any(|part| part.pool_sampled);
+            options.push(ChoiceOption::new(
+                parts.into_iter().map(|part| part.choices).collect(),
+            ));
+            for (prefix, next) in &self.next_placeholder {
+                let furthest = after.entry(prefix.clone()).or_insert(1);
+                *furthest = (*furthest).max(*next);
             }
         }
+        self.next_placeholder = after;
+        let choices = ChoiceSpace::OneOf(options);
 
-        if all_choices.len() <= 1 {
-            let courses = all_choices.into_iter().next().unwrap_or_default();
-            ResolvedRequirement::fixed(id.to_string(), name.to_string(), category, courses)
+        let (id, name) = (id.to_string(), name.to_string());
+        if choices.len() <= 1 {
+            ResolvedRequirement::fixed(id, name, category, choices.first().unwrap_or_default())
         } else {
-            ResolvedRequirement::variable(id.to_string(), name.to_string(), category, all_choices)
+            let mut resolved = ResolvedRequirement::variable(id, name, category, choices);
+            resolved.pool_sampled = pool_sampled;
+            resolved
         }
+    }
+
+    /// Resolve the requirements inside one option of a `one_of`
+    fn resolve_option(&mut self, requirements: &[Requirement]) -> Vec<ResolvedRequirement> {
+        requirements
+            .iter()
+            .enumerate()
+            .map(|(i, req)| self.resolve_requirement(&format!("nested_{i}"), req))
+            .collect()
     }
 
     /// Get the pool of courses for a select requirement
@@ -493,10 +554,8 @@ impl<'a> RequirementResolver<'a> {
         let mut result: Vec<String> = pool.into_iter().collect();
         result.sort_by(|a, b| {
             // First: prefer items with known credits (not bundles without course data)
-            let a_credits = self.get_item_credits(a);
-            let b_credits = self.get_item_credits(b);
-            let a_known = a_credits > 0;
-            let b_known = b_credits > 0;
+            let a_known = self.item_credits(a) > 0.0;
+            let b_known = self.item_credits(b) > 0.0;
             if a_known != b_known {
                 return b_known.cmp(&a_known); // known > unknown
             }
@@ -542,109 +601,20 @@ impl<'a> RequirementResolver<'a> {
             return count as usize;
         }
 
-        let credits_needed = req
-            .credits
-            .or_else(|| req.credit_range.as_ref().map(|r| r.min));
-
-        if let Some(target_credits) = credits_needed {
-            // Calculate how many items from pool are needed to reach target credits
-            // Sort pool by credits (ascending) to prefer smaller combinations
-            let mut pool_with_credits: Vec<(usize, &String, u32)> = pool
-                .iter()
-                .enumerate()
-                .map(|(i, item)| (i, item, self.get_item_credits(item)))
-                .collect();
-
-            // Sort by credits (prefer items that get us closer to target)
-            pool_with_credits.sort_by_key(|(_, _, credits)| *credits);
-
-            // Greedily select items until we reach target credits
-            let mut total = 0u32;
-            let mut count = 0usize;
-            for (_, _, credits) in &pool_with_credits {
-                if total >= target_credits {
-                    break;
-                }
-                total += credits;
-                count += 1;
-            }
-
-            // Ensure we have at least 1 if credits are needed
-            return count.max(1);
+        if let Some(target) = stated_credits(req) {
+            // The same number whichever are taken: the caller handles a pool where it is not.
+            return CreditPool::new(pool, target, |item| self.item_credits(item))
+                .fixed_count()
+                .unwrap_or(1);
         }
 
         // Default: select all
         pool.len()
     }
 
-    /// Get credits for a course or bundle
-    ///
-    /// For bundles like `[AA100, AA101]`, sums the credits of all courses.
-    /// For equivalents like `{CS201, PHIL201}`, uses the first course's credits.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn get_item_credits(&self, item: &str) -> u32 {
-        // Handle bundle syntax: "[CS1800, CS1802]"
-        if item.starts_with('[') && item.ends_with(']') {
-            let inner = &item[1..item.len() - 1];
-            let total: f32 = inner
-                .split(',')
-                .filter_map(|part| {
-                    let trimmed = part.trim();
-                    self.courses.get(trimmed).map(|c| c.credit_hours)
-                })
-                .sum();
-            return total.ceil() as u32;
-        }
-
-        // Handle equivalent syntax: "{CS4530, CS4535}" - use first course's credits
-        if item.starts_with('{') && item.ends_with('}') {
-            let inner = &item[1..item.len() - 1];
-            if let Some(first) = inner.split(',').next() {
-                let trimmed = first.trim();
-                if let Some(course) = self.courses.get(trimmed) {
-                    return course.credit_hours.ceil() as u32;
-                }
-            }
-            return 4; // Default for equivalents
-        }
-
-        // Regular course - look up credits
-        self.courses
-            .get(item)
-            .map_or(4, |c| c.credit_hours.ceil() as u32) // Default to 4 credits if unknown
-    }
-
-    /// Expand a course list, handling bundles and equivalents
-    #[allow(clippy::unused_self)] // Keep as method for consistency
-    fn expand_course_list(&self, courses: &[String]) -> Vec<String> {
-        let mut result = Vec::new();
-
-        for course_ref in courses {
-            // Handle bundle syntax: "[CS1800, CS1802]"
-            if course_ref.starts_with('[') && course_ref.ends_with(']') {
-                let inner = &course_ref[1..course_ref.len() - 1];
-                for part in inner.split(',') {
-                    let trimmed = part.trim();
-                    if !trimmed.is_empty() {
-                        result.push(trimmed.to_string());
-                    }
-                }
-            }
-            // Handle equivalent syntax: "{CS4530, CS4535}" - pick first as default
-            else if course_ref.starts_with('{') && course_ref.ends_with('}') {
-                let inner = &course_ref[1..course_ref.len() - 1];
-                if let Some(first) = inner.split(',').next() {
-                    let trimmed = first.trim();
-                    if !trimmed.is_empty() {
-                        result.push(trimmed.to_string());
-                    }
-                }
-            } else {
-                result.push(course_ref.clone());
-            }
-        }
-
-        result
+    /// Credits of a pool item: see [`reference_credits`].
+    fn item_credits(&self, item: &str) -> f32 {
+        reference_credits(item, |key| self.courses.get(key).map(|c| c.credit_hours))
     }
 
     /// Match a pattern against available courses
@@ -654,83 +624,16 @@ impl<'a> RequirementResolver<'a> {
             return cached.clone();
         }
 
-        let matches = self.do_pattern_match(pattern);
+        let mut matches: Vec<String> = self
+            .courses
+            .keys()
+            .filter(|key| course_pattern::matches(pattern, key, ExactNumber::Thousand))
+            .cloned()
+            .collect();
+        matches.sort();
         self.pattern_cache
             .insert(pattern.to_string(), matches.clone());
         matches
-    }
-
-    /// Perform actual pattern matching
-    fn do_pattern_match(&self, pattern: &str) -> Vec<String> {
-        // Pattern format: "PREFIX:LEVEL" where LEVEL can be "*", "300+", "100-299", etc.
-        let parts: Vec<&str> = pattern.split(':').collect();
-        if parts.len() != 2 {
-            return Vec::new();
-        }
-
-        let prefix = parts[0];
-        let level_spec = parts[1];
-
-        // Handle wildcard prefix "*" - match all prefixes
-        let is_wildcard_prefix = prefix == "*";
-
-        let mut matches = Vec::new();
-
-        for key in self.courses.keys() {
-            // Extract subject from course key (e.g., "CS" from "CS3000")
-            let subject = extract_subject(key);
-
-            // Skip if not matching the prefix (unless wildcard)
-            if !is_wildcard_prefix && subject.as_deref() != Some(prefix) {
-                continue;
-            }
-
-            // Extract course number
-            let number = extract_number(key);
-            if let Some(num) = number {
-                if Self::matches_level_spec(num, level_spec) {
-                    matches.push(key.clone());
-                }
-            }
-        }
-
-        matches.sort();
-        matches
-    }
-
-    /// Check if a course number matches a level specification
-    fn matches_level_spec(number: u32, spec: &str) -> bool {
-        if spec == "*" {
-            return true;
-        }
-
-        // Handle "N+" format (e.g., "2500+", "300+")
-        if let Some(min_str) = spec.strip_suffix('+') {
-            if let Ok(min) = min_str.parse::<u32>() {
-                return number >= min;
-            }
-        }
-
-        // Handle "N-M" format (e.g., "100-299", "3000-3999")
-        if spec.contains('-') {
-            let range_parts: Vec<&str> = spec.split('-').collect();
-            if range_parts.len() == 2 {
-                if let (Ok(min), Ok(max)) =
-                    (range_parts[0].parse::<u32>(), range_parts[1].parse::<u32>())
-                {
-                    return number >= min && number <= max;
-                }
-            }
-        }
-
-        // Handle exact level (e.g., "3000")
-        if let Ok(exact) = spec.parse::<u32>() {
-            // Match level (e.g., 3000 matches 3000-3999)
-            let level = exact / 1000 * 1000;
-            return number >= level && number < level + 1000;
-        }
-
-        false
     }
 
     /// Generate size-`k` combinations from `pool`, fully when `C(n, k)` is small
@@ -830,68 +733,14 @@ impl<'a> RequirementResolver<'a> {
 
         result
     }
-
-    /// Resolve nested requirements and return all course combinations
-    fn resolve_nested_requirements(&mut self, requirements: &[Requirement]) -> Vec<Vec<String>> {
-        if requirements.is_empty() {
-            return vec![Vec::new()];
-        }
-
-        // Resolve each nested requirement
-        let resolved: Vec<ResolvedRequirement> = requirements
-            .iter()
-            .enumerate()
-            .map(|(i, req)| self.resolve_requirement(&format!("nested_{i}"), req))
-            .collect();
-
-        // Compute cartesian product of all choices
-        Self::cartesian_product_of_choices(&resolved)
-    }
-
-    /// Compute cartesian product of requirement choices
-    fn cartesian_product_of_choices(requirements: &[ResolvedRequirement]) -> Vec<Vec<String>> {
-        if requirements.is_empty() {
-            return vec![Vec::new()];
-        }
-
-        let mut result = vec![Vec::new()];
-
-        for req in requirements {
-            let mut new_result = Vec::new();
-            for existing in &result {
-                for choice in &req.choices {
-                    let mut combined = existing.clone();
-                    combined.extend(choice.iter().cloned());
-                    new_result.push(combined);
-                }
-            }
-            result = new_result;
-        }
-
-        result
-    }
 }
 
-/// Extract subject code from a course key (e.g., "CS" from "CS3000")
-fn extract_subject(key: &str) -> Option<String> {
-    let subject: String = key.chars().take_while(|c| c.is_alphabetic()).collect();
-    if subject.is_empty() {
-        None
-    } else {
-        Some(subject)
-    }
-}
-
-/// Extract course number from a course key (e.g., 3000 from "CS3000", 310 from "CS310H")
-///
-/// Extracts leading digits after the prefix, ignoring any trailing letters (like "H" for honors)
-fn extract_number(key: &str) -> Option<u32> {
-    let number_str: String = key
-        .chars()
-        .skip_while(|c| c.is_alphabetic())
-        .take_while(char::is_ascii_digit)
-        .collect();
-    number_str.parse().ok()
+/// The credits a requirement asks for: `credits`, or the least of its `credit_range`.
+#[allow(clippy::cast_precision_loss)] // Credits are small integers
+pub(super) fn stated_credits(req: &Requirement) -> Option<f32> {
+    req.credits
+        .or_else(|| req.credit_range.as_ref().map(|range| range.min))
+        .map(|credits| credits as f32)
 }
 
 /// Sanitize a requirement ID to create a placeholder course prefix
@@ -901,7 +750,7 @@ fn sanitize_placeholder_prefix(req_id: &str) -> String {
     // First letter of each snake_case word, up to 4 chars.
     //
     // Only *alphabetic* initials count. Ids like `nested_1` (see
-    // `resolve_nested_requirements`) would otherwise yield the prefix "N1" and a
+    // `resolve_option`) would otherwise yield the prefix "N1" and a
     // placeholder named `N101` — indistinguishable from a real 100-level course, and
     // missed by `is_placeholder_course`, so it leaked into per-course metrics as if it
     // were a catalogue course.
@@ -992,7 +841,7 @@ mod tests {
         assert_eq!(result.id, "core");
         assert!(!result.is_variable);
         assert_eq!(result.choice_count, 1);
-        assert_eq!(result.choices[0], vec!["CS1000", "CS2000"]);
+        assert_eq!(result.choices.get(0).unwrap(), ["CS1000", "CS2000"]);
     }
 
     #[test]
@@ -1037,6 +886,50 @@ mod tests {
         // C(3,2) = 3 combinations
         assert_eq!(result.choice_count, 3);
         assert_eq!(result.choices.len(), 3);
+    }
+
+    /// 6 credits of 4- and 3-credit courses take two courses whichever they are, as before;
+    /// 7 take two only when one of them carries 4.
+    #[test]
+    fn test_select_by_credits_takes_no_more_courses_than_it_needs() {
+        let courses = sample_courses();
+        let choices = |credits: u32, pool: &[&str]| {
+            let req = serde_json::json!({
+                "type": "select", "category": "major", "credits": credits,
+                "from": {"courses": pool},
+            });
+            RequirementResolver::new(&courses)
+                .resolve_requirement("r", &serde_json::from_value(req).unwrap())
+        };
+        let pool = ["CS3000", "CS3500", "MATH1000", "MATH2000"];
+        assert_eq!(choices(6, &pool).choice_count, 6);
+
+        let seven = choices(7, &pool);
+        assert_eq!(
+            seven.choice_count,
+            5,
+            "{:?}",
+            seven.choices.iter().collect::<Vec<_>>()
+        );
+        assert!(!seven
+            .choices
+            .iter()
+            .any(|c| c.iter().all(|course| course.starts_with("MATH"))));
+        assert!(seven.choices.iter().all(|c| c.len() == 2));
+    }
+
+    #[test]
+    fn test_a_one_of_with_nothing_to_choose_is_fixed() {
+        let courses = sample_courses();
+        let mut resolver = RequirementResolver::new(&courses);
+        let one = r#"[{"id": "a", "name": "a", "requirements": [{"type": "all", "courses": ["CS1000"]}]}]"#;
+        for (options, want) in [("null", vec![]), ("[]", vec![]), (one, vec!["CS1000"])] {
+            let text = format!(r#"{{"type": "one_of", "options": {options}}}"#);
+            let req: Requirement = serde_json::from_str(&text).unwrap();
+            let path = resolver.resolve_requirement("path", &req);
+            assert_eq!(path.choices.iter().collect::<Vec<_>>(), [want], "{options}");
+            assert_eq!((path.choice_count, path.is_variable), (1, false));
+        }
     }
 
     #[test]
@@ -1139,23 +1032,6 @@ mod tests {
     }
 
     #[test]
-    fn test_expand_course_list_bundles() {
-        let courses = sample_courses();
-        let resolver = RequirementResolver::new(&courses);
-
-        let list = vec![
-            "[CS1000, CS1001]".to_string(),
-            "CS2000".to_string(),
-            "{CS3000, CS3500}".to_string(),
-        ];
-
-        let expanded = resolver.expand_course_list(&list);
-
-        // Bundle expands, equivalent picks first
-        assert_eq!(expanded, vec!["CS1000", "CS1001", "CS2000", "CS3000"]);
-    }
-
-    #[test]
     fn test_pattern_matching() {
         let courses = sample_courses();
         let mut resolver = RequirementResolver::new(&courses);
@@ -1169,14 +1045,6 @@ mod tests {
         assert!(upper_cs.contains(&"CS3000".to_string()));
         assert!(upper_cs.contains(&"CS4000".to_string()));
         assert!(!upper_cs.contains(&"CS2000".to_string()));
-    }
-
-    #[test]
-    fn test_extract_subject_and_number() {
-        assert_eq!(extract_subject("CS3000"), Some("CS".to_string()));
-        assert_eq!(extract_subject("MATH1234"), Some("MATH".to_string()));
-        assert_eq!(extract_number("CS3000"), Some(3000));
-        assert_eq!(extract_number("MATH1234"), Some(1234));
     }
 
     #[test]

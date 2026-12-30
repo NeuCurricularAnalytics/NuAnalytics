@@ -4,6 +4,10 @@ on:
   pull_request:
     branches: [main]
 
+# These jobs read the code and report; nothing here needs to write to the repository.
+permissions:
+  contents: read
+
 jobs:
   test:
     name: Run Tests
@@ -12,9 +16,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Rust
-        uses: dtolnay/rust-toolchain@stable
-
+      # Installs exactly what rust-toolchain.toml names.
+      - name: Install pinned toolchain
+        run: rustup toolchain install
 
       - name: Run Rust tests
         run: cargo test --workspace --all-features

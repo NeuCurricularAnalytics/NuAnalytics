@@ -1,5 +1,7 @@
-# A small, complete degree that validates with 0 errors. Fictional institution; every
-# construct below is one a real catalog needs. Mirror its shape, not its courses.
+# A small, complete degree. It validates with 0 errors when unmatched patterns are allowed
+# (allow_unmatched_patterns=true, or --allow-unmatched-patterns), because its humanities
+# pool is not enumerated. The institution is fictional; every construct below is one a real
+# catalog needs. Mirror its shape, not its courses.
 
 degree:
   id: example-state-bs-cs-2025

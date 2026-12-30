@@ -4,6 +4,151 @@ All notable changes to NuAnalytics are recorded here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project uses semantic versioning.
 
+## [0.8.0] — 2026-12-30
+
+**Before upgrading, if you run a database:**
+
+1. **Re-apply `docs/database/programs-schema.sql`** (safe to run again). Until you do, anyone
+   who has your endpoint and anon key can run `SELECT`s without signing in; see Security.
+2. **Sign in once more** with `nuanalytics db login`. A saved session now names the backend
+   it is for, and one saved by an earlier version does not.
+3. Run `nuanalytics db doctor`, which now checks both of these and whether strangers can
+   create accounts.
+4. **Analyze and import your degrees again** when you want their figures to match this
+   version (next section). Stored runs keep theirs until then.
+
+### Analysis results change
+Six defects made plans differ from what a degree asks for. Fixing them changes the figures of
+about four in ten degrees in our test collection, one in eight by 5% or more.
+
+- **Required gen-ed courses were missing from every plan.** A `gen_ed` requirement that
+  states neither `credits` nor `count`, such as an `all` list of courses, was skipped, and
+  elective filler took its place. A `count` of four or more 4-credit courses stopped early.
+- **A `select` by `credits` could take far too many.** The number of courses came from the
+  smallest ones, then any courses of that number were taken: 8 credits from three 1-credit
+  and five 4-credit courses gave up to 20. It now takes no more than it needs, and counts
+  half credits as halves.
+- **Real courses with the subject `ELEC` were removed from plans** as if they were elective
+  filler.
+- **Two requirements could share placeholder names**, and the credits of one were lost:
+  `free_electives` and `foreign_experience` both made `FE01`.
+- **A course with only a `credit_range` counted as 0 credits.** It counts the least of its
+  range.
+- **One course with the right attribute cancelled a gen-ed requirement of any size.** It now
+  counts for the credits it carries, and the plan takes the rest.
+
+### Security
+- **The SQL functions could be called without signing in.** `query_readonly` and
+  `query_readonly_params` were revoked from `PUBLIC`, but Supabase installations also grant
+  every new function to the `anon` role by name, and that grant stayed. The anon key is
+  public by design. Row-level security still hid every table, but not the database's
+  settings, and self-hosted stacks created before Supabase docker 0.8.2 keep the JWT signing
+  secret there. On such a stack, follow "Databases set up before 0.8.0" in
+  `docs/database/setup.md`, which includes changing the secret.
+- **A project's `nuanalytics.toml` could receive your session.** It may set the endpoint, and
+  the saved session went to whatever endpoint was configured. A session is now sent only to
+  the backend that issued it.
+- **HTML reports could run script from a degree.** Course titles, ids and names went into
+  the page unescaped, so a program stored by one member could run script in another's
+  browser. Everything taken from a degree is now escaped.
+- **MCP tools could read and replace files that are not degrees.** A `path` is now read only
+  when it is a `.yaml`, `.yml` or `.json` file of at most 16 MB, and a parse error no longer
+  repeats the file. A tool writes only its own file types, and without `overwrite=true` never
+  over an existing file or through a link. `convert_degree`, `trim_degree` and
+  `render_plan_graph` are marked destructive, so a client may ask before running them.
+- PDF reports no longer turn off Chrome's sandbox (so they cannot be made as root), and the
+  page is printed from a private temporary file.
+- A prerequisite nested more than 64 parentheses deep is refused when a degree is read. It
+  could overflow the stack and stop the MCP server.
+- **A project's `nuanalytics.toml` could write to any of your files.** Its log file could be
+  aimed at a shell startup file. `logging.file` and `database.auth_file` in a project file
+  must now stay inside the project; anything else is ignored with a warning.
+- The setup guide did not say to turn sign-ups off, and every signed-in account can change
+  the data. It does now, and `db doctor` warns when they are open.
+- `database.management_key` is masked wherever the configuration is shown, and the file that
+  holds it is readable only by its owner. The session file is owner-only from the moment it
+  is created, and is replaced in one step.
+- Redirects are followed only within the backend, and signing in over plain `http` to
+  another machine prints a warning.
+- Dependencies updated: 34 of the 35 advisories `cargo audit` listed are gone. The one left
+  is in an HTTP client this tool does not use.
+
+### Fixed
+- **`degree analyze` no longer runs out of memory on a `one_of` whose options hold several
+  large pools.** Each option was multiplied out into a list of every combination before
+  `max_plans` applied: 13.9 million for Indiana University Bloomington's BS in Computer
+  Science, which took over 23 GB. The pools are now stored once and a combination is worked
+  out when its plan is analyzed. That degree peaks under 20 MB at 10,000 plans.
+- Samples were reported as the full population (the MCP's `is_full_population`,
+  `was_truncated` and `population_size`) in two cases: when dropped duplicates left a run a
+  few plans below `max_plans`, and when a `select` pool had more than 2,000 combinations, of
+  which only 2,000 are listed. Whether a run is complete, fresh or stored, now depends on
+  the size of the degree's plan space and not on the number of plans processed.
+- **`--include` no longer locks a `one_of` to an option that lists no courses.** With any
+  included course, a choice such as "Technology Focus or Minor" was locked to the minor,
+  whose courses are not listed, and the other option was left out of every plan. Colorado
+  State's plan space shrank by a factor of 42,001 on `--include MATH156`, a course that
+  choice does not offer. Only a choice made of included courses is locked in now.
+- `--include` counts toward an `exclude_used` requirement instead of adding a course on top
+  of it. Results of `--include` runs can change.
+- A plan space with more combinations than a 64-bit integer holds is sampled across every
+  requirement. Its first requirements used to stay near their first choices.
+- Overlapping circular prerequisites no longer leave a degree with 0 plans.
+- **`db import` could pair a new analysis with an old document.** A changed full report
+  imported without `--replace` stored its run beside the program it did not match. It now
+  stores nothing. A trimmed (or other non-full) run attaches to an existing program without
+  `--replace`, which it never needed.
+- Replacing a program removes the course and requirement rows its new document no longer
+  has. SQL queries still saw them.
+- `db ipeds-import --dir` could take another year's file and store it under `--year`. It now
+  takes only that year's, and prefers a loose revised (`_RV`) file.
+- A project's `nuanalytics.toml` that could not be used was dropped without a word, and one
+  using the old key name `token` always was. The old name works, and any problem with a
+  configuration file is printed on every command.
+- Every database request renews a rejected session once. Three kinds did not, and reported
+  that they had. Token refresh has a time limit.
+- `db doctor` recognises a missing table on PostgREST 13 and later, and `db validate`
+  refuses to compare rows the backend cut short.
+- The planner reads and writes course names containing commas. Such rows lost their credits
+  and course number. Plan CSVs quote curriculum and institution names that contain one.
+- `degree validate` no longer reports circular prerequisites that are not there, accepts
+  `*:300+`, and lists findings in a fixed order.
+- `degree trim` honours `credit_range`, bundles and strict corequisites, and gives the same
+  file every time, with YAML in key order.
+- Course names and gen-ed codes with accented letters no longer crash reports or analysis,
+  and box plots of a single value draw their axis.
+- MCP: `get_course_detail` reported success for a course a stored program does not have;
+  `analyze_degree` suggested a larger `max_plans` when the time limit had stopped the run;
+  `compare_degrees` ignored a `variant` it could not use; and more failures carry a specific
+  error code.
+- Doctoral award levels were described as 9. They are 17, 18 and 19.
+
+### Changed
+- **A sampled degree represents every option of a `one_of`.** An option with few
+  combinations beside one with millions could be missing from the sample, and the shortest
+  path with it: Colorado State's simplest plan (complexity 146) was missing from its sample of
+  10,000. Each option now gets at least a tenth of an equal share, or all it has.
+- **`degree validate` reports a pattern that no plan can draw from** as an error, where the
+  subject in the pattern is not how the course codes begin (`COMP SCI:2000+` for
+  `COMPSCI5100`). Such a pool was already empty in analysis. `--allow-unmatched-patterns`
+  makes it a warning.
+- A `prerequisites` list (`[CS101]`) is an error. It was ignored.
+- `db ipeds-import` requires `--year`. It defaulted to 2023.
+- Commands that reported a failure and exited 0 now exit 1: `planner`, `db import` with
+  several files, `db exec-sql`, `config get` with an unknown key, `degree normalize`, and
+  `degree analyze` when the report JSON cannot be written.
+- `import_failures.log` also lists files that were blocked, with the reason, and
+  `failures.log` is written with `--no-metrics`.
+- `schema.sql` can be run again, and both schema files grant table access to signed-in users.
+  Supabase installations made since 2026-12-21 no longer do that by default, so 0.7.1's
+  schema did not work on them.
+- HTML report file names replace spaces and path characters with `_`.
+- `ResolvedRequirement::choices` is a `ChoiceSpace` instead of a `Vec<Vec<String>>`
+  (library API).
+- Maintainer notes are no longer part of the published crate.
+- Builds with Rust 1.100, pinned in `rust-toolchain.toml` for local builds and CI alike, so
+  a new stable release cannot fail the lint gate on unchanged code.
+
 ## [0.7.1] — 2026-10-27
 
 **Fixed:** `db cip set` and `db cip import` no longer warn that a minor has no award

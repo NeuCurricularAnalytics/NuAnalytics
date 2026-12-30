@@ -60,6 +60,12 @@ pub mod functions {
 pub mod codes {
     /// `PostgREST`: no function with this name and these arguments in its schema cache.
     pub const FUNCTION_NOT_FOUND: &str = "PGRST202";
+    /// `PostgREST`: no table with this name in its schema cache (version 13 and later;
+    /// earlier versions report [`UNDEFINED_TABLE`]).
+    pub const TABLE_NOT_FOUND: &str = "PGRST205";
+    /// `insufficient_privilege` — the role was not granted the table or function, or a
+    /// policy refused the row.
+    pub const INSUFFICIENT_PRIVILEGE: &str = "42501";
     /// A write inside a read-only transaction.
     pub const READ_ONLY_TRANSACTION: &str = "25006";
     /// Cancelled — `statement_timeout` expired.

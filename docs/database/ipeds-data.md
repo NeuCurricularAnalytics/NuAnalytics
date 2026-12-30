@@ -1,17 +1,24 @@
 # IPEDS Data — What to Download and How to Import
 
 IPEDS (the Integrated Postsecondary Education Data System) is the U.S. Department of
-Education's database of colleges and universities. NuAnalytics imports two of its annual
-survey files, which back the institution lookups and the completion demographics.
+Education's database of colleges and universities. NuAnalytics imports two of its yearly
+files: one lists the institutions, and one counts the degrees they awarded, by field, race
+and gender. IPEDS calls an awarded degree or certificate a **completion**.
+
+You need a [database](setup.md) and a signed-in session.
 
 ## What is imported
 
 | Survey | File | Tables | Content |
 |---|---|---|---|
-| **HD** — institutional characteristics | `HD{year}.zip` | `institutions` | Name, location, control, level, size, locale, Carnegie classification, HBCU and tribal status |
-| **C_A** — completions by award level | `C{year}_A.zip` | `completions`, `institution_completion_totals` | Every completion row, and per-institution totals, in one pass |
+| **HD** — institutions | `HD{year}.zip` | `institutions` | Name, location, public or private, level, size, setting, Carnegie classification, HBCU and tribal status |
+| **C_A** — completions by award level | `C{year}_A.zip` | `completions`, `institution_completion_totals` | Every completions row, and each institution's totals |
 
-The two tables behave differently across years:
+**A completions file is named for the year it ends in.** `C2024_A` counts degrees awarded
+from July 2023 to June 2024, the 2023-2024 academic year. Every command here takes the year
+in the file's name.
+
+The tables treat years differently:
 
 - **`institutions` has no year.** It holds one row per institution, and the last HD file
   imported wins. Import years oldest first; importing an HD file older than what is stored
@@ -20,33 +27,22 @@ The two tables behave differently across years:
 - **`completions` is keyed by year.** Each year's rows sit beside the others, so years can
   be imported in any order and re-imported without touching another year.
 
-Every completions row is stored: all CIP codes, both major numbers, every award level —
-about 300,000–314,000 rows per year. Nothing is filtered on import; choosing computing
-programs (CIP family `11`, plus `30.7001` Data Science and `30.7099` Multi/Interdisciplinary
-Studies, Other) is a query-time decision. That table size is also why a `PGRST_DB_MAX_ROWS`
-cap matters — see `db doctor`'s row-limit check.
+Every completions row is stored, about 300,000 a year: every CIP code (the federal code for a
+field of study), every award level, and both first and second majors. Nothing is left out on
+import. You choose the fields when you query. Computing, for example, is the codes that start
+with `11`, plus `30.7001` for data science.
 
 `institution_completion_totals` holds each institution's totals per award level and year,
-summed over every CIP code except 99 (IPEDS's grand-total row, which is the sum of the
-others) and over both major numbers. The built-in demographics queries sum `completions`
-directly; the table is for SQL (`query_sql`, `db query --sql`) that wants whole-school
-totals. For first majors only, or a subset of CIP codes, sum `completions` instead.
+for your own SQL. It counts first and second majors together. CIP code 99 is IPEDS's own
+grand total, so it is left out: adding it to the other rows would count everyone twice.
 
-The fall enrollment survey (EF) is not used. Each demographic baseline is the completions
-of all graduates at the same institutions, which answers the question that matters here:
-is the profile of computing graduates in proportion to the profile of all graduates?
-
-## What is stored now
-
-The four years 2022–2025, checked on 2026-10-01 against the files from NCES: every year's
-completions row count and all 21 count columns, summed over every row, equal the file.
-2022 and 2023 hold the revised releases (see below). Every `institution_completion_totals`
-row equals its detail rows on all 21 columns. `institutions` holds the 2025 directory.
+IPEDS enrollment data is not used. When a query compares a group's share of computing
+degrees, it compares it with the group's share of all degrees at the same institutions.
 
 ## Where to download
 
-From the IPEDS Data Center, <https://nces.ed.gov/ipeds/use-the-data> (every file:
-<https://nces.ed.gov/ipeds/datacenter/DataFiles.aspx>). Past years download directly:
+Start at <https://nces.ed.gov/ipeds/use-the-data>. The complete list of files is at
+<https://nces.ed.gov/ipeds/datacenter/DataFiles.aspx>. Past years download directly:
 
 ```sh
 mkdir -p ~/ipeds && cd ~/ipeds
@@ -54,24 +50,21 @@ curl -L -O https://nces.ed.gov/ipeds/datacenter/data/HD2024.zip
 curl -L -O https://nces.ed.gov/ipeds/datacenter/data/C2024_A.zip
 ```
 
-**The newest release does not download this way.** `HD2025.zip` returned 404 to `curl`
-even with browser headers and a referer, while `HD2024.zip` succeeded the same way. Save
-the current year's files from the Data Center in a browser.
+**The newest year may not download this way.** If `curl` gets a 404, save the files from the
+Data Center in a browser.
 
 ## Things the files do that the importer handles
 
-- **Revised releases.** `C2022_A.zip` and `C2023_A.zip` each contain the provisional file
-  and a revised one (`c2022_a_rv.csv`, `C2023_a_RV.csv`), which corrects totals and adds
-  and retracts rows. The importer reads the revised file whenever an archive has one.
-- **Padded headers.** The 2022 completions header ends `CNRALW` followed by two spaces.
-  Headers are trimmed before they are matched; before that fix, every 2022 row was stored
-  with no count of nonresident-alien women (re-imported 2026-10-01).
-- **Inconsistent case.** `hd2022.csv` and `hd2025.csv` are lowercase, `HD2023.csv` and
-  `HD2024.csv` uppercase. `--dir` matches either.
-- **Encoding.** Some years are CP1252, not UTF-8 (`HD2022` has an `é` as byte `0xE9`). The
-  importer tries UTF-8, falls back to CP1252, and says which file needed it.
-- **Carnegie vintages.** An HD file can carry several Carnegie classification columns
-  (`C21BASIC`, `C18BASIC`, `C15BASIC`, …). The importer takes the newest.
+- **Revised releases.** IPEDS often corrects a year later. The archive then holds both the
+  first file and the revised one, whose name ends in `_RV`. The importer uses the revised
+  one. It does the same when `--dir` holds both as separate files.
+- **Spaces in column names.** They are removed before columns are matched.
+- **Upper and lower case.** File names vary from year to year (`hd2022.csv`, `HD2023.csv`).
+  `--dir` finds either.
+- **Text encoding.** Some years are not in UTF-8. The importer tries UTF-8, then CP1252, and
+  says which file needed it.
+- **Several Carnegie classifications.** An HD file can hold the classifications of several
+  years. The importer takes the newest.
 
 ## Importing
 
@@ -92,7 +85,10 @@ nuanalytics db ipeds-import --year 2024 \
 nuanalytics db ipeds-import --year 2024 --dir ~/ipeds/     # finds HD2024.* and C2024_A.*
 ```
 
-Either file can be imported alone. Re-importing a year upserts in place.
+`--year` is required, and `--dir` takes only that year's files. Every row is stored under
+`--year`, so when you name a file yourself, give the year in its name.
+
+Either file can be imported alone. Importing a year again updates it.
 
 The output looks like this:
 
@@ -111,35 +107,29 @@ nuanalytics db validate ~/ipeds/C2024_A.zip --year 2024
 nuanalytics db validate ~/ipeds/HD2025.zip  --year 2025
 ```
 
-For completions it compares the row count for the year exactly and every column on a
-sample of 150 institutions. For HD it compares every column of every institution and
-checks which Carnegie vintage the stored values came from.
+For completions it compares the number of rows for the year, and every column for a sample of
+150 institutions. For HD it compares every column of every institution, and says which year's
+Carnegie classification is stored.
 
-Two limits to know:
+Two limits:
 
-- **It parses the file with the importer's own code**, so it cannot catch a parsing
-  defect — both sides share it. The padded 2022 header passed validation for exactly this
-  reason. Comparing per-column sums over every row, computed from the CSV independently,
-  is what found it.
-- **HD only validates against the newest year.** `institutions` holds the latest
-  directory, so validating an older HD file reports mismatches in names, locales and sizes
-  that are expected, not faults.
+- **It reads the file with the importer's own code**, so it cannot find a mistake in how the
+  file is read. To check that, add up a few columns of the CSV yourself and compare them with
+  sums over `completions`.
+- **Only the newest HD file can match.** `institutions` holds one row per institution, from
+  the last file imported. An older file shows differences, which is expected.
 
 ## CIP code seed data
 
-The `cip_codes` table maps the 2,173 six-digit codes of the CIP 2020 taxonomy to their
-titles. It is one of the seed files `db bootstrap` applies when a backend is set up (see
-[setup.md](setup.md)); the file is `docs/database/cip-seed.sql`, generated from the NCES
-2010→2020 crosswalk (<https://nces.ed.gov/ipeds/cipcode/Files/Crosswalk2010to2020.csv>),
-which includes the computing codes new in 2020 such as `11.0902` Cloud Computing and
-`30.7001` Data Science, General. Nothing enforces it as a foreign key; completions with a
-code missing from it still import.
+The `cip_codes` table gives the title of each of the 2,173 CIP 2020 codes. `db bootstrap`
+fills it when the database is [set up](setup.md). The file is `docs/database/cip-seed.sql`,
+made from the government's
+[2010 to 2020 crosswalk](https://nces.ed.gov/ipeds/cipcode/Files/Crosswalk2010to2020.csv).
+Completions with a code that is not in the table are still imported.
 
 ## Data use
 
-IPEDS data is free and public. Cite it in publications as the
-[IPEDS Data Use Agreement](https://nces.ed.gov/ipeds/datacenter/InstitutionByName.aspx)
-asks:
+IPEDS data is free and public. Cite it in publications as:
 
 > U.S. Department of Education, National Center for Education Statistics, Integrated
 > Postsecondary Education Data System (IPEDS), [Survey Component], [Year].

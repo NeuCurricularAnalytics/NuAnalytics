@@ -73,12 +73,10 @@ impl PdfReporter {
         let status = Command::new(chrome_cmd)
             .arg("--headless=new")
             .arg("--disable-gpu")
-            .arg("--no-sandbox")
             // Force complete rendering and JavaScript execution
             .arg("--run-all-compositor-stages-before-draw")
             // Extended timeout to ensure all JavaScript (including setTimeout) has time to complete
             .arg("--virtual-time-budget=60000") // 60 seconds for JS and timeouts to complete
-            .arg("--disable-features=IsolateOrigins,site-per-process")
             .arg("--enable-features=NetworkService,NetworkServiceInProcess")
             // Force synchronous painting and wait for layout
             .arg("--enable-automation")
@@ -91,7 +89,11 @@ impl PdfReporter {
             .status()?;
 
         if !status.success() {
-            return Err("Chrome PDF conversion failed".into());
+            return Err(format!(
+                "Chrome PDF conversion failed ({status}). If you are running as root, use an \
+                 ordinary account: Chrome refuses to start as root."
+            )
+            .into());
         }
 
         Ok(())
@@ -138,20 +140,16 @@ impl ReportGenerator for PdfReporter {
     /// First generates an HTML report, then converts it to PDF using
     /// headless Chrome/Chromium or a specified converter.
     fn generate(&self, ctx: &ReportContext, output_path: &Path) -> Result<(), Box<dyn Error>> {
-        // Generate HTML report to temporary file
-        let temp_dir = std::env::temp_dir();
-        let html_path = temp_dir.join(format!("nuanalytics_report_{}.html", std::process::id()));
+        // A new file only this account can read, under a random name. In a shared temporary
+        // directory a name that can be guessed can be put there first, as a link to a file
+        // of ours or with another page in it. Dropping it deletes it, on failure too.
+        let html = tempfile::Builder::new()
+            .prefix("nuanalytics-report-")
+            .suffix(".html")
+            .tempfile()?;
 
-        let html_reporter = HtmlReporter::new();
-        html_reporter.generate(ctx, &html_path)?;
-
-        // Convert HTML to PDF
-        self.convert_html_to_pdf(&html_path, output_path)?;
-
-        // Clean up temporary HTML file
-        let _ = std::fs::remove_file(&html_path);
-
-        Ok(())
+        HtmlReporter::new().generate(ctx, html.path())?;
+        self.convert_html_to_pdf(html.path(), output_path)
     }
 
     /// Render method for consistency with other reporters
@@ -159,5 +157,70 @@ impl ReportGenerator for PdfReporter {
         Ok(String::from(
             "PDF reports are generated via HTML-to-PDF conversion.",
         ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::metrics_export::CurriculumSummary;
+    use crate::core::models::{Plan, School, DAG};
+    use crate::core::report::term_scheduler::TermPlan;
+    use std::collections::HashMap;
+
+    /// A converter that records what it was given instead of printing: its arguments in
+    /// `<pdf>.args`, the page as the PDF, and `ls -l` of the page.
+    #[cfg(unix)]
+    fn recording_converter(dir: &Path) -> std::path::PathBuf {
+        use std::os::unix::fs::PermissionsExt;
+        let script = dir.join("chrome.sh");
+        std::fs::write(
+            &script,
+            "#!/bin/sh\n\
+             for arg; do\n  case $arg in\n    --print-to-pdf=*) pdf=${arg#*=};;\n    \
+             file://*) page=${arg#file://};;\n  esac\ndone\n\
+             printf '%s\\n' \"$@\" > \"$pdf.args\"\n\
+             cp \"$page\" \"$pdf\"\nls -l \"$page\" > \"$pdf.mode\"\n",
+        )
+        .expect("write");
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).expect("chmod");
+        script
+    }
+
+    /// The page is printed from a private file with a name nobody can predict, which is gone
+    /// afterwards, by a browser with its sandbox and site isolation on.
+    #[cfg(unix)]
+    #[test]
+    fn test_the_page_is_private_and_the_browser_keeps_its_protections() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let school = School::new("Test University".to_string());
+        let plan = Plan::new("CS Plan".to_string(), "BS".to_string());
+        let metrics = HashMap::new();
+        let summary = CurriculumSummary::from_metrics(&plan, &school, &metrics);
+        let dag = DAG::new();
+        let term_plan = TermPlan::new(8, false, 15.0);
+        let ctx = ReportContext::new(&school, &plan, None, &metrics, &summary, &dag, &term_plan);
+
+        let converter = recording_converter(dir.path());
+        let reporter = PdfReporter::with_converter(&converter.to_string_lossy());
+        let mut pages = Vec::new();
+        for name in ["a.pdf", "b.pdf"] {
+            let pdf = dir.path().join(name);
+            reporter.generate(&ctx, &pdf).expect("a PDF");
+            let read = |suffix: &str| {
+                std::fs::read_to_string(dir.path().join(format!("{name}{suffix}"))).expect(name)
+            };
+            assert!(read("").contains("Test University"));
+            assert!(read(".mode").starts_with("-rw-------"), "{}", read(".mode"));
+            let args = read(".args");
+            for flag in ["no-sandbox", "IsolateOrigins", "site-per-process"] {
+                assert!(!args.contains(flag), "{flag}: {args}");
+            }
+            let page = args.lines().find_map(|a| a.strip_prefix("file://"));
+            let page = page.expect("a page").to_string();
+            assert!(!Path::new(&page).exists(), "{page} was left behind");
+            pages.push(page);
+        }
+        assert_ne!(pages[0], pages[1]);
     }
 }

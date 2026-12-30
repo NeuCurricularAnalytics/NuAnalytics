@@ -97,6 +97,10 @@ fn find_rows(value: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
         return Some(arr);
     }
     let obj = value.as_object()?;
+    // An error may list the accepted values: rows of those would bury the error itself.
+    if obj.contains_key("error") {
+        return None;
+    }
     let mut arrays = obj.values().filter_map(serde_json::Value::as_array);
     let first = arrays.next()?;
     if arrays.next().is_none() {

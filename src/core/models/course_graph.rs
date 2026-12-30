@@ -390,9 +390,13 @@ impl CourseGraph {
 
     /// Break cycles in the graph by removing edges
     ///
-    /// When cycles exist (often due to OR-prerequisites creating circular paths),
-    /// this method removes one edge from each cycle to create a valid DAG.
-    /// Prefers removing optional (OR-group) edges over required edges.
+    /// When cycles exist (often due to OR-prerequisites creating circular paths), this
+    /// method removes one edge from each to create a valid DAG. Prefers removing optional
+    /// (OR-group) edges over required edges.
+    ///
+    /// Cycles can overlap. One that an earlier removal already broke loses nothing more,
+    /// and one the first search passed over is found by searching again: `detect_cycles`
+    /// visits each course once, so it does not see every way round.
     ///
     /// # Arguments
     /// * `cycles` - The cycles detected in the graph
@@ -401,41 +405,54 @@ impl CourseGraph {
     /// A vector of edges that were removed: (course, prerequisite)
     pub fn break_cycles(&mut self, cycles: &[Vec<String>]) -> Vec<(String, String)> {
         let mut removed_edges = Vec::new();
-
-        for cycle in cycles {
-            if cycle.len() < 2 {
-                continue;
+        let mut remaining = cycles.to_vec();
+        loop {
+            let removed_before = removed_edges.len();
+            for cycle in &remaining {
+                if !self.is_closed(cycle) {
+                    continue;
+                }
+                if let Some((course, prereq)) = self.find_best_edge_to_break(cycle) {
+                    self.remove_edge(&course, &prereq);
+                    removed_edges.push((course, prereq));
+                }
             }
-
-            // Find the best edge to remove (prefer optional/OR edges)
-            let edge_to_remove = self.find_best_edge_to_break(cycle);
-
-            if let Some((course, prereq)) = edge_to_remove {
-                // Remove the edge
-                if let Some(node) = self.nodes.get_mut(&course) {
-                    node.prerequisites.retain(|e| e.prerequisite != prereq);
-                    // An alternative needing the removed prerequisite can no longer be
-                    // taken; a group left with none falls back to its remaining edges.
-                    for branches in node.or_branches.values_mut() {
-                        branches.retain(|b| !b.contains(&prereq));
-                    }
-                    node.or_branches.retain(|_, branches| !branches.is_empty());
-                }
-                // Also remove from reverse edges
-                if let Some(prereq_node) = self.nodes.get_mut(&prereq) {
-                    prereq_node.dependents.retain(|d| d != &course);
-                }
-                removed_edges.push((course, prereq));
+            remaining = self.detect_cycles();
+            if remaining.is_empty() || removed_edges.len() == removed_before {
+                break;
             }
         }
 
         // Recompute topological order after breaking cycles
-        let remaining_cycles = self.detect_cycles();
-        if remaining_cycles.is_empty() {
+        if remaining.is_empty() {
             self.topo_order = Some(self.compute_topological_order());
         }
 
         removed_edges
+    }
+
+    /// Whether every edge of `cycle`, a path ending where it starts, is still in the graph.
+    fn is_closed(&self, cycle: &[String]) -> bool {
+        cycle.len() > 1
+            && cycle
+                .windows(2)
+                .all(|edge| self.is_true_prerequisite_of(&edge[1], &edge[0]))
+    }
+
+    /// Remove `prereq` from what `course` needs.
+    fn remove_edge(&mut self, course: &str, prereq: &str) {
+        if let Some(node) = self.nodes.get_mut(course) {
+            node.prerequisites.retain(|e| e.prerequisite != prereq);
+            // An alternative needing the removed prerequisite can no longer be taken; a
+            // group left with none falls back to its remaining edges.
+            for branches in node.or_branches.values_mut() {
+                branches.retain(|branch| !branch.iter().any(|c| c == prereq));
+            }
+            node.or_branches.retain(|_, branches| !branches.is_empty());
+        }
+        if let Some(prereq_node) = self.nodes.get_mut(prereq) {
+            prereq_node.dependents.retain(|d| d != course);
+        }
     }
 
     /// Find the best edge to remove from a cycle
@@ -1095,7 +1112,7 @@ impl CourseGraph {
                 return None;
             }
             if let Some((best_prereq, best_chain)) =
-                select_best_or_option(options, preferred_subject, &all_required, self)
+                select_best_or_option(options, preferred_subject, &all_required)
             {
                 let mut branch = flatten_chain_to_ordered_branch(&best_chain, self);
                 branch.push(best_prereq);
@@ -1430,16 +1447,12 @@ fn add_missing_nodes(graph: &mut CourseGraph, missing_courses: &HashSet<String>)
 fn build_reverse_edges(graph: &mut CourseGraph) {
     let keys: Vec<String> = graph.nodes.keys().cloned().collect();
     for key in &keys {
-        let prereqs: Vec<String> = graph
-            .nodes
-            .get(key)
-            .map(|n| {
-                n.prerequisites
-                    .iter()
-                    .map(|e| e.prerequisite.clone())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let prereqs: Vec<String> = graph.nodes.get(key).map_or_default(|n| {
+            n.prerequisites
+                .iter()
+                .map(|e| e.prerequisite.clone())
+                .collect()
+        });
 
         for prereq in prereqs {
             if let Some(prereq_node) = graph.nodes.get_mut(&prereq) {
@@ -1779,7 +1792,6 @@ fn select_best_or_option(
     options: Vec<(String, PrerequisiteChain)>,
     preferred_subject: Option<&str>,
     existing_required: &HashSet<String>,
-    _graph: &CourseGraph,
 ) -> Option<(String, PrerequisiteChain)> {
     if options.is_empty() {
         return None;
@@ -1961,9 +1973,9 @@ mod tests {
     fn test_course_node_no_prerequisites() {
         let node = CourseNode::new("CS100".to_string(), None);
         assert!(!node.has_required_prerequisites());
-        assert!(node.required_prerequisites().is_empty());
+        crate::test_util::assert_empty(&node.required_prerequisites());
         assert!(node.optional_prerequisite_groups().is_empty());
-        assert!(node.corequisites().is_empty());
+        crate::test_util::assert_empty(&node.corequisites());
     }
 
     #[test]
@@ -2434,6 +2446,61 @@ courses:
 
         // Graph should now have topological order
         assert!(!graph.has_cycles());
+    }
+
+    /// Break the cycles of courses given as `(key, prerequisites)`: the edges removed, and
+    /// the graph.
+    fn broken(courses: [(&str, &str); 3]) -> (Vec<(String, String)>, CourseGraph) {
+        use std::fmt::Write;
+        let mut yaml = String::from(
+            "degree: {id: t, institution: T, name: T}\n\
+             requirements:\n  core: {type: all, courses: [CS101, CS102, CS103]}\ncourses:\n",
+        );
+        for (key, prerequisites) in courses {
+            writeln!(
+                yaml,
+                "  {key}: {{title: T, prefix: CS, number: \"{}\", credits: 3, \
+                 prerequisites_raw: \"{prerequisites}\"}}",
+                &key[2..]
+            )
+            .unwrap();
+        }
+        let (graph, removed) =
+            CourseGraph::from_degree_program(&fresh_program(&yaml)).into_acyclic();
+        (removed, graph)
+    }
+
+    fn edge(course: &str, prereq: &str) -> (String, String) {
+        (course.to_string(), prereq.to_string())
+    }
+
+    /// Two cycles through CS103: the search closes the longer one first and never goes
+    /// round the shorter. It was left in the graph, and every plan with both of its courses
+    /// failed its metrics and was skipped.
+    #[test]
+    fn test_break_cycles_leaves_no_cycle_behind() {
+        let (removed, graph) = broken([
+            ("CS101", "CS102 | CS103"),
+            ("CS102", "CS103"),
+            ("CS103", "CS101"),
+        ]);
+        assert_eq!(removed, [edge("CS101", "CS102"), edge("CS101", "CS103")]);
+        assert!(!graph.has_cycles());
+        crate::test_util::assert_empty(&graph.detect_cycles());
+    }
+
+    /// One edge is in both cycles, so removing it breaks both; the required edge that
+    /// closes the second is not taken as well.
+    #[test]
+    fn test_break_cycles_removes_nothing_from_a_cycle_already_broken() {
+        let (removed, graph) = broken([
+            ("CS101", "CS102 | CS104"),
+            ("CS102", "CS101 & CS103"),
+            ("CS103", "CS101"),
+        ]);
+        assert_eq!(removed, [edge("CS101", "CS102")]);
+        assert!(!graph.has_cycles());
+        assert!(graph.is_true_prerequisite_of("CS101", "CS103"));
     }
 
     #[test]

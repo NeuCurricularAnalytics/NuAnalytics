@@ -19,7 +19,19 @@
 //! corpus each over-counted by one credit in every plan that contained them.
 
 /// Prefix of the generic free-elective filler, `ELEC001`, `ELEC002S`, …
+///
+/// Also a real subject at some schools (electrical engineering), so the prefix alone does
+/// not make a course filler: see [`is_elective_filler`].
 pub const ELECTIVE_PREFIX: &str = "ELEC";
+
+/// Whether `key` is the generic filler: named like it, and no course of the catalog.
+///
+/// Told by the prefix alone, a required `ELEC2200` was removed from every plan and replaced
+/// with filler.
+#[must_use]
+pub fn is_elective_filler(key: &str, in_catalog: impl Fn(&str) -> bool) -> bool {
+    key.starts_with(ELECTIVE_PREFIX) && !in_catalog(key)
+}
 
 /// Credits a full placeholder stands for.
 pub const FULL_PLACEHOLDER_CREDITS: f32 = 3.0;
@@ -61,15 +73,42 @@ pub fn placeholder_credits(name: &str) -> f32 {
 /// the filler have always produced, so names for whole-3 amounts are unchanged.
 #[must_use]
 pub fn placeholder_names(prefix: &str, credits: u32, width: usize) -> Vec<String> {
+    placeholder_names_from(prefix, 1, credits, width)
+}
+
+/// [`placeholder_names`], numbered from `first`: two requirements of one plan can share a
+/// prefix, and a plan holds each name once.
+#[must_use]
+pub fn placeholder_names_from(prefix: &str, first: u32, credits: u32, width: usize) -> Vec<String> {
     let full = credits / 3;
     let remainder = credits % 3;
-    let mut names: Vec<String> = (1..=full).map(|i| format!("{prefix}{i:0width$}")).collect();
+    let mut names: Vec<String> = (first..first + full)
+        .map(|i| format!("{prefix}{i:0width$}"))
+        .collect();
     match remainder {
-        2 => names.push(format!("{prefix}{:0width$}S", full + 1)),
-        1 => names.push(format!("{prefix}{:0width$}S1", full + 1)),
+        2 => names.push(format!("{prefix}{:0width$}S", first + full)),
+        1 => names.push(format!("{prefix}{:0width$}S1", first + full)),
         _ => {}
     }
     names
+}
+
+/// The placeholders of one requirement, rebuilt to cover `credits` instead: the prefix, the
+/// numbering and the width stay those of the first.
+#[must_use]
+pub(crate) fn resized(names: &[&str], credits: u32) -> Vec<String> {
+    let Some(name) = names.first() else {
+        return Vec::new();
+    };
+    let number = name.trim_start_matches(|c: char| c.is_ascii_alphabetic());
+    let prefix = &name[..name.len() - number.len()];
+    let digits: String = number.chars().take_while(char::is_ascii_digit).collect();
+    placeholder_names_from(
+        prefix,
+        digits.parse().unwrap_or(1),
+        credits,
+        digits.len().max(1),
+    )
 }
 
 /// Placeholder names for a fractional credit need, rounded up to whole credits.
@@ -80,12 +119,24 @@ pub fn placeholder_names(prefix: &str, credits: u32, width: usize) -> Vec<String
 /// need is met exactly; a fractional one is overshot by less than a credit.
 #[must_use]
 pub fn placeholder_names_for(prefix: &str, credits_needed: f32, width: usize) -> Vec<String> {
+    placeholder_names(prefix, whole_credits(credits_needed), width)
+}
+
+/// A requirement's placeholders rebuilt for the `credits_needed` that are left of it, rounded
+/// up as in [`placeholder_names_for`].
+#[must_use]
+pub(crate) fn resized_for(names: &[&str], credits_needed: f32) -> Vec<String> {
+    resized(names, whole_credits(credits_needed))
+}
+
+/// Whole credits that cover `credits_needed`.
+fn whole_credits(credits_needed: f32) -> u32 {
     if credits_needed <= CREDIT_EPSILON {
-        return Vec::new();
+        return 0;
     }
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     let credits = (credits_needed - CREDIT_EPSILON).ceil() as u32;
-    placeholder_names(prefix, credits, width)
+    credits
 }
 
 /// The generic free-elective filler, `ELEC001`…, for `credits_needed`.
@@ -128,6 +179,22 @@ mod tests {
                 placeholder_credits(name)
             );
         }
+    }
+
+    #[test]
+    fn a_catalog_course_is_not_filler_whatever_its_subject() {
+        let catalog = |key: &str| key == "ELEC2200";
+        assert!(!is_elective_filler("ELEC2200", catalog));
+        assert!(is_elective_filler("ELEC001", catalog));
+        assert!(!is_elective_filler("FE01", catalog));
+    }
+
+    #[test]
+    fn a_resized_block_keeps_its_place_in_the_numbering() {
+        assert_eq!(resized(&["FE04", "FE05", "FE06S"], 4), ["FE04", "FE05S1"]);
+        assert_eq!(resized(&["ELEC001"], 6), ["ELEC001", "ELEC002"]);
+        crate::test_util::assert_empty(&resized(&["FE04"], 0));
+        crate::test_util::assert_empty(&resized(&[], 3));
     }
 
     #[test]
@@ -182,8 +249,8 @@ mod tests {
 
     #[test]
     fn any_real_shortfall_is_covered_so_a_plan_is_never_left_short() {
-        assert!(elective_placeholders(0.0).is_empty());
-        assert!(elective_placeholders(-3.0).is_empty());
+        crate::test_util::assert_empty(&elective_placeholders(0.0));
+        crate::test_util::assert_empty(&elective_placeholders(-3.0));
         assert!(
             elective_placeholders(0.0005).is_empty(),
             "float noise is not a gap"

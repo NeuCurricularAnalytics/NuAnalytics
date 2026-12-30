@@ -2,7 +2,8 @@
 
 How to turn what a catalog says into requirements. For the syntax itself, call
 `get_reference(topic="degree-yaml")`; this file covers the decisions and the traps.
-`example.yaml` in this folder shows each construct in a file that validates.
+`example.yaml` in this folder shows each construct in a file that validates with
+`allow_unmatched_patterns=true`.
 
 ## Reading the catalog
 
@@ -77,19 +78,6 @@ chains to their roots), and every course in the sample plan.
 - Cross-listed courses (`CS201` = `PHIL201`) use `cross_listed_as` on the course.
 - A variable-credit course uses `credit_range`. A repeatable course uses
   `repeatable` and `max_repeat_credits`.
-
-### The placeholder trap
-
-Some course keys look like placeholder names to the analyzer: 2–4 letters followed
-by a number below 100 (`CSE12`, `MATH10`), or any key starting with `ELEC`.
-Placeholders stand in for unchosen electives (`FE01`, `ELEC001`). They are left out
-of the stored per-course metrics, and plan checks skip them.
-
-Some catalogs number courses below 100 (UC San Diego's `CSE 12`, for example).
-Adding a separator (`CSE_12`) avoids the placeholder rule. But patterns match on
-the key, so `CSE:10+` would no longer find the course. In that case, list the
-course explicitly in `from.courses` instead of relying on a pattern. Say which
-choice you made.
 
 ## Gen-ed and other pools the catalog does not enumerate
 

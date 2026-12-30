@@ -333,7 +333,7 @@ fn test_csu_major_requirements_resolve_to_expected_shapes() {
         .iter()
         .find(|r| r.id == "cs_400_electives")
         .expect("the CSU sample defines a `cs_400_electives` requirement");
-    let pool: std::collections::HashSet<&String> = electives.choices.iter().flatten().collect();
+    let pool: std::collections::HashSet<String> = electives.choices.iter().flatten().collect();
     assert!(
         pool.len() >= 20,
         "the 400-level elective pool should be substantial, got {} courses",
@@ -472,49 +472,33 @@ fn test_plan_generation_with_excludes() {
     }
 }
 
-/// Test that includes reduce plan count
+/// An include locks the requirements it satisfies and no others.
 #[test]
-fn test_includes_reduce_plan_count() {
-    let degree_path = samples_dir().join("csu-cs-bscs-general.yaml");
-    assert!(
-        degree_path.exists(),
-        "fixture missing: {} — a missing fixture is a broken test, not a skip",
-        degree_path.display()
-    );
-
-    let program = load_degree_from_yaml(&degree_path).expect("Failed to load degree");
-
-    // Without includes
-    let config_no_includes = PlanGeneratorConfig {
-        max_plans: 10000,
-        ignore_duplicates: false,
-        sample_count: 5,
-        ..Default::default()
+fn test_includes_lock_only_what_they_satisfy() {
+    let program = load_degree_from_yaml(samples_dir().join("csu-cs-bscs-general.yaml"))
+        .expect("Failed to load degree");
+    let choices = |include: &str, requirement: &str| {
+        let config = PlanGeneratorConfig {
+            include_courses: vec![include.to_string()],
+            ..Default::default()
+        };
+        PlanGenerator::new(&program.requirements, &program.courses, config)
+            .get_stats()
+            .requirement_choices
+            .into_iter()
+            .find_map(|(id, count)| (id == requirement).then_some(count))
     };
-    let generator_no_includes =
-        PlanGenerator::new(&program.requirements, &program.courses, config_no_includes);
-    let estimate_no_includes = generator_no_includes.estimate_plan_count();
+    assert_eq!(choices("MATH156", "capstone"), Some(19));
+    assert_eq!(choices("CS410", "capstone"), None, "one choice left");
 
-    // With includes (locking a select-1 requirement)
-    let config_with_includes = PlanGeneratorConfig {
-        max_plans: 10000,
-        ignore_duplicates: false,
-        sample_count: 5,
-        include_courses: vec!["MATH156".to_string()], // Locks math_calculus requirement
-        ..Default::default()
-    };
-    let generator_with_includes = PlanGenerator::new(
-        &program.requirements,
-        &program.courses,
-        config_with_includes,
-    );
-    let estimate_with_includes = generator_with_includes.estimate_plan_count();
-
-    // Estimate with includes should be less than or equal (usually less)
-    assert!(
-        estimate_with_includes <= estimate_no_includes,
-        "Including courses should reduce or maintain plan count: {estimate_with_includes} vs {estimate_no_includes}"
-    );
-
-    println!("Plan estimates: without includes = {estimate_no_includes}, with includes = {estimate_with_includes}");
+    // The technology focus, 6 credits beside one computer science course, and the minor, which
+    // lists no course. Any include used to lock it to the minor.
+    let focus_or_minor = 1_403 * 21 + 1;
+    for include in ["MATH156", "CS410"] {
+        assert_eq!(
+            choices(include, "tech_focus_or_minor"),
+            Some(focus_or_minor),
+            "{include}"
+        );
+    }
 }

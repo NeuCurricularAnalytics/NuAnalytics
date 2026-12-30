@@ -11,6 +11,7 @@ pub mod degree_fixtures;
 pub mod degree_yaml;
 pub mod end_to_end;
 pub mod group_choice;
+pub mod large_one_of;
 pub mod logger;
 pub mod metrics_comparison;
 /// The MCP and the CLI configuration give identical results; needs `mcp` for the tool.

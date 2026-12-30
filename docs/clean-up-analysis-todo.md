@@ -220,7 +220,7 @@ across toolchains, so the other figures could still move on a compiler upgrade.
      `to_expression_string` omits the parentheses precedence implies, so a prerequisite
      stored as a tree (`programs.document`, many corpus files) read back wrong while the
      same prerequisite written with parentheses read right. Measured in
-     `database-audit-todo.md` section 4.
+     the corpus before the fix.
   2. **The flat edge model pooled an OR-of-ANDs into one group.**
      `(MATH124 & MATH126) | MATH127` (CSU MATH156) became "any one of the three": a plan
      taking the two-course branch got one edge, and expansion added *one* pooled member —
@@ -283,8 +283,19 @@ across toolchains, so the other figures could still move on a compiler upgrade.
 1. ~~**Step 1 changes published metrics.**~~ **Settled 2026-09-24: regenerate.** The
    full-corpus numbers are under step 1 — 72% of degrees unchanged, 2.8% moving ≥5%. Two
    CLI-visible outputs moved: the OR-group tie-break and rendered `graph_spec` edge order.
-   The regenerated corpus is staged; re-import is item 1 of `database-audit-todo.md`.
+   The corpus was re-imported afterwards.
 2. ~~**Which side wins where the table above says "confirm".**~~ **Moot 2026-09-30.** The
    corequisite difference was in the degree-level DAG, which nothing read; it is deleted.
 3. ~~**Does `core::analysis` want to be `core::degree::analysis`?**~~ **Settled
    2026-09-30:** `core::degree::analysis`, beside the generator, selector and validator.
+
+## 8. Small defects, safe to fix at any time
+
+- `graph_vanilla.js` builds a selector from a raw course id, so an id containing `"` breaks
+  edge drawing.
+- The planner's longest-delay path can vary between runs when two paths tie.
+- The planner takes any line containing "courses" as the start of its course table.
+
+The six defects found with these that changed analysis results were fixed together in 0.8.0
+(`CHANGELOG.md`), so the corpus needed regenerating once. The check to repeat after a change
+to plan generation: every course an `all` requirement names is in every plan of its degree.

@@ -21,9 +21,12 @@ use std::path::PathBuf;
 
 use crate::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
 use crate::core::report::plan_export::{
-    export_degree_summary_jsonl, export_index_csv, export_selected_plans, PlanExportConfig,
+    export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
+    PlanExportConfig,
 };
-use crate::mcp::tools::shared::DegreeSourceArgs;
+use crate::mcp::tools::shared::{
+    deliver_output, write_output, DegreeSourceArgs, FileKind, WriteRefusal,
+};
 use crate::mcp::tools::view::AnalysisView;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -102,9 +105,9 @@ pub struct RenderDegreeReportRequest {
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub return_html_inline: Option<bool>,
 
-    /// Replace an existing report in `output_dir`.
+    /// Replace this degree's report, plan CSVs and JSONL summary in `output_dir`.
     #[schemars(
-        description = "Replace the report if output_dir already has one for this degree (default false)"
+        description = "Replace the report, plan CSVs and JSONL summary if output_dir already has them for this degree (default false)"
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub overwrite: Option<bool>,
@@ -117,6 +120,9 @@ pub struct RenderDegreeReportResponse {
     pub success: bool,
     /// Error message when `success` is false.
     pub error: Option<String>,
+    /// Why, when the cause is known: see [`crate::core::json::error_code`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
 
     /// Degree identifier (slug used for file names and the index row).
     pub degree_id: Option<String>,
@@ -229,7 +235,10 @@ pub(crate) fn present(
             out.overwrite,
             &mut paths,
         ) {
-            return error_response(&format!("Failed to write artifacts: {e}"));
+            return RenderDegreeReportResponse {
+                code: Some(e.code),
+                ..error_response(&e.message)
+            };
         }
     }
 
@@ -237,6 +246,7 @@ pub(crate) fn present(
     RenderDegreeReportResponse {
         success: true,
         error: None,
+        code: None,
         degree_id: Some(view.program.degree.degree_id()),
         degree_name: Some(view.program.degree.name.clone()),
         institution: view.program.degree.institution.clone(),
@@ -291,7 +301,7 @@ pub struct RenderStoredReportRequest {
 
     /// File to write the HTML to. When omitted the HTML is returned inline.
     #[schemars(
-        description = "File to write the HTML report to; parent directories are created. When omitted, the HTML is returned inline."
+        description = "The .html file to write the report to; parent directories are created. When omitted, the HTML is returned inline."
     )]
     pub output_path: Option<String>,
 
@@ -323,7 +333,13 @@ pub fn stored_report_json(
             "variations_run": run.variations_run,
         },
     });
-    match crate::mcp::tools::shared::deliver_output(rendered.html.clone(), output_path, overwrite) {
+    let delivered = deliver_output(
+        rendered.html.clone(),
+        output_path,
+        overwrite,
+        FileKind::Html,
+    );
+    match delivered {
         Ok((Some(html), _)) => body["html_content"] = html.into(),
         Ok((None, Some(path))) => body["report_html_path"] = path.into(),
         Ok((None, None)) => {}
@@ -367,6 +383,10 @@ struct Companions {
 
 /// Write the HTML + optional companion artifacts into `output_dir`. The
 /// directory is created if it does not already exist.
+///
+/// Without `overwrite` nothing is written when any of this degree's files is there: they are
+/// one run's, and half of a new run beside half of an old one describes neither. `index.csv`
+/// is not among them; it lists every degree and is only appended to.
 fn write_artifacts_to_disk(
     output_dir: &str,
     html: &str,
@@ -374,28 +394,55 @@ fn write_artifacts_to_disk(
     companions: Companions,
     overwrite: bool,
     out: &mut WrittenPaths,
-) -> Result<(), Box<dyn std::error::Error>> {
+) -> Result<(), WriteRefusal> {
     let Companions {
         csvs: write_csvs,
         jsonl: write_jsonl,
         index: write_index,
     } = companions;
     let dir = PathBuf::from(output_dir);
-    let html_filename = crate::core::report::report_file_name(&view.program.degree.degree_id());
-    let html_path = dir.join(&html_filename);
-    // The report is the file that stands for the rest: refusing when it exists keeps a
-    // mistyped output_dir from replacing a previous run's artifacts.
-    crate::mcp::tools::shared::write_output(&html_path.to_string_lossy(), html, overwrite)
-        .map_err(|refusal| refusal.message)?;
+    let degree_id = view.program.degree.degree_id();
+    // The id is the degree's own text: a separator in it would lead out of `output_dir`.
+    let html_filename = crate::core::report::report_file_name(&degree_id.replace(['/', '\\'], "_"));
+    let html_path = dir.join(html_filename);
+    let plans_dir = dir.join("plans");
+    // As `export_selected_plans` and `export_degree_summary_jsonl` name them.
+    let file_id = sanitize_filename(&degree_id);
+    let plan_csvs = plans_dir.join(&file_id);
+    let summary = dir.join(format!("{file_id}_summary.jsonl"));
+
+    if !overwrite {
+        let taken = [
+            (true, &html_path),
+            (write_csvs, &plan_csvs),
+            (write_jsonl, &summary),
+        ]
+        .into_iter()
+        // Not `exists`, which says no to a dangling link that writing would follow.
+        .find(|(written, path)| *written && path.symlink_metadata().is_ok());
+        if let Some((_, path)) = taken {
+            return Err(WriteRefusal::exists(path.display()));
+        }
+    }
+    let failed = |e: Box<dyn std::error::Error>| {
+        WriteRefusal::failed(format!("cannot write the files beside the report: {e}"))
+    };
+
+    write_output(
+        &html_path.to_string_lossy(),
+        html,
+        overwrite,
+        FileKind::Html,
+    )?;
     out.report_html = Some(html_path.to_string_lossy().into_owned());
 
     if write_csvs {
-        let plans_dir = dir.join("plans");
         let cfg = PlanExportConfig {
             base_dir: plans_dir.to_string_lossy().into_owned(),
             create_dirs: true,
         };
-        let csvs = export_selected_plans(view.school, &view.program.degree, view.selected, &cfg)?;
+        let csvs = export_selected_plans(view.school, &view.program.degree, view.selected, &cfg)
+            .map_err(failed)?;
         out.plan_csvs = csvs;
     }
 
@@ -406,7 +453,8 @@ fn write_artifacts_to_disk(
             view.stats,
             view.selected,
             &dir,
-        )?;
+        )
+        .map_err(failed)?;
         out.jsonl_summary = Some(path.to_string_lossy().into_owned());
     }
 
@@ -417,7 +465,8 @@ fn write_artifacts_to_disk(
             view.stats,
             view.selected,
             &dir,
-        )?;
+        )
+        .map_err(failed)?;
         out.index_csv = Some(path.to_string_lossy().into_owned());
     }
 
@@ -428,6 +477,7 @@ fn error_response(error: &str) -> RenderDegreeReportResponse {
     RenderDegreeReportResponse {
         success: false,
         error: Some(error.to_string()),
+        code: None,
         degree_id: None,
         degree_name: None,
         institution: None,
@@ -452,6 +502,7 @@ fn error_response(error: &str) -> RenderDegreeReportResponse {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
 
     const TEST_YAML: &str = r#"
 degree:
@@ -495,9 +546,9 @@ courses:
             .expect("inline mode must return html_content");
         assert!(html.starts_with("<!DOCTYPE html>"));
         assert!(html.contains("Test Program"));
-        assert!(response.html_bytes == html.len());
+        assert_eq!(response.html_bytes, html.len());
         assert!(response.report_html_path.is_none());
-        assert!(response.plan_csv_paths.is_empty());
+        crate::test_util::assert_empty(&response.plan_csv_paths);
         assert_eq!(response.degree_id.as_deref(), Some("test-degree"));
     }
 
@@ -544,7 +595,10 @@ courses:
             .expect("disk mode must write the HTML report");
         assert!(std::path::Path::new(html_path).exists(), "{html_path}");
         // Companions default to ON in disk mode.
-        assert!(!response.plan_csv_paths.is_empty());
+        assert!(
+            !response.plan_csv_paths.is_empty(),
+            "expected at least one plan CSV"
+        );
         for csv in &response.plan_csv_paths {
             assert!(std::path::Path::new(csv).exists(), "{csv}");
         }
@@ -586,7 +640,7 @@ courses:
             "return_html_inline=true must keep the body"
         );
         assert!(response.report_html_path.is_some());
-        assert!(response.plan_csv_paths.is_empty());
+        crate::test_util::assert_empty(&response.plan_csv_paths);
         assert!(response.jsonl_summary_path.is_none());
         assert!(response.index_csv_path.is_none());
 
@@ -628,9 +682,10 @@ courses:
             },
         );
         assert!(!response.success);
+        assert_eq!(response.code, Some("write_failed"));
         let err = response.error.expect("error must be populated");
         assert!(
-            err.contains("Failed to write artifacts"),
+            err.contains("cannot create"),
             "error message should identify the failed operation, got: {err}"
         );
         assert!(response.html_content.is_none());
@@ -670,7 +725,7 @@ courses:
             .as_deref()
             .expect("HTML must still be written to disk");
         assert!(std::path::Path::new(html_path).exists(), "{html_path}");
-        assert!(response.plan_csv_paths.is_empty());
+        crate::test_util::assert_empty(&response.plan_csv_paths);
         assert!(response.jsonl_summary_path.is_none());
         assert!(response.index_csv_path.is_none());
 
@@ -703,6 +758,7 @@ courses:
 
         let refused = run(false);
         assert!(!refused.success, "replaced without overwrite=true");
+        assert_eq!(refused.code, Some("bad_arguments"));
         assert!(
             refused
                 .error
@@ -716,6 +772,79 @@ courses:
         assert!(run(true).success);
         assert_ne!(std::fs::read_to_string(&html_path).unwrap(), "previous run");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// The report is not the only file of a run: each one alone is enough to refuse, and a
+    /// refusal leaves the directory as it was.
+    #[test]
+    fn plan_csvs_and_summary_are_replaced_only_with_overwrite() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let run = |overwrite: bool| {
+            execute(
+                TEST_YAML,
+                Some(10),
+                None,
+                &ReportOutput {
+                    output_dir: dir.path().to_str(),
+                    overwrite,
+                    ..Default::default()
+                },
+            )
+        };
+        let first = run(false);
+        assert!(first.success, "error: {:?}", first.error);
+        let html = first.report_html_path.expect("report");
+        let companions = [
+            first.jsonl_summary_path.expect("summary"),
+            first.plan_csv_paths[0].clone(),
+        ];
+        for kept in &companions {
+            // Only this file of the earlier run is left.
+            for path in companions.iter().chain([&html]) {
+                std::fs::remove_file(path).ok();
+            }
+            std::fs::remove_dir_all(dir.path().join("plans")).ok();
+            std::fs::create_dir_all(Path::new(kept).parent().unwrap()).unwrap();
+            std::fs::write(kept, "previous run").unwrap();
+
+            let refused = run(false);
+            assert_eq!(refused.code, Some("bad_arguments"), "{kept}: {refused:?}");
+            assert_eq!(std::fs::read_to_string(kept).unwrap(), "previous run");
+            assert!(!Path::new(&html).exists(), "{kept}: half a run was written");
+
+            assert!(run(true).success);
+            assert_ne!(std::fs::read_to_string(kept).unwrap(), "previous run");
+        }
+    }
+
+    /// The file name comes from the degree's own id, which is text someone else may have
+    /// written: it must not lead out of the directory the caller named.
+    #[test]
+    fn a_degree_id_with_separators_stays_in_the_output_dir() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let out = dir.path().join("a/b");
+        let yaml = TEST_YAML.replace("id: test-degree", "id: ../../escaped");
+        let response = execute(
+            &yaml,
+            Some(10),
+            None,
+            &ReportOutput {
+                output_dir: out.to_str(),
+                ..Default::default()
+            },
+        );
+        assert!(response.success, "error: {:?}", response.error);
+        let written: Vec<_> = std::fs::read_dir(dir.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(
+            written,
+            ["a"],
+            "something was written outside {}",
+            out.display()
+        );
+        assert!(Path::new(&response.report_html_path.unwrap()).starts_with(&out));
     }
 
     fn rendered() -> crate::core::query::report_source::RenderedReport {

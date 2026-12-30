@@ -4,7 +4,7 @@
 //! and returns structured feedback.
 
 use crate::core::degree::audit::{detect_lowest_course_level, find_upper_level_without_prereqs};
-use crate::core::degree::{parse_degree_auto, DegreeParseError, RequirementResolver};
+use crate::core::degree::{parse_degree_auto, RequirementResolver};
 use crate::core::models::degree::{FromClause, Requirement, RequirementType};
 use crate::core::models::CourseGraph;
 use crate::core::{
@@ -12,8 +12,8 @@ use crate::core::{
     ValidationResult, ValidationWarning,
 };
 use crate::mcp::tools::shared::{
-    format_degree_parse_error, format_yaml_context, DegreeSourceArgs, ToolFollowup,
-    TOOL_ANALYZE_DEGREE, TOOL_AUDIT_DEGREE, TOOL_GET_REFERENCE,
+    DegreeSourceArgs, ParseFailure, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_AUDIT_DEGREE,
+    TOOL_GET_REFERENCE,
 };
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -175,21 +175,14 @@ pub fn execute(
     let (program, conversion_warnings) = match parse_degree_auto(yaml_content) {
         Ok((p, w)) => (p, w),
         Err(e) => {
-            let (line, column) = match &e {
-                DegreeParseError::YamlError { line, column, .. } => (*line, *column),
-                DegreeParseError::IoError(_) | DegreeParseError::JsonError(_) => (None, None),
-            };
-            let context = match (line, column) {
-                (Some(l), Some(c)) => Some(format_yaml_context(yaml_content, l, c)),
-                _ => None,
-            };
+            let failure = ParseFailure::new(&e, yaml_content);
             return ValidationResponse {
                 is_valid: false,
                 conversion_warnings: vec![],
-                parse_error: Some(format_degree_parse_error(&e)),
-                parse_error_line: line,
-                parse_error_column: column,
-                parse_error_context: context,
+                parse_error: Some(failure.message),
+                parse_error_line: failure.line,
+                parse_error_column: failure.column,
+                parse_error_context: failure.context,
                 errors: vec![],
                 warnings: vec![],
                 context: None,
@@ -862,7 +855,10 @@ courses:
         assert!(parsed.is_ok(), "Output should be valid JSON");
         let value = parsed.unwrap();
         assert!(!value["is_valid"].as_bool().unwrap());
-        assert!(!value["errors"].as_array().unwrap().is_empty());
+        assert!(
+            !value["errors"].as_array().unwrap().is_empty(),
+            "expected at least one entry"
+        );
     }
 
     #[test]

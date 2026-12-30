@@ -1,18 +1,42 @@
 //! Validation framework for degree programs
 
 use super::audit::collect_from_requirement;
-use super::course_reference::CourseReference;
+use super::course_pattern::{self, is_unrestricted, ExactNumber};
+use super::course_reference::{expand_course_list, for_each_pattern, CourseReference};
 use super::RequirementResolver;
 use crate::core::models::course::Course;
 use crate::core::models::dag::DAG;
 use crate::core::models::degree::{FromClause, Requirement, RequirementType};
 use crate::core::models::DegreeProgram;
+use crate::core::prerequisite_parser::{self, PrereqExpr};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt::Write;
 
 // ============================================================================
 // Helper Functions - Common validation operations
 // ============================================================================
+
+/// The entries of `map` in key order, so findings list the same way in every run.
+fn in_key_order<T>(map: &HashMap<String, T>) -> Vec<(&String, &T)> {
+    let mut entries: Vec<(&String, &T)> = map.iter().collect();
+    entries.sort_unstable_by_key(|(key, _)| *key);
+    entries
+}
+
+/// The courses `course` cannot be taken without, in key order. An alternative is not one:
+/// `(A | B) & C` strictly requires C.
+fn strict_prerequisites(course: &Course) -> Vec<String> {
+    let mut strict = course.prerequisites_raw.as_ref().map_or_else(
+        || course.prerequisites.clone(),
+        |raw| {
+            prerequisite_parser::extract_strict_prerequisites(raw)
+                .into_iter()
+                .collect()
+        },
+    );
+    strict.sort_unstable();
+    strict
+}
 
 /// Validate a course reference string and check all referenced courses exist
 ///
@@ -444,15 +468,10 @@ pub fn validate_degree_program_with_options(
 fn build_strict_dag_from_courses(courses: &HashMap<String, Course>) -> DAG {
     let mut dag = DAG::new();
 
-    for (key, course) in courses {
+    for (key, course) in in_key_order(courses) {
         dag.add_course(key.clone());
 
-        let strict_prereqs = course.prerequisites_raw.as_ref().map_or_else(
-            || course.prerequisites.clone(),
-            |raw| extract_strict_prerequisites(raw),
-        );
-
-        for prereq in strict_prereqs {
+        for prereq in strict_prerequisites(course) {
             // Only add if prereq exists (to avoid polluting DAG with invalid nodes,
             // though missing prereqs are caught by other checks)
             if courses.contains_key(&prereq) {
@@ -477,221 +496,75 @@ fn build_strict_dag_from_courses(courses: &HashMap<String, Course>) -> DAG {
     dag
 }
 
-/// Extract strictly required courses from a prerequisite string
-/// (A | B) & C -> C is strict, A and B are not
-fn extract_strict_prerequisites(raw: &str) -> Vec<String> {
-    let mut strict = Vec::new();
-
-    // Clean string: remove grades [X], trim
-    let cleaned = remove_grade_requirements(raw);
-
-    // Split top-level ANDs
-    let parts = split_by_delimiter_at_level(&cleaned, '&');
-
-    for part in parts {
-        let trimmed = part.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-
-        // If part contains top-level OR, it's optional -> skip
-        // Check for | at level 0
-        if contains_delimiter_at_level(trimmed, '|') {
-            continue;
-        }
-
-        // If wrapped in parens (A), unwrap and recurse
-        if trimmed.starts_with('(') && trimmed.ends_with(')') {
-            // Verify parens are matching for the whole string
-            if is_wrapped_in_parens(trimmed) {
-                let inner = &trimmed[1..trimmed.len() - 1];
-                strict.extend(extract_strict_prerequisites(inner));
-                continue;
-            }
-        }
-
-        // It's a single course (or bundle/equivalent which we parse as strict for now)
-        // clean up any remaining chars
-        let course_key = trimmed.replace(['(', ')'], "").trim().to_string();
-        if !course_key.is_empty() {
-            strict.push(course_key);
-        }
-    }
-
-    strict
-}
-
-fn remove_grade_requirements(s: &str) -> String {
-    let mut result = String::with_capacity(s.len());
-    let mut in_grade = false;
-    for c in s.chars() {
-        if c == '[' {
-            in_grade = true;
-        } else if c == ']' {
-            in_grade = false;
-        } else if !in_grade {
-            result.push(c);
-        }
-    }
-    result
-}
-
-fn split_by_delimiter_at_level(s: &str, delimiter: char) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut current = String::new();
-    let mut level = 0;
-
-    for c in s.chars() {
-        if c == '(' {
-            level += 1;
-            current.push(c);
-        } else if c == ')' {
-            if level > 0 {
-                level -= 1;
-            }
-            current.push(c);
-        } else if c == delimiter && level == 0 {
-            parts.push(current.clone());
-            current.clear();
-        } else {
-            current.push(c);
-        }
-    }
-    if !current.is_empty() {
-        parts.push(current);
-    }
-    parts
-}
-
-fn contains_delimiter_at_level(s: &str, delimiter: char) -> bool {
-    let mut level = 0;
-    for c in s.chars() {
-        if c == '(' {
-            level += 1;
-        } else if c == ')' {
-            if level > 0 {
-                level -= 1;
-            }
-        } else if c == delimiter && level == 0 {
-            return true;
-        }
-    }
-    false
-}
-
-/// Extract top-level OR options from a prerequisite string
-/// `(A | B) -> ["A", "B"]`
-/// `(A & B) | C -> ["A & B", "C"]` - simplified, we just want to catch single course ORs for now
-fn extract_top_level_options(raw: &str) -> Vec<String> {
-    let mut options = Vec::new();
-    let cleaned = remove_grade_requirements(raw);
-
-    // Split by top-level OR
-    let parts = split_by_delimiter_at_level(&cleaned, '|');
-
-    for part in parts {
-        let trimmed = part.trim();
-        if trimmed.is_empty() {
-            continue;
-        }
-
-        // Remove surrounding parens if present
-        let clean_part = if is_wrapped_in_parens(trimmed) {
-            &trimmed[1..trimmed.len() - 1]
-        } else {
-            trimmed
-        };
-
-        // Only return single courses as options for now to keep it simple
-        // If an option is a complex expression (A & B), we skip it for this check
-        if !clean_part.contains('&') && !clean_part.contains('|') {
-            options.push(clean_part.trim().to_string());
-        }
-    }
-
-    options
-}
-
-fn is_wrapped_in_parens(s: &str) -> bool {
-    if !s.starts_with('(') || !s.ends_with(')') {
-        return false;
-    }
-
-    let mut level = 0;
-    for (i, c) in s.chars().enumerate() {
-        if c == '(' {
-            level += 1;
-        } else if c == ')' {
-            level -= 1;
-            if level == 0 && i < s.len() - 1 {
-                return false; // Closed before end
-            }
-        }
-    }
-    level == 0
+/// The single-course alternatives of a prerequisite that is a choice: `A` and `B` of
+/// `(A | B)`, `C` of `(A & B) | C`; none when it is not a choice.
+///
+/// An alternative of several courses is left out: a reader is offered one course to add.
+fn single_course_options(raw: &str) -> Vec<String> {
+    let Some(PrereqExpr::Any(alternatives)) = prerequisite_parser::parse_to_ast(raw) else {
+        return Vec::new();
+    };
+    alternatives
+        .into_iter()
+        .filter_map(|alternative| match alternative {
+            PrereqExpr::Course(course) => Some(course),
+            PrereqExpr::All(_) | PrereqExpr::Any(_) => None,
+        })
+        .collect()
 }
 
 /// Detect cycles in prerequisite graph
 fn validate_no_cycles(dag: &DAG, result: &mut ValidationResult) {
     let mut visited = HashSet::new();
-    let mut rec_stack = Vec::new();
+    let mut path = Vec::new();
 
     for course in &dag.courses {
         if !visited.contains(course) {
-            if let Some(cycle) = detect_cycle(course, dag, &mut visited, &mut rec_stack) {
-                result.add_error(ValidationError::CircularPrerequisite { cycle });
-            }
+            find_cycles(course, dag, &mut visited, &mut path, result);
         }
     }
 }
 
-/// DFS-based cycle detection
-fn detect_cycle(
+/// Depth-first search from `course`, reporting each cycle it closes.
+///
+/// `path` holds the courses between the root and `course`, and is left as it was found:
+/// one still holding the courses of a reported cycle would close a false one with every
+/// later course that requires any of them.
+fn find_cycles(
     course: &str,
     dag: &DAG,
     visited: &mut HashSet<String>,
-    rec_stack: &mut Vec<String>,
-) -> Option<Vec<String>> {
+    path: &mut Vec<String>,
+    result: &mut ValidationResult,
+) {
     visited.insert(course.to_string());
-    rec_stack.push(course.to_string());
+    path.push(course.to_string());
 
-    if let Some(prereqs) = dag.get_prerequisites(course) {
-        for prereq in prereqs {
-            if !visited.contains(prereq) {
-                if let Some(cycle) = detect_cycle(prereq, dag, visited, rec_stack) {
-                    return Some(cycle);
-                }
-            } else if rec_stack.contains(prereq) {
-                // Found a cycle - extract it
-                let cycle_start = rec_stack.iter().position(|c| c == prereq).unwrap();
-                let mut cycle: Vec<String> = rec_stack[cycle_start..].to_vec();
-                cycle.push(prereq.clone()); // Close the cycle
-                return Some(cycle);
-            }
+    for prereq in dag.get_prerequisites(course).into_iter().flatten() {
+        if !visited.contains(prereq) {
+            find_cycles(prereq, dag, visited, path, result);
+        } else if let Some(start) = path.iter().position(|c| c == prereq) {
+            let mut cycle = path[start..].to_vec();
+            cycle.push(prereq.clone());
+            result.add_error(ValidationError::CircularPrerequisite { cycle });
         }
     }
 
-    rec_stack.pop();
-    None
+    path.pop();
 }
 
 /// Validate that all prerequisites and corequisites reference existing courses
 fn validate_course_prerequisites(courses: &HashMap<String, Course>, result: &mut ValidationResult) {
-    for (key, course) in courses {
+    for (key, course) in in_key_order(courses) {
         // Check prerequisites (Strict only)
         // We only require that STRICT prerequisites exist.
         // Optional prerequisites (in OR clauses) are allowed to be external/missing
         // to support "alternate but equivalent" scenarios without errors.
-        let strict_prereqs = course.prerequisites_raw.as_ref().map_or_else(
-            || course.prerequisites.clone(),
-            |raw| extract_strict_prerequisites(raw),
-        );
-
-        for prereq in strict_prereqs {
+        for prereq in strict_prerequisites(course) {
             if !courses.contains_key(&prereq) {
                 result.add_error(ValidationError::MissingPrerequisite {
                     course_key: key.clone(),
-                    prerequisite_key: prereq.clone(),
+                    prerequisite_key: prereq,
                 });
             }
         }
@@ -725,7 +598,7 @@ fn validate_requirements(
     opts: ValidationOptions,
     result: &mut ValidationResult,
 ) {
-    for (req_id, req) in requirements {
+    for (req_id, req) in in_key_order(requirements) {
         match req.req_type {
             RequirementType::All => {
                 if let Some(course_list) = &req.courses {
@@ -877,7 +750,7 @@ fn validate_pattern(
     }
 
     // Check if pattern matches any courses
-    let matches = match_pattern(pattern, courses);
+    let matches = matching_courses(pattern, courses);
 
     if matches.is_empty() {
         if opts.allow_unmatched_patterns {
@@ -925,71 +798,15 @@ fn validate_level_spec(spec: &str) -> bool {
     spec.parse::<u32>().is_ok()
 }
 
-/// Match courses against a pattern
-fn match_pattern(pattern: &str, courses: &HashMap<String, Course>) -> Vec<String> {
-    let parts: Vec<&str> = pattern.split(':').collect();
-    if parts.len() != 2 {
-        return Vec::new();
-    }
-
-    let prefix = parts[0];
-    let level_spec = parts[1];
-
-    courses
-        .iter()
-        .filter(|(_, course)| {
-            // Check prefix match
-            if course.prefix != prefix {
-                return false;
-            }
-
-            // Check level match
-            match_level(&course.number, level_spec)
-        })
-        .map(|(key, _)| key.clone())
-        .collect()
-}
-
-/// Check if a course number matches a level specification
-fn match_level(number: &str, level_spec: &str) -> bool {
-    // Wildcard matches all
-    if level_spec == "*" {
-        return true;
-    }
-
-    // Parse course number (extract leading digits)
-    let course_num = extract_course_number(number);
-
-    // "300+" format
-    if let Some(stripped) = level_spec.strip_suffix('+') {
-        if let Ok(min_level) = stripped.parse::<u32>() {
-            return course_num >= min_level;
-        }
-    }
-
-    // "100-299" format
-    if level_spec.contains('-') {
-        let range: Vec<&str> = level_spec.split('-').collect();
-        if range.len() == 2 {
-            if let (Ok(min), Ok(max)) = (range[0].parse::<u32>(), range[1].parse::<u32>()) {
-                return course_num >= min && course_num <= max;
-            }
-        }
-    }
-
-    // Exact number match
-    if let Ok(exact) = level_spec.parse::<u32>() {
-        return course_num == exact;
-    }
-
-    false
-}
-
-/// Extract numeric course level from course number
-fn extract_course_number(number: &str) -> u32 {
-    // Extract leading digits
-    let digits: String = number.chars().take_while(char::is_ascii_digit).collect();
-    digits.parse().unwrap_or(0)
+/// The catalog courses a pattern matches, in key order.
+fn matching_courses(pattern: &str, courses: &HashMap<String, Course>) -> Vec<String> {
+    let mut matched: Vec<String> = courses
+        .keys()
+        .filter(|key| course_pattern::matches(pattern, key, ExactNumber::Course))
+        .cloned()
+        .collect();
+    matched.sort_unstable();
+    matched
 }
 
 /// Validate cross-listing relationships between courses
@@ -998,10 +815,7 @@ fn extract_course_number(number: &str) -> u32 {
 /// 1. Cross-listed courses exist
 /// 2. Cross-listing is bidirectional (if A lists B, B should list A)
 fn validate_cross_listing(courses: &HashMap<String, Course>, result: &mut ValidationResult) {
-    // In key order, so the findings list the same way in every run.
-    let mut ordered: Vec<(&String, &Course)> = courses.iter().collect();
-    ordered.sort_unstable_by_key(|(key, _)| *key);
-    for (course_key, course) in ordered {
+    for (course_key, course) in in_key_order(courses) {
         if let Some(cross_listed) = &course.cross_listed_as {
             for cross_listed_key in cross_listed {
                 // Check if cross-listed course exists
@@ -1039,17 +853,13 @@ fn check_unreferenced_courses(
     result: &mut ValidationResult,
 ) {
     let mut explicitly_referenced = HashSet::new();
-
-    // Collect all referenced courses from requirements
     for req in requirements.values() {
-        collect_referenced_courses(req, &mut explicitly_referenced);
-    }
-
-    // Also include courses with patterns
-    let patterns: Vec<String> = extract_patterns(requirements);
-    for pattern in &patterns {
-        let matches = match_pattern(pattern, courses);
-        explicitly_referenced.extend(matches);
+        collect_from_requirement(req, &mut explicitly_referenced);
+        for_each_pattern(req, &mut |pattern| {
+            if !is_unrestricted(pattern) {
+                explicitly_referenced.extend(matching_courses(pattern, courses));
+            }
+        });
     }
 
     // Now identify implicitly referenced courses (prerequisites of referenced courses)
@@ -1173,12 +983,7 @@ fn compute_strictly_reachable(
     while let Some((current_key, current_path)) = work_queue.pop() {
         if let Some(course) = courses.get(&current_key) {
             // Check strict prerequisites only
-            let strict_prereqs = course.prerequisites_raw.as_ref().map_or_else(
-                || course.prerequisites.clone(),
-                |raw| extract_strict_prerequisites(raw),
-            );
-
-            for prereq in strict_prereqs {
+            for prereq in strict_prerequisites(course) {
                 if courses.contains_key(&prereq) {
                     // Ensure exists
                     if !strictly_reachable.contains(&prereq) {
@@ -1188,7 +993,7 @@ fn compute_strictly_reachable(
                         new_path.push(prereq.clone());
 
                         work_queue.push((prereq.clone(), new_path.clone()));
-                        implicit_paths.insert(prereq.clone(), new_path);
+                        implicit_paths.insert(prereq, new_path);
                     }
                 }
             }
@@ -1197,7 +1002,7 @@ fn compute_strictly_reachable(
             // If a required course has prerequisites like (A | B), and neither A nor B is referenced,
             // then we have a "Hidden Option".
             if let Some(raw) = &course.prerequisites_raw {
-                let options = extract_top_level_options(raw);
+                let options = single_course_options(raw);
                 if options.len() > 1 {
                     // Check if ANY of the options are already reachable/referenced
                     let any_referenced = options.iter().any(|opt| weakly_reachable.contains(opt));
@@ -1244,91 +1049,6 @@ fn compute_strictly_reachable(
     }
 
     (implicit_paths, implicit_options)
-}
-
-/// Recursively collect all course references from a requirement
-fn collect_referenced_courses(req: &Requirement, referenced: &mut HashSet<String>) {
-    // Collect from direct course list
-    collect_courses_from_list(req.courses.as_ref(), referenced);
-
-    // Collect from 'from' section
-    if let Some(from) = &req.from {
-        collect_courses_from_list(from.courses.as_ref(), referenced);
-        collect_courses_from_groups(from.groups.as_ref(), referenced);
-    }
-
-    // Recursively collect from options
-    collect_courses_from_options(req.options.as_ref(), referenced);
-}
-
-/// Collect courses from a course list
-fn collect_courses_from_list(course_list: Option<&Vec<String>>, referenced: &mut HashSet<String>) {
-    if let Some(courses) = course_list {
-        for course_key in courses {
-            if let Ok(course_ref) = CourseReference::parse(course_key) {
-                for course in course_ref.courses() {
-                    referenced.insert(course.to_string());
-                }
-            }
-        }
-    }
-}
-
-/// Collect courses from requirement groups
-fn collect_courses_from_groups(
-    groups: Option<&Vec<crate::core::models::degree::CourseGroup>>,
-    referenced: &mut HashSet<String>,
-) {
-    if let Some(group_list) = groups {
-        for group in group_list {
-            collect_courses_from_list(Some(&group.courses), referenced);
-        }
-    }
-}
-
-/// Collect courses from requirement options (recursive)
-fn collect_courses_from_options(
-    options: Option<&Vec<crate::core::models::degree::RequirementOption>>,
-    referenced: &mut HashSet<String>,
-) {
-    if let Some(option_list) = options {
-        for option in option_list {
-            for nested_req in &option.requirements {
-                collect_referenced_courses(nested_req, referenced);
-            }
-        }
-    }
-}
-
-/// Extract all patterns from requirements
-fn extract_patterns(requirements: &HashMap<String, Requirement>) -> Vec<String> {
-    let mut patterns = Vec::new();
-
-    for req in requirements.values() {
-        extract_patterns_from_requirement(req, &mut patterns);
-    }
-
-    patterns
-}
-
-/// Recursively extract patterns from a requirement
-fn extract_patterns_from_requirement(req: &Requirement, patterns: &mut Vec<String>) {
-    if let Some(from) = &req.from {
-        if let Some(pattern) = &from.pattern {
-            patterns.push(pattern.clone());
-        }
-        if let Some(include) = &from.include {
-            patterns.extend(include.clone());
-        }
-    }
-
-    if let Some(options) = &req.options {
-        for option in options {
-            for nested_req in &option.requirements {
-                extract_patterns_from_requirement(nested_req, patterns);
-            }
-        }
-    }
 }
 
 /// Format an error as a human-readable string
@@ -1631,11 +1351,10 @@ fn check_credit_total_plausibility(program: &DegreeProgram, result: &mut Validat
         match req.req_type {
             RequirementType::All => {
                 if let Some(courses) = &req.courses {
-                    for c in courses {
-                        if let Some(course) = program.courses.get(c) {
-                            fixed = fixed.saturating_add(round_credits(course.credit_hours));
-                        }
-                    }
+                    fixed = courses
+                        .iter()
+                        .filter_map(|entry| entry_credits(entry, &program.courses))
+                        .fold(fixed, u32::saturating_add);
                 }
             }
             RequirementType::Select => {
@@ -1652,8 +1371,7 @@ fn check_credit_total_plausibility(program: &DegreeProgram, result: &mut Validat
                     }
                     let credits: Vec<u32> = pool
                         .iter()
-                        .filter_map(|c| program.courses.get(c))
-                        .map(|crs| round_credits(crs.credit_hours))
+                        .filter_map(|entry| entry_credits(entry, &program.courses))
                         .collect();
                     let Some(&pool_min) = credits.iter().min() else {
                         return;
@@ -1694,6 +1412,16 @@ fn check_credit_total_plausibility(program: &DegreeProgram, result: &mut Validat
     }
 }
 
+/// Credits of one course-list entry: all of a bundle, the first of a set of equivalents.
+/// `None` when the catalog has none of them.
+fn entry_credits(entry: &String, courses: &HashMap<String, Course>) -> Option<u32> {
+    expand_course_list(std::slice::from_ref(entry))
+        .iter()
+        .filter_map(|key| courses.get(key))
+        .map(|course| round_credits(course.credit_hours))
+        .reduce(u32::saturating_add)
+}
+
 /// Round half-credits to the nearest whole number for the plausibility math.
 /// Courses with negative or NaN credit hours collapse to zero.
 fn round_credits(credit_hours: f32) -> u32 {
@@ -1711,6 +1439,168 @@ fn round_credits(credit_hours: f32) -> u32 {
 // ============================================================================
 // Tests for Round 3 catalog-correctness checks
 // ============================================================================
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::degree::parse_degree_yaml;
+
+    /// Validate a degree whose one `all` requirement is `required`, with four-credit
+    /// courses given as `(key, prerequisites)`.
+    fn validate(required: &str, courses: &[(&str, &str)]) -> ValidationResult {
+        let mut yaml = format!(
+            "degree: {{id: t, name: T, degree_type: BS, system_type: semester}}\n\
+             requirements:\n  core: {{type: all, category: major, courses: [{required}]}}\n\
+             courses:\n"
+        );
+        for (key, prerequisites) in courses {
+            let (prefix, number) = key.split_at(2);
+            let _ = writeln!(
+                yaml,
+                "  {key}: {{prefix: {prefix}, number: \"{number}\", name: T, credits: 4, \
+                 prerequisites: \"{prerequisites}\"}}"
+            );
+        }
+        validate_degree_program(&parse_degree_yaml(&yaml).expect("a degree"))
+    }
+
+    fn cycles(result: &ValidationResult) -> Vec<String> {
+        result
+            .errors
+            .iter()
+            .filter_map(|e| match e {
+                ValidationError::CircularPrerequisite { cycle } => Some(cycle.join(" ")),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// `|` binds loosest, so nothing in `A & B | C` is needed by every student. Reading it
+    /// as `A & (B | C)` closed a cycle through A and reported A as a hidden requirement.
+    /// The unified form of a prerequisite reads back without its parentheses, so a file
+    /// written with them failed too once it was converted.
+    #[test]
+    fn test_an_and_group_beside_an_alternative_is_not_required() {
+        let with = |prerequisites| {
+            validate(
+                "CS300, CS120",
+                &[
+                    ("CS100", ""),
+                    ("CS110", "CS300"),
+                    ("CS120", ""),
+                    ("CS300", prerequisites),
+                ],
+            )
+        };
+        for raw in ["CS110 & CS100 | CS120", "(CS110 & CS100) | CS120"] {
+            let result = with(raw);
+            assert!(result.is_valid, "{raw}: {}", result.format_report());
+            crate::test_util::assert_empty(&result.warnings);
+        }
+        assert_eq!(cycles(&with("CS110 & (CS100 | CS120)")).len(), 1);
+    }
+
+    /// Three courses that need one half of a cycle are not in a cycle themselves.
+    #[test]
+    fn test_only_the_courses_of_a_cycle_are_reported_as_one() {
+        let result = validate(
+            "CS101, CS102, CS201, CS202, CS203",
+            &[
+                ("CS101", "CS102"),
+                ("CS102", "CS101"),
+                ("CS201", "CS101"),
+                ("CS202", "CS101"),
+                ("CS203", "CS101"),
+            ],
+        );
+        assert_eq!(cycles(&result), ["CS101 CS102 CS101"]);
+    }
+
+    /// Two cycles through one course are both reported.
+    #[test]
+    fn test_cycles_sharing_a_course_are_each_reported() {
+        let result = validate(
+            "CS101, CS102, CS103",
+            &[
+                ("CS101", "CS102 & CS103"),
+                ("CS102", "CS101"),
+                ("CS103", "CS101"),
+            ],
+        );
+        assert_eq!(cycles(&result), ["CS101 CS102 CS101", "CS101 CS103 CS101"]);
+    }
+
+    /// A choice is offered whether or not it is written in parentheses, and only its
+    /// single-course alternatives are.
+    #[test]
+    fn test_single_course_options() {
+        for (raw, options) in [
+            ("CS1 | CS2[C]", &["CS1", "CS2"][..]),
+            ("(CS1 | CS2)", &["CS1", "CS2"]),
+            ("CS1 & CS2 | CS3", &["CS3"]),
+            ("(CS1 | CS2) & CS3", &[]),
+            ("CS1", &[]),
+        ] {
+            assert_eq!(single_course_options(raw), options, "{raw}");
+        }
+    }
+
+    /// `*` names every subject here as it does when plans are generated.
+    #[test]
+    fn test_a_pattern_over_every_subject_matches_the_catalog() {
+        let program = parse_degree_yaml(
+            "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+             requirements:\n  upper: {type: select, category: elective, count: 1, from: \
+             {pattern: \"*:300+\"}}\n\
+             courses:\n  HIST310: {prefix: HIST, number: \"310\", name: T, credits: 3}\n",
+        )
+        .expect("a degree");
+        let result = validate_degree_program(&program);
+        assert!(result.is_valid, "{}", result.format_report());
+        crate::test_util::assert_empty(&result.warnings);
+    }
+
+    /// Free electives do not name the courses they could be: with `*:*` in the degree, a
+    /// course nothing asks for and one only a prerequisite asks for are still pointed out.
+    #[test]
+    fn test_free_electives_reference_no_course() {
+        let program = parse_degree_yaml(
+            "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+             requirements:\n  core: {type: all, category: major, courses: [CS200]}\n  \
+             free: {type: select, category: elective, credits: 6, from: {pattern: \"*:*\"}}\n\
+             courses:\n  CS100: {prefix: CS, number: \"100\", name: T, credits: 3}\n  \
+             CS200: {prefix: CS, number: \"200\", name: T, credits: 3, prerequisites: CS100}\n  \
+             CS300: {prefix: CS, number: \"300\", name: T, credits: 3}\n",
+        )
+        .expect("a degree");
+        let warnings = validate_degree_program(&program).warnings;
+        assert!(
+            matches!(
+                warnings.as_slice(),
+                [
+                    ValidationWarning::HiddenRequirement { course_key: hidden, .. },
+                    ValidationWarning::UnreferencedCourse { course_key: unused },
+                ] if hidden == "CS100" && unused == "CS300"
+            ),
+            "{warnings:?}"
+        );
+    }
+
+    /// A bundle in an `all` list counts its courses toward the total.
+    #[test]
+    fn test_bundled_courses_count_toward_the_credit_total() {
+        let program = parse_degree_yaml(
+            "degree: {id: t, name: T, degree_type: BS, system_type: semester, \
+             total_credits: 5}\n\
+             requirements:\n  lab: {type: all, category: major, courses: \
+             [\"[CH111, CH111L]\"]}\n\
+             courses:\n  CH111: {prefix: CH, number: \"111\", name: T, credits: 4}\n  \
+             CH111L: {prefix: CH, number: 111L, name: T, credits: 1}\n",
+        )
+        .expect("a degree");
+        crate::test_util::assert_empty(&validate_degree_program(&program).warnings);
+    }
+}
 
 #[cfg(test)]
 mod round3_tests {

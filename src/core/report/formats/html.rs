@@ -4,6 +4,7 @@
 //! The generated HTML is self-contained with embedded CSS and JavaScript.
 
 use crate::core::metrics::CourseMetrics;
+use crate::core::report::markup::{escape_html, fill_template};
 use crate::core::report::visualization::{
     spec_from_report_context, CurriculumGraphRenderer, VanillaJsRenderer,
 };
@@ -29,59 +30,43 @@ impl HtmlReporter {
     /// Render the report using template substitution
     #[allow(clippy::unused_self)]
     fn render_template(&self, ctx: &ReportContext) -> String {
-        let mut output = HTML_TEMPLATE.to_string();
-
-        // Substitute header metadata
-        output = output.replace("{{plan_name}}", &ctx.plan.name);
-        output = output.replace("{{institution}}", ctx.institution_name());
-        output = output.replace("{{degree_name}}", &ctx.degree_name());
-        output = output.replace("{{system_type}}", ctx.system_type());
-        output = output.replace("{{cip_code}}", ctx.cip_code());
-        output = output.replace("{{years}}", &format!("{:.0}", ctx.years()));
-        output = output.replace("{{total_credits}}", &format!("{:.1}", ctx.total_credits()));
-        output = output.replace("{{course_count}}", &ctx.course_count().to_string());
-
-        // Substitute summary metrics
-        output = output.replace(
-            "{{total_complexity}}",
-            &ctx.summary.total_complexity.to_string(),
-        );
-        output = output.replace("{{longest_delay}}", &ctx.summary.longest_delay.to_string());
-        output = output.replace(
-            "{{longest_delay_course}}",
-            &ctx.summary.longest_delay_course,
-        );
-        output = output.replace(
-            "{{highest_centrality}}",
-            &ctx.summary.highest_centrality.to_string(),
-        );
-        output = output.replace(
-            "{{highest_centrality_course}}",
-            &ctx.summary.highest_centrality_course,
-        );
-
-        // Generate longest delay path
-        let delay_path = if ctx.summary.longest_delay_path.is_empty() {
+        let summary = ctx.summary;
+        let delay_path = if summary.longest_delay_path.is_empty() {
             "N/A".to_string()
         } else {
-            ctx.summary.longest_delay_path.join(" → ")
+            summary.longest_delay_path.join(" → ")
         };
-        output = output.replace("{{longest_delay_path}}", &delay_path);
+        // Term columns + SVG edges + JS
+        let graph = VanillaJsRenderer.render(&spec_from_report_context(ctx, "main"));
 
-        // Generate term schedule HTML
-        let schedule_html = Self::generate_schedule_html(ctx);
-        output = output.replace("{{term_schedule}}", &schedule_html);
-
-        // Generate course metrics HTML
-        let metrics_html = Self::generate_metrics_html(ctx);
-        output = output.replace("{{course_metrics}}", &metrics_html);
-
-        // Generate curriculum graph HTML (term columns + SVG edges + JS)
-        let spec = spec_from_report_context(ctx, "main");
-        let graph_html = VanillaJsRenderer.render(&spec);
-        output = output.replace("{{curriculum_graph}}", &graph_html);
-
-        output
+        fill_template(
+            HTML_TEMPLATE,
+            &[
+                ("plan_name", escape_html(&ctx.plan.name)),
+                ("institution", escape_html(ctx.institution_name())),
+                ("degree_name", escape_html(&ctx.degree_name())),
+                ("system_type", escape_html(ctx.system_type())),
+                ("cip_code", escape_html(ctx.cip_code())),
+                ("years", format!("{:.0}", ctx.years())),
+                ("total_credits", format!("{:.1}", ctx.total_credits())),
+                ("course_count", ctx.course_count().to_string()),
+                ("total_complexity", summary.total_complexity.to_string()),
+                ("longest_delay", summary.longest_delay.to_string()),
+                (
+                    "longest_delay_course",
+                    escape_html(&summary.longest_delay_course),
+                ),
+                ("highest_centrality", summary.highest_centrality.to_string()),
+                (
+                    "highest_centrality_course",
+                    escape_html(&summary.highest_centrality_course),
+                ),
+                ("longest_delay_path", escape_html(&delay_path)),
+                ("term_schedule", Self::generate_schedule_html(ctx)),
+                ("course_metrics", Self::generate_metrics_html(ctx)),
+                ("curriculum_graph", graph),
+            ],
+        )
     }
 
     /// Generate the term-by-term schedule as HTML table rows
@@ -98,7 +83,11 @@ impl HtmlReporter {
                 .iter()
                 .map(|key| {
                     let name = ctx.school.get_course(key).map_or(key.as_str(), |c| &c.name);
-                    format!("<span class=\"course-badge\">{key}</span> {name}")
+                    format!(
+                        "<span class=\"course-badge\">{}</span> {}",
+                        escape_html(key),
+                        escape_html(name)
+                    )
                 })
                 .collect();
 
@@ -116,7 +105,7 @@ impl HtmlReporter {
             let _ = writeln!(
                 html,
                 "<tr class=\"unscheduled\"><td>⚠️</td><td>{}</td><td>-</td></tr>",
-                ctx.term_plan.unscheduled.join(", ")
+                escape_html(&ctx.term_plan.unscheduled.join(", "))
             );
         }
 
@@ -139,7 +128,8 @@ impl HtmlReporter {
             let course = ctx.school.get_course(course_key);
             let metrics = ctx.metrics.get(course_key);
 
-            let name = course.map_or("-", |c| &c.name);
+            let course_key = escape_html(course_key);
+            let name = escape_html(course.map_or("-", |c| &c.name));
             let credits = course.map_or(0.0, |c| c.credit_hours);
             let (complexity, blocking, delay, centrality) =
                 metrics.map_or((0, 0, 0, 0), CourseMetrics::as_export_tuple);
@@ -328,6 +318,44 @@ mod tests {
         assert!(html.contains("CS Plan"));
         assert!(html.contains("CS101"));
         assert!(html.contains("CS201"));
+    }
+
+    #[test]
+    fn test_no_value_of_a_curriculum_is_read_as_markup() {
+        use crate::core::report::markup::{assert_hostile_is_escaped, HOSTILE};
+        let (_, _, mut degree, mut metrics, mut summary, _, _) = create_test_context();
+        let key = format!("CS{HOSTILE}");
+        let mut school = School::new(HOSTILE.to_string());
+        school.add_course_with_key(
+            key.clone(),
+            Course::new(HOSTILE.to_string(), "CS".to_string(), "1".to_string(), 3.0),
+        );
+        degree.name = HOSTILE.to_string();
+        degree.cip_code = Some(HOSTILE.to_string());
+        degree.system_type = HOSTILE.to_string();
+        let mut plan = Plan::new(HOSTILE.to_string(), degree.degree_id());
+        plan.institution = Some(HOSTILE.to_string());
+        plan.add_course(key.clone());
+        metrics.insert(key.clone(), metrics["CS101"].clone());
+        summary.highest_centrality_course.clone_from(&key);
+        summary.longest_delay_course.clone_from(&key);
+        summary.longest_delay_path = vec![key.clone()];
+        let mut dag = DAG::new();
+        dag.add_course(key.clone());
+        let mut term_plan = TermPlan::new(8, false, 15.0);
+        term_plan.terms[0].add_course(key.clone(), 3.0);
+        term_plan.unscheduled = vec![key];
+
+        let ctx = ReportContext::new(
+            &school,
+            &plan,
+            Some(&degree),
+            &metrics,
+            &summary,
+            &dag,
+            &term_plan,
+        );
+        assert_hostile_is_escaped(&HtmlReporter::new().render(&ctx).unwrap());
     }
 
     #[test]

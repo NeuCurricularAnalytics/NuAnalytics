@@ -696,7 +696,7 @@ mod tests {
 
     #[test]
     fn test_expand_critical_path_empty() {
-        assert!(expand_critical_path(&[]).is_empty());
+        crate::test_util::assert_empty(&expand_critical_path(&[]));
     }
 
     #[test]

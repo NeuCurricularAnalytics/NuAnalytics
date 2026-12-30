@@ -5,8 +5,9 @@
 
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
 use crate::core::models::{Degree, School};
+use crate::core::report::markup::{escape_html, fill_template};
+use crate::core::report::plan_export::sanitize_filename;
 use crate::core::report::report_stats::ReportStats;
-use crate::core::report::visualization::renderer::escape_html;
 use crate::core::statistics::aggregator::AggregatedDegreeStats;
 use crate::core::statistics::box_plot::{BoxPlotData, BoxPlotGenerator};
 use std::error::Error;
@@ -64,21 +65,32 @@ impl<'a> DegreeReportContext<'a> {
             })
     }
 
-    /// Check if a course ID belongs to a major subject
+    /// Check if a course ID belongs to a major subject: by the subject its catalog entry
+    /// states, or by starting with the subject's code.
     fn is_major_course(&self, course_id: &str) -> bool {
-        let subjects = self.major_subjects();
-        if subjects.is_empty() {
-            return false;
-        }
-        subjects.iter().any(|subj| course_id.starts_with(subj))
+        let stated = self
+            .school
+            .get_course(course_id)
+            .map(|course| course.prefix.as_str());
+        self.major_subjects().iter().any(|subject| {
+            // The id alone cannot always tell: `CSCIA347` is CSCI A347, and `CSE101` is not
+            // a CS course. So a code only counts where no letter follows it.
+            stated.is_some_and(|prefix| prefix.eq_ignore_ascii_case(subject))
+                || course_id
+                    .strip_prefix(subject)
+                    .is_some_and(|rest| !rest.starts_with(char::is_alphabetic))
+        })
     }
 }
 
 /// The HTML report's file name for a degree, `<degree-id>-analysis.html` — the one name
 /// `degree analyze`, `db report` and `render_degree_report` all write.
+///
+/// Characters a path would read differently become `_`, as in the files written beside it:
+/// an id of `CS/BS` named a directory that did not exist.
 #[must_use]
 pub fn report_file_name(degree_id: &str) -> String {
-    format!("{degree_id}-analysis.html")
+    format!("{}-analysis.html", sanitize_filename(degree_id))
 }
 
 /// Generates HTML reports for degree analysis
@@ -110,66 +122,39 @@ impl DegreeReportGenerator {
     /// # Errors
     /// Returns an error if rendering fails
     pub fn render(&self, ctx: &DegreeReportContext) -> Result<String, Box<dyn Error>> {
-        let mut html = DEGREE_REPORT_TEMPLATE.to_string();
-
-        // Basic metadata
-        html = html.replace("{{degree_name}}", &ctx.degree.name);
-        html = html.replace("{{degree_type}}", &ctx.degree.degree_type);
-        html = html.replace("{{degree_id}}", &ctx.degree.degree_id());
-        html = html.replace("{{institution}}", &ctx.school.name);
-        html = html.replace(
-            "{{cip_code}}",
-            ctx.degree.cip_code.as_deref().unwrap_or("N/A"),
-        );
-        html = html.replace("{{system_type}}", &ctx.degree.system_type);
-
-        // Plan counts
-        html = html.replace(
-            "{{total_plans}}",
-            &ctx.selected_plans.total_plans_seen.to_string(),
-        );
-        html = html.replace(
-            "{{selected_plans_count}}",
-            &ctx.selected_plans.total_count().to_string(),
-        );
-
-        // Degree statistics
+        let degree = ctx.degree;
         let degree_stats = ctx.stats.degree_stats();
-        html = html.replace(
-            "{{stats_section}}",
-            &Self::render_degree_stats(degree_stats),
-        );
-
-        // Box plots
-        html = html.replace("{{box_plots}}", &Self::render_box_plots(degree_stats));
-
-        // Course statistics table
-        html = html.replace(
-            "{{course_stats_table}}",
-            &Self::render_course_stats_table(ctx),
-        );
-
-        // Unified tabbed plans section — one tab per selected plan
-        // (named plans + each random sample).
-        html = html.replace("{{plan_tabs_section}}", &Self::render_plan_tabs(ctx));
-
-        // Major subjects JSON for JavaScript sorting
-        html = html.replace(
-            "{{major_subjects_json}}",
-            &Self::render_major_subjects_json(ctx),
+        let html = fill_template(
+            DEGREE_REPORT_TEMPLATE,
+            &[
+                // Basic metadata
+                ("degree_name", escape_html(&degree.name)),
+                ("degree_type", escape_html(&degree.degree_type)),
+                ("degree_id", escape_html(&degree.degree_id())),
+                ("institution", escape_html(&ctx.school.name)),
+                (
+                    "cip_code",
+                    escape_html(degree.cip_code.as_deref().unwrap_or("N/A")),
+                ),
+                ("system_type", escape_html(&degree.system_type)),
+                // Plan counts
+                (
+                    "total_plans",
+                    ctx.selected_plans.total_plans_seen.to_string(),
+                ),
+                (
+                    "selected_plans_count",
+                    ctx.selected_plans.total_count().to_string(),
+                ),
+                ("stats_section", Self::render_degree_stats(degree_stats)),
+                ("box_plots", Self::render_box_plots(degree_stats)),
+                ("course_stats_table", Self::render_course_stats_table(ctx)),
+                // One tab per selected plan (named plans + each random sample)
+                ("plan_tabs_section", Self::render_plan_tabs(ctx)),
+            ],
         );
 
         Ok(html)
-    }
-
-    /// Render major subjects as JSON array for JavaScript
-    fn render_major_subjects_json(ctx: &DegreeReportContext) -> String {
-        let subjects = ctx.major_subjects();
-        if subjects.is_empty() {
-            return "[]".to_string();
-        }
-        let quoted: Vec<String> = subjects.iter().map(|s| format!("\"{s}\"")).collect();
-        format!("[{}]", quoted.join(", "))
     }
 
     /// Render degree-level statistics cards
@@ -350,7 +335,7 @@ impl DegreeReportGenerator {
     <td>{:.1} / {:.1} / {:.1}</td>\n\
     <td>{:.1} / {:.1} / {:.1}</td>\n\
 </tr>",
-                    course_id,
+                    escape_html(&course_id),
                     escape_html(course_name),
                     stats.plan_count,
                     stats.complexity.median,
@@ -487,7 +472,7 @@ impl DegreeReportGenerator {
 
         // Critical path
         if !plan.score.longest_delay_chain.is_empty() {
-            let path_str = plan.score.longest_delay_chain.join(" → ");
+            let path_str = escape_html(&plan.score.longest_delay_chain.join(" → "));
             let _ = writeln!(
                 html,
                 "<div class=\"critical-path\"><strong>Critical Path:</strong> {path_str}</div>"
@@ -869,6 +854,92 @@ mod tests {
             1,
             "GRAPH_VANILLA_JS library must be inlined exactly once across all tabs"
         );
+    }
+
+    /// Every value here can come from a degree another member stored.
+    #[test]
+    fn test_no_value_of_a_degree_is_read_as_markup() {
+        use crate::core::report::markup::{assert_hostile_is_escaped, HOSTILE};
+        let id = format!("CS{HOSTILE}");
+        let mut school = School::new(HOSTILE.to_string());
+        let mut course = crate::core::models::Course::new(
+            HOSTILE.to_string(),
+            "CS".to_string(),
+            "1".to_string(),
+            3.0,
+        );
+        course.corequisites = vec![id.clone()];
+        school.add_course_with_key(id.clone(), course);
+        let mut degree = create_test_degree();
+        degree.name = HOSTILE.to_string();
+        degree.id = Some(HOSTILE.to_string());
+        degree.degree_type = HOSTILE.to_string();
+        degree.cip_code = Some(HOSTILE.to_string());
+        degree.system_type = HOSTILE.to_string();
+        degree.major_subjects = Some(vec![HOSTILE.to_string()]);
+
+        let mut aggregator = crate::core::statistics::aggregator::MetricsAggregator::new(
+            AggregatorConfig::default(),
+        );
+        let metrics = crate::core::metrics::CourseMetrics {
+            complexity: 10,
+            centrality: 5,
+            delay: 3,
+            blocking: 2,
+            chain_length: 2,
+        };
+        aggregator.add_plan(&HashMap::from([(id.clone(), metrics)]), 3.0);
+
+        let mut plan = make_test_scored_plan(&id, 8, 50);
+        plan.score.longest_delay_chain = vec![id.clone()];
+        plan.schedule.terms[0].add_course(id, 3.0);
+        let mut selected = create_test_selected_plans();
+        selected.shortest = Some(plan);
+
+        let stats = ReportStats::from_aggregator(&aggregator);
+        let equivalences = HashMap::new();
+        let ctx = DegreeReportContext::new(&school, &degree, &stats, &selected, &equivalences);
+        let html = DegreeReportGenerator::new().render(&ctx).unwrap();
+        assert_hostile_is_escaped(&html);
+    }
+
+    /// `CS` is the subject of `CS1000` and not of `CSE1000`; `CSCIA347` is CSCI A347, which
+    /// only its catalog entry can say.
+    #[test]
+    fn test_a_major_subject_is_a_whole_subject_code() {
+        let mut school = create_test_school();
+        for (prefix, number) in [("CSCI", "A347"), ("CSCIX", "347")] {
+            school.add_course(crate::core::models::Course::new(
+                "T".to_string(),
+                prefix.to_string(),
+                number.to_string(),
+                3.0,
+            ));
+        }
+        let mut degree = create_test_degree();
+        degree.major_subjects = Some(["CS", "MATH-UA", "CSCI"].map(str::to_string).to_vec());
+        let stats = create_test_aggregator();
+        let selected = create_test_selected_plans();
+        let equivalences = HashMap::new();
+        let ctx = DegreeReportContext::new(&school, &degree, &stats, &selected, &equivalences);
+        for (course, major) in [
+            ("CS1000", true),
+            ("CS_HONORS", true),
+            ("MATH-UA121", true),
+            ("CSE1000", false),
+            ("CSCIA347", true),
+            ("CSCIX347", false),
+            ("MATH121", false),
+        ] {
+            assert_eq!(ctx.is_major_course(course), major, "{course}");
+        }
+    }
+
+    #[test]
+    fn test_report_file_name_is_one_file_in_the_directory_asked_for() {
+        assert_eq!(report_file_name("cs-bs"), "cs-bs-analysis.html");
+        assert_eq!(report_file_name("CS/BS"), "CS_BS-analysis.html");
+        assert_eq!(report_file_name("../../x"), ".._.._x-analysis.html");
     }
 
     #[test]

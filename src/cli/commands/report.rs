@@ -8,17 +8,17 @@
 //! The main entry point is [`generate_report_file`], which orchestrates
 //! the full report generation pipeline from an input CSV file.
 
+use super::planner::{load_curriculum, Curriculum};
 use crate::args::ReportFormatArg;
 use nu_analytics::core::{
     metrics, metrics_export,
     models::{Degree, Plan, School, DAG},
-    planner::parse_curriculum_csv,
     report::{
         formats::ReportFormat, HtmlReporter, MarkdownReporter, PdfReporter, ReportContext,
         ReportGenerator, SchedulerConfig, TermPlan, TermScheduler,
     },
 };
-use nu_analytics::{error, info};
+use nu_analytics::info;
 use std::path::{Path, PathBuf};
 
 /// Default target credits per term
@@ -36,50 +36,19 @@ struct ReportData {
 
 /// Load and prepare all data needed for report generation
 fn prepare_report_data(input_file: &Path, term_credits: Option<f32>) -> Result<ReportData, String> {
-    // Load curriculum
-    let school = parse_curriculum_csv(input_file).map_err(|e| {
-        error!("Failed to load curriculum {}: {e}", input_file.display());
-        format!("✗ Failed to load {}: {e}", input_file.display())
-    })?;
-
-    info!("Curriculum loaded: {}", input_file.display());
-
-    // Build DAG
-    let dag = school.build_dag();
-
-    // Compute metrics
-    let all_metrics = metrics::compute_all_metrics(&dag).map_err(|e| {
-        error!(
-            "Metrics computation failed for {}: {e}",
-            input_file.display()
-        );
-        format!(
-            "✗ Failed to compute metrics for {}: {e}",
-            input_file.display()
-        )
-    })?;
-
-    // Get or create plan
-    let plan = school.plans.first().cloned().unwrap_or_else(|| {
-        let mut default_plan = Plan::new(
-            "All Courses".to_string(),
-            school
-                .degrees
-                .first()
-                .map_or_else(String::new, Degree::degree_id),
-        );
-        for course in &dag.courses {
-            default_plan.add_course(course.clone());
-        }
-        default_plan
-    });
+    let Curriculum {
+        school,
+        dag,
+        metrics,
+        plan,
+    } = load_curriculum(input_file)?;
 
     // Get degree for context
     let degree = school.degrees.first();
 
     // Compute summary
-    let summary = metrics_export::CurriculumSummary::from_metrics(&plan, &school, &all_metrics)
-        .with_delay_path(&dag, &all_metrics);
+    let summary = metrics_export::CurriculumSummary::from_metrics(&plan, &school, &metrics)
+        .with_delay_path(&dag, &metrics);
 
     // Configure term scheduler
     let is_quarter = degree.is_some_and(Degree::is_quarter_system);
@@ -98,7 +67,7 @@ fn prepare_report_data(input_file: &Path, term_credits: Option<f32>) -> Result<R
         school,
         plan,
         dag,
-        metrics: all_metrics,
+        metrics,
         summary,
         term_plan,
     })

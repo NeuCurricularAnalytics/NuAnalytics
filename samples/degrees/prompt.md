@@ -383,7 +383,7 @@ If the catalog includes sample 4-year plans:
 ```yaml
 # =============================================================================
 # [Institution] - [Degree Program]
-# Schema v5.1 | Catalog [Year]
+# Schema v5.2 | Catalog [Year]
 # =============================================================================
 
 degree:

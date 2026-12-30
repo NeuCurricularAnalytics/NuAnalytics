@@ -5,11 +5,20 @@
 //! - Requirements mapping (ID -> Requirement)
 //! - Courses mapping (subject+number -> Course)
 
-use serde::{Deserialize, Serialize};
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize, Serializer};
+use std::collections::{BTreeMap, HashMap};
 
 use super::degree::Requirement;
 use super::{Course, Degree};
+
+/// Serialize `map` in key order, so writing a degree twice gives the same file.
+fn in_key_order<T, S>(map: &HashMap<String, T>, serializer: S) -> Result<S::Ok, S::Error>
+where
+    T: Serialize,
+    S: Serializer,
+{
+    map.iter().collect::<BTreeMap<_, _>>().serialize(serializer)
+}
 
 /// A complete degree program with metadata, requirements, and courses
 ///
@@ -24,9 +33,11 @@ pub struct DegreeProgram {
     pub degree: Degree,
 
     /// Requirements mapping (requirement ID -> Requirement definition)
+    #[serde(serialize_with = "in_key_order")]
     pub requirements: HashMap<String, Requirement>,
 
     /// Courses mapping (course key like "ICS111" -> Course)
+    #[serde(serialize_with = "in_key_order")]
     pub courses: HashMap<String, Course>,
 
     /// Caveats the corpus builder recorded about this degree — e.g. "`cip_code` 11.0701
@@ -170,14 +181,14 @@ mod tests {
     fn test_get_cross_listed_courses_none() {
         let program = make_program();
         let cross = program.get_cross_listed_courses("CS101");
-        assert!(cross.is_empty());
+        crate::test_util::assert_empty(&cross);
     }
 
     #[test]
     fn test_get_cross_listed_courses_missing() {
         let program = make_program();
         let cross = program.get_cross_listed_courses("NONEXISTENT");
-        assert!(cross.is_empty());
+        crate::test_util::assert_empty(&cross);
     }
 
     #[test]

@@ -363,7 +363,7 @@ fn assemble_requirements(
     for (category, keys) in category_required {
         let meta = category_meta(&category);
         requirements.insert(
-            category.clone(),
+            category,
             Requirement {
                 fills_to_total: None,
                 name: Some(meta.display.to_string()),
@@ -856,8 +856,8 @@ mod tests {
         assert_eq!(split_on_and("A aNd B AND C"), vec!["A", "B", "C"]);
         assert_eq!(split_on_and("CS 101"), vec!["CS 101"]);
         assert_eq!(split_on_and("  CS 101  "), vec!["CS 101"]);
-        assert!(split_on_and("").is_empty());
-        assert!(split_on_and("   ").is_empty());
+        crate::test_util::assert_empty(&split_on_and(""));
+        crate::test_util::assert_empty(&split_on_and("   "));
         // "and" inside a token (no surrounding spaces) is not a split point.
         assert_eq!(split_on_and("ANDREW 100"), vec!["ANDREW 100"]);
     }
@@ -879,8 +879,8 @@ mod tests {
 
         // Empty input -> empty, no warning. Duplicates collapse.
         let mut w2 = Vec::new();
-        assert!(flatten_coreqs(&[], "X", "corequisite", &mut w2).is_empty());
-        assert!(w2.is_empty());
+        crate::test_util::assert_empty(&flatten_coreqs(&[], "X", "corequisite", &mut w2));
+        crate::test_util::assert_empty(&w2);
         let dup = vec![vec!["CS 101".to_string()], vec!["CS 101".to_string()]];
         assert_eq!(
             flatten_coreqs(&dup, "X", "corequisite", &mut w2),

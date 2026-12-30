@@ -9,6 +9,7 @@
 use crate::core::degree::placeholder::ELECTIVE_PREFIX;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
 use crate::core::models::{Course, Degree, Plan, School};
+use crate::core::planner::csv_format::{field, quoted};
 use crate::core::prerequisite_parser::parse_to_dnf;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::statistics::aggregator::{AggregatedDegreeStats, MetricStats};
@@ -110,16 +111,12 @@ pub fn export_plan_csv(
     let scale_factor = degree.complexity_scale_factor();
 
     // Header section
-    writeln!(
-        file,
-        "Curriculum,{} - {}",
-        degree.name,
-        category.display_name()
-    )?;
-    writeln!(file, "Institution,{institution}")?;
-    writeln!(file, "Degree Type,\"{degree_type}\"")?;
-    writeln!(file, "System Type,{system_type}")?;
-    writeln!(file, "CIP,\"{cip_code}\"")?;
+    let curriculum = format!("{} - {}", degree.name, category.display_name());
+    writeln!(file, "Curriculum,{}", field(&curriculum))?;
+    writeln!(file, "Institution,{}", field(institution))?;
+    writeln!(file, "Degree Type,{}", quoted(degree_type))?;
+    writeln!(file, "System Type,{}", field(system_type))?;
+    writeln!(file, "CIP,{}", quoted(cip_code))?;
 
     // Plan-specific summary
     #[allow(clippy::cast_precision_loss)]
@@ -130,7 +127,7 @@ pub fn export_plan_csv(
     // Output longest delay chain if available
     if !plan.score.longest_delay_chain.is_empty() {
         let chain_str = plan.score.longest_delay_chain.join(" → ");
-        writeln!(file, "Longest Delay Chain,\"{chain_str}\"")?;
+        writeln!(file, "Longest Delay Chain,{}", quoted(&chain_str))?;
     }
 
     writeln!(file, "Terms Required,{}", plan.score.terms_required)?;
@@ -184,17 +181,17 @@ pub fn export_plan_csv(
 
         writeln!(
             file,
-            "{},\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",\"{}\",{:.1},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{:.1},{},{},{}",
             idx + 1,
-            csv_escape(&course_info.name),
-            course_info.prefix,
-            course_info.number,
-            prereqs,
-            coreqs,
-            strict_coreqs,
+            quoted(&course_info.name),
+            quoted(&course_info.prefix),
+            quoted(&course_info.number),
+            quoted(&prereqs),
+            quoted(&coreqs),
+            quoted(&strict_coreqs),
             course_info.credits,
-            institution,
-            canonical,
+            quoted(institution),
+            quoted(canonical),
             scaled_complexity,
             blocking,
             delay,
@@ -338,16 +335,6 @@ struct CourseInfo {
 /// - ELEC### placeholder electives
 /// - Requirement placeholder courses (e.g., WRTC01 for `writing_composition`)
 fn classify_course_key(course_key: &str, course: Option<&Course>) -> CourseInfo {
-    // Check for ELEC### pattern (free electives)
-    if let Some(suffix) = course_key.strip_prefix(ELECTIVE_PREFIX) {
-        return CourseInfo {
-            name: "Free Elective".to_string(),
-            prefix: ELECTIVE_PREFIX.to_string(),
-            number: suffix.to_string(),
-            credits: crate::core::degree::placeholder::placeholder_credits(course_key),
-        };
-    }
-
     // Check if it's a real course from the catalog
     if let Some(c) = course {
         return CourseInfo {
@@ -355,6 +342,16 @@ fn classify_course_key(course_key: &str, course: Option<&Course>) -> CourseInfo 
             prefix: c.prefix.clone(),
             number: c.number.clone(),
             credits: c.credit_hours,
+        };
+    }
+
+    // Check for ELEC### pattern (free electives)
+    if let Some(suffix) = course_key.strip_prefix(ELECTIVE_PREFIX) {
+        return CourseInfo {
+            name: "Free Elective".to_string(),
+            prefix: ELECTIVE_PREFIX.to_string(),
+            number: suffix.to_string(),
+            credits: crate::core::degree::placeholder::placeholder_credits(course_key),
         };
     }
 
@@ -429,12 +426,10 @@ pub fn scored_plan_to_model(
     plan
 }
 
-/// Sanitize a string for use as a filename
-///
-/// Replaces characters that are invalid in filenames with underscores.
-/// Replace filesystem-hostile characters in `s` with `_` so it can be used as a
-/// filename component. Shared across report exporters.
-pub(crate) fn sanitize_filename(s: &str) -> String {
+/// Replace the characters of `s` that a path would read as something else, and spaces, with
+/// `_`, so it can be used as a filename component.
+#[must_use]
+pub fn sanitize_filename(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ' ' => '_',
@@ -460,8 +455,8 @@ pub fn export_summary_csv(
     let mut file = File::create(output_path)?;
 
     writeln!(file, "Degree Analysis Summary")?;
-    writeln!(file, "Degree,{}", degree.name)?;
-    writeln!(file, "Degree ID,{}", degree.degree_id())?;
+    writeln!(file, "Degree,{}", field(&degree.name))?;
+    writeln!(file, "Degree ID,{}", field(&degree.degree_id()))?;
     writeln!(file, "Total Plans Analyzed,{}", selected.total_plans_seen)?;
     writeln!(file)?;
 
@@ -803,13 +798,13 @@ fn format_index_csv_row(
     });
 
     format!(
-        "\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{},{},{},\"{}\"",
-        csv_escape(&degree.degree_id()),
-        csv_escape(&degree.name),
-        csv_escape(&degree.degree_type),
-        csv_escape(&school.name),
-        degree.cip_code.as_deref().unwrap_or(""),
-        csv_escape(&degree.system_type),
+        "{},{},{},{},{},{},{},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{},{},{},{}",
+        quoted(&degree.degree_id()),
+        quoted(&degree.name),
+        quoted(&degree.degree_type),
+        quoted(&school.name),
+        quoted(degree.cip_code.as_deref().unwrap_or("")),
+        quoted(&degree.system_type),
         plans_analyzed,
         stats.total_complexity.min,
         stats.total_complexity.max,
@@ -829,13 +824,8 @@ fn format_index_csv_row(
         shortest_complexity,
         longest_terms,
         longest_complexity,
-        timestamp
+        quoted(&timestamp)
     )
-}
-
-/// Escape a string for CSV (double quotes inside)
-fn csv_escape(s: &str) -> String {
-    s.replace('"', "\"\"")
 }
 
 #[cfg(test)]
@@ -914,6 +904,11 @@ mod tests {
     fn test_sanitize_filename() {
         assert_eq!(sanitize_filename("CS BS 2024"), "CS_BS_2024");
         assert_eq!(sanitize_filename("a/b\\c:d"), "a_b_c_d");
+        assert_eq!(
+            sanitize_filename("Computer Science (BS): A/B"),
+            "Computer_Science_(BS)__A_B"
+        );
+        assert_eq!(sanitize_filename("CS-BS_2024"), "CS-BS_2024");
     }
 
     #[test]
@@ -1019,10 +1014,61 @@ mod tests {
         assert_eq!(escape_json("tab\there"), "tab\\there");
     }
 
+    /// The planner reads what this writes. A name with a comma used to shift every column
+    /// after it, and an institution with one lost what followed.
     #[test]
-    fn test_csv_escape() {
-        assert_eq!(csv_escape("hello"), "hello");
-        assert_eq!(csv_escape("hello\"world"), "hello\"\"world");
+    fn test_an_exported_plan_reads_back_with_commas_and_quotes_in_its_names() {
+        let mut school = School::new("University of California, Berkeley".to_string());
+        let mut course = Course::new(
+            "Creativity, Innovation, and \"Value\" Creation".to_string(),
+            "CS".to_string(),
+            "1000".to_string(),
+            3.0,
+        );
+        course.canonical_name = Some("Creativity, Innovation".to_string());
+        school.add_course(course.clone());
+        let mut degree = create_test_degree();
+        degree.name = "Business, Technology".to_string();
+
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("plan.csv");
+        export_plan_csv(
+            &school,
+            &degree,
+            &create_test_plan(),
+            &PlanCategory::Shortest,
+            path.to_str().unwrap(),
+        )
+        .unwrap();
+
+        let read = crate::core::planner::parse_curriculum_csv(&path).unwrap();
+        assert_eq!(read.name, school.name);
+        assert_eq!(read.plans[0].name, "Business, Technology - Shortest Path");
+        let read_course = read.get_course("CS1000").expect("CS1000");
+        assert_eq!(read_course.name, course.name);
+        assert_eq!(read_course.canonical_name, course.canonical_name);
+        assert!((read_course.credit_hours - 3.0).abs() < f32::EPSILON);
+    }
+
+    /// Every text column of the batch index is quoted, the CIP code included.
+    #[test]
+    fn test_index_csv_row_quotes_every_text_column() {
+        let mut degree = create_test_degree();
+        degree.cip_code = Some("11.0701, \"inferred\"".to_string());
+        let row = format_index_csv_row(
+            &create_test_school(),
+            &degree,
+            &create_test_stats(),
+            &create_test_selected(),
+        );
+        assert!(
+            row.contains(r#","11.0701, ""inferred""","semester","#),
+            "{row}"
+        );
+        assert_eq!(
+            crate::core::planner::csv_format::split_line(&row).len(),
+            INDEX_CSV_HEADER.split(',').count()
+        );
     }
 
     #[test]
@@ -1038,7 +1084,7 @@ mod tests {
         assert_eq!(summary.degree_type, "BS");
         assert_eq!(summary.institution, "Test University");
         assert_eq!(summary.plans_analyzed, 1);
-        assert!(!summary.timestamp.is_empty());
+        assert_ne!(summary.timestamp, "");
     }
 
     #[test]

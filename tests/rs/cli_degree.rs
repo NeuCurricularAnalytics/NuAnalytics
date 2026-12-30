@@ -422,9 +422,8 @@ fn test_degree_analyze_command() {
     );
 
     // Check that HTML report was created
-    let report_files: Vec<_> = std::fs::read_dir(&report_dir)
-        .map(|dir| dir.filter_map(Result::ok).collect())
-        .unwrap_or_default();
+    let report_files: Vec<_> =
+        std::fs::read_dir(&report_dir).map_or_default(|dir| dir.filter_map(Result::ok).collect());
     assert!(
         !report_files.is_empty(),
         "Should have generated HTML report in {report_dir:?}"
@@ -434,8 +433,7 @@ fn test_degree_analyze_command() {
     let plans_dir = metrics_dir.join("plans");
     if plans_dir.exists() {
         let csv_files: Vec<_> = std::fs::read_dir(&plans_dir)
-            .map(|dir| dir.filter_map(Result::ok).collect())
-            .unwrap_or_default();
+            .map_or_default(|dir| dir.filter_map(Result::ok).collect());
         assert!(
             !csv_files.is_empty(),
             "Should have generated CSV files in {plans_dir:?}"
@@ -461,13 +459,11 @@ fn analyze_files_written(flags: &[&str]) -> (Vec<String>, Vec<String>) {
         .expect("Failed to execute command");
     assert!(output.status.success(), "{flags:?} should succeed");
     let list = |dir: &std::path::Path| -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(dir)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut names: Vec<String> = std::fs::read_dir(dir).map_or_default(|d| {
+            d.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        });
         names.sort();
         names
     };
@@ -523,8 +519,7 @@ fn test_degree_analyze_no_metrics_batch_writes_nothing() {
             String::from_utf8_lossy(&output.stderr)
         );
         let written: Vec<std::ffi::OsString> = std::fs::read_dir(&out)
-            .map(|d| d.filter_map(Result::ok).map(|e| e.file_name()).collect())
-            .unwrap_or_default();
+            .map_or_default(|d| d.filter_map(Result::ok).map(|e| e.file_name()).collect());
         assert!(written.is_empty(), "{mode:?} wrote {written:?}");
     }
 }
@@ -1070,7 +1065,7 @@ fn test_degree_convert_cluster_expands_to_multiple_files() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // safe_filename maps spaces to '_', so "CS BS" -> "CS_BS".
+    // sanitize_filename maps spaces to '_', so "CS BS" -> "CS_BS".
     let cs = out_dir.join("bigu__CS_BS.unified.json");
     let ai = out_dir.join("bigu__AI_Minor.unified.json");
     assert!(cs.exists(), "expected {}", cs.display());
@@ -1229,6 +1224,95 @@ fn test_degree_analyze_parallel_isolates_failure() {
         out.join("good_report.json").exists(),
         "the good program still produced its report"
     );
+}
+
+/// `failures.log` is promised with `--no-metrics` too, when nothing else has made the
+/// metrics directory.
+#[test]
+fn test_degree_analyze_pool_logs_failures_without_other_metrics() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_min_degree(&dir.path().join("good.unified.json"), "good");
+    std::fs::write(dir.path().join("bad.unified.json"), "{}").unwrap();
+    let out = dir.path().join("metrics");
+    let output = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "analyze"])
+        .arg(dir.path().join("good.unified.json"))
+        .arg(dir.path().join("bad.unified.json"))
+        .args(["-j", "2", "--no-report", "--no-metrics", "--metrics-dir"])
+        .arg(&out)
+        .output()
+        .expect("run analyze pool");
+    assert_eq!(output.status.code(), Some(1));
+    let failures = std::fs::read_to_string(out.join("failures.log")).expect("failures.log");
+    assert!(failures.contains("bad.unified.json"), "{failures}");
+}
+
+/// The report JSON is what `db import` reads, so a run that cannot write it has failed, and
+/// says so without `-v`. A directory in its place stands in for a full disk.
+#[test]
+fn test_degree_analyze_fails_when_the_report_json_cannot_be_written() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let input = dir.path().join("alpha.unified.json");
+    write_min_degree(&input, "alpha");
+    let out = dir.path().join("metrics");
+    std::fs::create_dir_all(out.join("alpha_report.json")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "analyze", "--no-report", "--metrics-dir"])
+        .arg(&out)
+        .arg(&input)
+        .output()
+        .expect("run analyze");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("alpha_report.json"), "{stderr}");
+}
+
+/// A file `degree normalize` cannot read fails the run, as it does for every other batch
+/// command, and the files it can read are still written.
+#[test]
+fn test_degree_normalize_fails_when_a_file_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let good = dir.path().join("good.json");
+    write_min_degree(&good, "good");
+    let output = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "normalize"])
+        .arg(dir.path().join("missing.json"))
+        .arg(&good)
+        .output()
+        .expect("run normalize");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing.json"));
+    assert!(dir.path().join("good.normalized.json").exists());
+}
+
+/// Two programs whose names differ only in characters a filename loses each get a file.
+#[test]
+fn test_degree_normalize_keeps_programs_with_alike_names_apart() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let input = dir.path().join("bigu.json");
+    let program = |title: &str| {
+        serde_json::json!({"results": {"university": "Big U", "degree": "BS CS", "courses": {
+            "cs_course_core": [{"course_code": "CS 101", "title": title, "course_hours": "4"}],
+        }}})
+    };
+    let cluster = serde_json::json!({
+        "course_verifier": {"CS (BS)": program("one"), "CS [BS]": program("two")},
+    });
+    std::fs::write(&input, cluster.to_string()).unwrap();
+    let out = dir.path().join("out");
+    let output = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "normalize", "-o"])
+        .arg(&out)
+        .arg(&input)
+        .output()
+        .expect("run normalize");
+    assert!(output.status.success());
+    let titles: std::collections::BTreeSet<bool> = std::fs::read_dir(&out)
+        .expect("output directory")
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .map(|text| text.contains("\"one\""))
+        .collect();
+    assert_eq!(titles.len(), 2, "one file for each program");
 }
 
 /// `-j 1` forces the in-process path even for a multi-file batch: reports are

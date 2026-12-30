@@ -279,8 +279,7 @@ mod tests {
     fn ordered_deps<'a>(dag: &'a DAG, course: &str) -> Vec<&'a str> {
         dag.dependencies
             .get(course)
-            .map(|v| v.iter().map(String::as_str).collect())
-            .unwrap_or_default()
+            .map_or_default(|v| v.iter().map(String::as_str).collect())
     }
 
     /// CSU's MATH156: `(MATH124 & MATH126) | MATH127`, built as the analysis builds it.

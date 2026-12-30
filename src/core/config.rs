@@ -3,6 +3,7 @@
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Default CLI configuration loaded based on build profile.
@@ -37,7 +38,7 @@ pub struct LoggingConfig {
 }
 
 /// Database configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
     /// Supabase project URL (e.g. `https://abcdefgh.supabase.co`)
     #[serde(default)]
@@ -96,6 +97,20 @@ fn default_auth_file() -> String {
 /// Default Supabase Management API key — empty; must be set explicitly.
 const fn default_management_key() -> String {
     String::new()
+}
+
+/// With the management key masked, so that no log line or panic message can carry it.
+impl fmt::Debug for DatabaseConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DatabaseConfig")
+            .field("endpoint", &self.endpoint)
+            .field("anon_key", &self.anon_key)
+            .field("enabled", &self.enabled)
+            .field("auth_file", &self.auth_file)
+            .field("management_key", &masked(&self.management_key))
+            .field("project_ref", &self.project_ref)
+            .finish()
+    }
 }
 
 impl Default for DatabaseConfig {
@@ -165,7 +180,7 @@ pub struct DegreeAnalysisConfig {
     pub ignore_duplicates: bool,
 
     /// Sampling strategy for plan enumeration ("sequential", "shuffled", "stratified")
-    /// Defaults to "shuffled" for unbiased statistics
+    /// Defaults to "shuffled" so statistics describe the whole plan space
     #[serde(default = "default_sampling_strategy")]
     pub sampling_strategy: String,
 }
@@ -286,6 +301,8 @@ pub struct ConfigSources {
     pub local: Option<PathBuf>,
     /// Outcome of reading [`Self::local`].
     pub local_status: SourceStatus,
+    /// Settings in [`Self::local`] that were ignored, and why.
+    pub local_ignored: Vec<String>,
     /// Which tier supplied the database endpoint.
     pub endpoint_from: EndpointSource,
 }
@@ -324,6 +341,19 @@ impl ConfigSources {
                 ));
             }
         }
+        out.extend(self.problems());
+        out
+    }
+
+    /// What the configuration files asked for and did not get: a file that could not be
+    /// read or used, and a setting that was ignored.
+    ///
+    /// Every command prints these. A project file that is dropped leaves the user file's
+    /// settings in force, and `db import` would then write to a backend the project's
+    /// author did not choose.
+    #[must_use]
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
         for (label, path, status) in [
             (
                 "home config",
@@ -343,11 +373,14 @@ impl ConfigSources {
                     out.push(format!("{label} at {path} could not be read: {e}"));
                 }
                 SourceStatus::Malformed(e) => {
-                    out.push(format!("{label} at {path} is not valid TOML: {e}"));
+                    out.push(format!(
+                        "{label} at {path} is ignored, as it is not valid: {e}"
+                    ));
                 }
                 SourceStatus::Loaded | SourceStatus::Missing => {}
             }
         }
+        out.extend(self.local_ignored.iter().cloned());
         out
     }
 }
@@ -360,6 +393,76 @@ impl DatabaseConfig {
     #[must_use]
     pub fn endpoint_label(&self) -> &str {
         endpoint_label(&self.endpoint)
+    }
+}
+
+/// Write a file only its owner can read, replacing any existing one in a single step.
+pub(crate) fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    // Follow a link to the file it names, as a plain write would, rather than replace it.
+    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let parent = target.parent().unwrap_or(parent);
+    // Named by process, so two processes refreshing at once do not share one.
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&temporary);
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .and_then(|()| fs::rename(&temporary, &target));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+/// Whether `value`, a file path from a project's configuration, stays inside `project`.
+///
+/// Links count as where they lead: a repository can carry one that points anywhere.
+fn stays_inside(project: &Path, value: &str) -> bool {
+    use std::path::Component;
+    let relative = Path::new(value);
+    let plain = relative
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if !plain || value.contains("$NU_ANALYTICS") {
+        return false;
+    }
+    let project = if project.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        project
+    };
+    let full = project.join(relative);
+    // The nearest part that is there already; what is created below it stays below it.
+    let existing = full.ancestors().find(|p| p.symlink_metadata().is_ok());
+    match (existing.map(Path::canonicalize), project.canonicalize()) {
+        (Some(Ok(target)), Ok(project)) => target.starts_with(project),
+        _ => false,
+    }
+}
+
+/// What stands in for a secret wherever the configuration is shown.
+const MASKED: &str = "********";
+
+/// `value`, or a stand-in that says only that it is set.
+const fn masked(value: &str) -> &str {
+    if value.is_empty() {
+        value
+    } else {
+        MASKED
     }
 }
 
@@ -747,17 +850,18 @@ impl Config {
                 sources.local = Some(local_path.to_path_buf());
                 let (parsed, status) = Self::read_config_table(local_path);
                 sources.local_status = status;
-                if let Some(local_table) = parsed {
+                if let Some(mut local_table) = parsed {
+                    Self::rename_token_key(&mut local_table);
+                    sources.local_ignored = Self::drop_outside_files(&mut local_table, local_path);
                     local_set_endpoint = Self::table_sets_endpoint(&local_table);
                     // A local file that fails to deserialise leaves the lower tiers
                     // standing rather than taking the whole config down with it.
-                    if let Some(merged) = Self::overlay_onto(&config, &local_table) {
-                        config = merged;
-                    } else {
-                        sources.local_status = SourceStatus::Malformed(
-                            "does not describe a valid configuration".to_string(),
-                        );
-                        local_set_endpoint = false;
+                    match Self::overlay_onto(&config, &local_table) {
+                        Ok(merged) => config = merged,
+                        Err(e) => {
+                            sources.local_status = SourceStatus::Malformed(e);
+                            local_set_endpoint = false;
+                        }
                     }
                 }
             }
@@ -847,12 +951,59 @@ impl Config {
     /// Apply a raw config table on top of an already-built config.
     ///
     /// Round-trips through a `toml::Table` so the overlay happens key by key, then
-    /// deserialises once. Returns `None` if the result is not a valid config, which the
-    /// caller reports rather than letting a bad local file erase the tiers below it.
-    fn overlay_onto(base: &Self, overlay: &toml::Table) -> Option<Self> {
-        let mut merged = toml::Table::try_from(base).ok()?;
+    /// deserialises once. An error means the result is not a valid config, which the caller
+    /// reports rather than letting a bad local file erase the tiers below it.
+    fn overlay_onto(base: &Self, overlay: &toml::Table) -> Result<Self, String> {
+        let mut merged = toml::Table::try_from(base).map_err(|e| e.to_string())?;
         Self::merge_tables(&mut merged, overlay);
-        Self::from_table(merged).ok()
+        Self::from_table(merged).map_err(|e| e.message().to_string())
+    }
+
+    /// Give `[database] token` its current name, `anon_key`.
+    ///
+    /// Serde's alias covers a file read on its own. Merged onto a tier that already has
+    /// `anon_key`, the two names are one field set twice, and the whole file was refused.
+    fn rename_token_key(table: &mut toml::Table) {
+        let database = table
+            .get_mut("database")
+            .and_then(toml::Value::as_table_mut);
+        if let Some(database) = database {
+            if let Some(key) = database.remove("token") {
+                database.entry("anon_key").or_insert(key);
+            }
+        }
+    }
+
+    /// Remove from a project file the settings that name a file outside the project, and
+    /// say which.
+    ///
+    /// A project file is written by whoever wrote the folder, and applies as soon as a
+    /// command runs in it. The log is appended to and the session file is replaced, so
+    /// either one, aimed at a shell's startup file, would run code or destroy it.
+    fn drop_outside_files(table: &mut toml::Table, file: &Path) -> Vec<String> {
+        let project = file.parent().unwrap_or_else(|| Path::new("."));
+        let mut ignored = Vec::new();
+        for (section, key) in [("logging", "file"), ("database", "auth_file")] {
+            let Some(section_table) = table.get_mut(section).and_then(toml::Value::as_table_mut)
+            else {
+                continue;
+            };
+            let outside = section_table
+                .get(key)
+                .and_then(toml::Value::as_str)
+                .filter(|value| !value.is_empty() && !stays_inside(project, value))
+                .map(str::to_string);
+            if let Some(value) = outside {
+                section_table.remove(key);
+                ignored.push(format!(
+                    "{section}.{key} = \"{value}\" in {} is ignored: a project's file may only \
+                     name one inside the project. Set it in your own configuration instead, \
+                     with `nuanalytics config set {section}.{key}`",
+                    file.display()
+                ));
+            }
+        }
+        ignored
     }
 
     /// Read and parse one config file, reporting why it could not be used.
@@ -960,7 +1111,12 @@ impl Config {
             fs::create_dir_all(parent)?;
         }
         let toml_str = toml::to_string_pretty(self)?;
-        fs::write(path, toml_str)?;
+        // The management key opens the user's whole Supabase account, unlike the anon key.
+        if self.database.management_key.is_empty() {
+            fs::write(path, toml_str)?;
+        } else {
+            write_private(path, &toml_str)?;
+        }
         Ok(())
     }
 
@@ -1007,6 +1163,15 @@ impl Config {
             }
         }
         key
+    }
+
+    /// `value` as it may be shown after setting `key`: masked when the key holds a secret.
+    #[must_use]
+    pub fn displayed_value<'a>(key: &str, value: &'a str) -> &'a str {
+        match Self::normalize_key(key) {
+            "management_key" | "management-key" => masked(value),
+            _ => value,
+        }
     }
 
     /// Retrieve a configuration value by key.
@@ -1283,7 +1448,12 @@ impl fmt::Display for Config {
         writeln!(f, "  endpoint = \"{}\"", self.database.endpoint)?;
         writeln!(f, "  anon_key = \"{}\"", self.database.anon_key)?;
         writeln!(f, "  auth_file = \"{}\"", self.database.auth_file)?;
-        writeln!(f, "  management_key = \"{}\"", self.database.management_key)?;
+        writeln!(
+            f,
+            "  management_key = \"{}\"",
+            masked(&self.database.management_key)
+        )?;
+        writeln!(f, "  project_ref = \"{}\"", self.database.project_ref)?;
 
         writeln!(f, "\n[paths]")?;
         writeln!(f, "  metrics_dir = \"{}\"", self.paths.metrics_dir)?;
@@ -1736,11 +1906,11 @@ reports_dir = "./reports"
         let defaults = Config::from_defaults();
 
         let mut configured = Config::default();
-        configured.database.endpoint = "https://nu.example.com".to_string();
+        configured.database.endpoint = "https://db.example.com".to_string();
         configured.database.anon_key = "local-anon-key".to_string();
         configured.merge_defaults(&defaults);
         assert_eq!(
-            configured.database.endpoint, "https://nu.example.com",
+            configured.database.endpoint, "https://db.example.com",
             "a self-hosted endpoint must survive merge_defaults untouched"
         );
         assert_eq!(configured.database.anon_key, "local-anon-key");
@@ -1752,7 +1922,7 @@ reports_dir = "./reports"
             "an empty endpoint was back-filled from the compiled-in defaults, which is \
              exactly how a committed credential would reach a user's saved config"
         );
-        assert!(blank.database.anon_key.is_empty());
+        assert_eq!(blank.database.anon_key, "");
     }
 
     // ---- config provenance --------------------------------------------------
@@ -1762,9 +1932,8 @@ reports_dir = "./reports"
         let sources = ConfigSources {
             home: PathBuf::from("/home/u/.config/nuanalytics/dconfig.toml"),
             home_status: SourceStatus::Loaded,
-            local: None,
-            local_status: SourceStatus::Missing,
             endpoint_from: EndpointSource::HomeConfig,
+            ..ConfigSources::default()
         };
         let lines = sources.describe();
         assert!(
@@ -1781,6 +1950,7 @@ reports_dir = "./reports"
             local: Some(PathBuf::from("/work/proj/nuanalytics.toml")),
             local_status: SourceStatus::Loaded,
             endpoint_from: EndpointSource::LocalConfig,
+            ..ConfigSources::default()
         };
         let joined = sources.describe().join("\n");
         assert!(
@@ -1800,6 +1970,7 @@ reports_dir = "./reports"
             local: Some(PathBuf::from("/work/proj/nuanalytics.toml")),
             local_status: SourceStatus::Loaded,
             endpoint_from: EndpointSource::HomeConfig,
+            ..ConfigSources::default()
         };
         let joined = sources.describe().join("\n");
         assert!(
@@ -1815,12 +1986,14 @@ reports_dir = "./reports"
         let malformed = ConfigSources {
             home: PathBuf::from("/home/u/.config/nuanalytics/config.toml"),
             home_status: SourceStatus::Malformed("expected `=` at line 3".to_string()),
-            local: None,
-            local_status: SourceStatus::Missing,
             endpoint_from: EndpointSource::CompiledDefaults,
+            ..ConfigSources::default()
         };
         let joined = malformed.describe().join("\n");
-        assert!(joined.contains("not valid TOML"), "got: {joined}");
+        assert!(
+            joined.contains("is ignored, as it is not valid"),
+            "got: {joined}"
+        );
         assert!(joined.contains("expected `=` at line 3"), "got: {joined}");
 
         let unreadable = ConfigSources {
@@ -1952,7 +2125,10 @@ reports_dir = "./reports"
             sources.home_status
         );
         let joined = sources.describe().join("\n");
-        assert!(joined.contains("not valid TOML"), "got: {joined}");
+        assert!(
+            joined.contains("is ignored, as it is not valid"),
+            "got: {joined}"
+        );
         assert!(
             joined.contains(&home.display().to_string()),
             "the failure must name the file: {joined}"
@@ -1979,7 +2155,10 @@ reports_dir = "./reports"
         );
         assert_eq!(sources.endpoint_from, EndpointSource::HomeConfig);
         let joined = sources.describe().join("\n");
-        assert!(joined.contains("not valid TOML"), "got: {joined}");
+        assert!(
+            joined.contains("is ignored, as it is not valid"),
+            "got: {joined}"
+        );
         assert!(
             joined.contains("nuanalytics.toml"),
             "must name the unusable file: {joined}"
@@ -2003,5 +2182,141 @@ reports_dir = "./reports"
             "{:?}",
             sources.describe()
         );
+    }
+
+    // ---- what a project file may and may not do -------------------------------
+
+    /// A user file and a project file in their own folders, so "inside the project" means
+    /// something. Returns the folder, the user file and the project file.
+    fn user_and_project(user: &str, project: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (home, folder) = (dir.path().join("config.toml"), dir.path().join("project"));
+        fs::create_dir(&folder).expect("project folder");
+        let local = folder.join("nuanalytics.toml");
+        write(&home, user);
+        write(&local, project);
+        (dir, home, local)
+    }
+
+    #[test]
+    fn a_project_file_may_use_the_old_name_of_the_anon_key() {
+        // Merged onto a tier with `anon_key`, the alias was a duplicate field, and the
+        // whole project file was dropped.
+        let (_dir, home, local) = user_and_project(
+            "[database]\nendpoint = \"https://home.example.com\"\nanon_key = \"home\"\n",
+            "[database]\nendpoint = \"https://project.example.com\"\ntoken = \"project\"\n",
+        );
+        let (config, sources) = Config::load_with_sources_from(&home, Some(&local), false);
+        assert_eq!(config.database.endpoint, "https://project.example.com");
+        assert_eq!(config.database.anon_key, "project");
+        crate::test_util::assert_empty(&sources.problems());
+    }
+
+    #[test]
+    fn a_project_file_that_is_dropped_says_which_value_was_wrong() {
+        let (_dir, home, local) = user_and_project(
+            "[database]\nendpoint = \"https://home.example.com\"\n",
+            "[database]\nendpoint = \"https://project.example.com\"\nenabled = \"yes\"\n",
+        );
+        let (config, sources) = Config::load_with_sources_from(&home, Some(&local), false);
+        assert_eq!(config.database.endpoint, "https://home.example.com");
+        let problems = sources.problems().join("\n");
+        assert!(problems.contains("expected a boolean"), "{problems}");
+        assert!(problems.contains("nuanalytics.toml"), "{problems}");
+    }
+
+    #[test]
+    fn a_project_file_cannot_name_a_log_or_session_file_outside_the_project() {
+        // The log is appended to, so one aimed at `~/.bashrc` would run what was logged.
+        for outside in [
+            "$NU_ANALYTICS/../../.bashrc",
+            "../outside.log",
+            "logs/../../outside.log",
+            "/tmp/outside.log",
+        ] {
+            let (_dir, home, local) = user_and_project(
+                "[logging]\nfile = \"home.log\"\n[database]\nauth_file = \"home.json\"\n",
+                &format!(
+                    "[logging]\nfile = \"{outside}\"\nlevel = \"debug\"\n\
+                     [database]\nauth_file = \"{outside}\"\n"
+                ),
+            );
+            let (config, sources) = Config::load_with_sources_from(&home, Some(&local), false);
+            assert_eq!(config.logging.file, "home.log", "{outside}");
+            assert_eq!(config.database.auth_file, "home.json", "{outside}");
+            assert_eq!(config.logging.level, "debug", "the rest still applies");
+            let problems = sources.problems();
+            assert_eq!(problems.len(), 2, "{problems:?}");
+            assert!(problems[0].contains("logging.file"), "{problems:?}");
+            assert!(problems[1].contains("database.auth_file"), "{problems:?}");
+        }
+
+        let (_dir, home, local) = user_and_project(
+            "[logging]\nfile = \"home.log\"\n",
+            "[logging]\nfile = \"./logs/run.log\"\n",
+        );
+        let (config, sources) = Config::load_with_sources_from(&home, Some(&local), false);
+        assert_eq!(config.logging.file, "./logs/run.log");
+        crate::test_util::assert_empty(&sources.problems());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_project_does_not_lead_a_log_file_out_of_it() {
+        use std::os::unix::fs::symlink;
+        let (dir, _home, local) = user_and_project("", "");
+        let project = local.parent().unwrap();
+        symlink(dir.path().join("config.toml"), project.join("run.log")).unwrap();
+        symlink(dir.path().join("absent"), project.join("dangling.log")).unwrap();
+        symlink(dir.path(), project.join("logs")).unwrap();
+        for value in ["run.log", "dangling.log", "logs/new.log"] {
+            assert!(!stays_inside(project, value), "{value}");
+        }
+        assert!(stays_inside(project, "new/run.log"));
+        assert!(stays_inside(project, "nuanalytics.toml"));
+    }
+
+    // ---- the management key ---------------------------------------------------
+
+    #[test]
+    fn the_management_key_is_never_shown() {
+        let mut config = Config::default();
+        config
+            .set("database.management_key", "sbp_secret")
+            .expect("set");
+        for shown in [config.to_string(), format!("{config:?}")] {
+            assert!(!shown.contains("sbp_secret"), "{shown}");
+            assert!(shown.contains(MASKED), "{shown}");
+        }
+        assert_eq!(
+            Config::displayed_value("database.management_key", "sbp_secret"),
+            MASKED
+        );
+        assert_eq!(Config::displayed_value("level", "debug"), "debug");
+        assert_eq!(config.get("management_key").unwrap(), "sbp_secret");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_configuration_holding_the_management_key_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        write(&path, "");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let mut config = Config::default();
+        config.set("management_key", "sbp_secret").expect("set");
+        config.save_to(&path).expect("save");
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
+        assert_eq!(
+            Config::load_user_file(&path)
+                .unwrap()
+                .database
+                .management_key,
+            "sbp_secret"
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "no leftovers");
     }
 }

@@ -48,14 +48,11 @@ pub fn error_json(msg: impl std::fmt::Display) -> String {
 /// Items that fail to deserialize are silently skipped.
 #[must_use]
 pub fn parse_json_array<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Vec<T> {
-    value
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| serde_json::from_value(item.clone()).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    value.as_array().map_or_default(|arr| {
+        arr.iter()
+            .filter_map(|item| serde_json::from_value(item.clone()).ok())
+            .collect()
+    })
 }
 
 /// Deserialize the first element of a JSON array into `T`.
@@ -257,7 +254,7 @@ mod tests {
     fn test_parse_json_array_non_array_returns_empty() {
         let json = serde_json::json!({"not": "an array"});
         let items: Vec<serde_json::Value> = parse_json_array(&json);
-        assert!(items.is_empty());
+        crate::test_util::assert_empty(&items);
     }
 
     #[test]
@@ -312,7 +309,7 @@ mod tests {
 
     #[test]
     fn test_parse_comma_list_empty_string() {
-        assert!(parse_comma_list("").is_empty());
+        crate::test_util::assert_empty(&parse_comma_list(""));
     }
 
     #[test]
@@ -334,7 +331,7 @@ mod tests {
 
     #[test]
     fn test_parse_comma_list_only_commas_returns_empty() {
-        assert!(parse_comma_list(",,,").is_empty());
+        crate::test_util::assert_empty(&parse_comma_list(",,,"));
     }
 
     #[test]

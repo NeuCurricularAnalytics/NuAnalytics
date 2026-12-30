@@ -34,7 +34,7 @@ use super::catalog;
 use super::sql::SqlError;
 use crate::core::database::models::DemographicRepresentation;
 use crate::core::database::DbClient;
-use crate::core::json::{parse_comma_list, to_json_pretty};
+use crate::core::json::{error_code, parse_comma_list, to_json_pretty};
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -118,9 +118,10 @@ pub struct CompletionDemographicsRequest {
         description = "Comma-separated exact CIP codes, e.g. \"11.0101,11.0701\". Takes priority over cip_prefix."
     )]
     pub cip_codes: Option<String>,
-    /// Award level: 3 associate, 5 bachelor's, 7 master's, 9 doctoral.
+    /// Award level: 3 associate, 5 bachelor's, 7 master's, 17/18/19 doctoral (research /
+    /// professional / other).
     #[schemars(
-        description = "Award level: 3=associate, 5=bachelors, 7=masters, 9=doctoral. Omit for all."
+        description = "Award level: 3=associate, 5=bachelors, 7=masters, 17/18/19=doctoral (research / professional / other). Omit for all."
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_i32")]
     pub award_level: Option<i32>,
@@ -639,6 +640,7 @@ pub async fn execute(
             let Some(unitid) = req.unitid else {
                 return Ok(Demographics(Answer::Json(serde_json::json!({
                     "error": "group_by cip needs unitid: per-CIP rows are scoped to one institution",
+                    "code": error_code::BAD_ARGUMENTS,
                     "tip": "Pass unitid, or group by school to compare institutions",
                 }))));
             };
@@ -668,7 +670,7 @@ pub async fn execute_json(client: &Arc<DbClient>, req: CompletionDemographicsReq
         let grouping = req.group_by.unwrap_or_default().as_str();
         return serde_json::json!({
             "error": format!("group_by {grouping} cannot apply {}", names.join(", ")),
-            "code": "bad_arguments",
+            "code": error_code::BAD_ARGUMENTS,
             "group_by": grouping,
             "unsupported": names,
         })
@@ -845,125 +847,144 @@ fn build_row_demographics(
     row: &DemographicCounts,
     school: Option<&DemographicCounts>,
 ) -> Vec<RowDemographic> {
-    let row_total = row.total;
-    let entry = |label: &str, count: i64, school_count: Option<i64>| {
-        let cip_pct = pct(count, row_total);
-        let baseline_pct = school.zip(school_count).map(|(s, n)| pct(n, s.total));
-        RowDemographic {
-            group: label.to_string(),
-            count,
-            cip_pct,
-            baseline_pct,
-            representation_ratio: baseline_pct.and_then(|bp| representation_ratio(cip_pct, bp)),
-        }
-    };
-    macro_rules! race {
-        ($label:expr, $men:ident, $women:ident) => {
-            entry(
-                $label,
-                row.$men + row.$women,
-                school.map(|s| s.$men + s.$women),
-            )
-        };
-    }
-    vec![
-        entry("Women", row.total_women, school.map(|s| s.total_women)),
-        entry("Men", row.total_men, school.map(|s| s.total_men)),
-        race!("Hispanic/Latino", hispanic_men, hispanic_women),
-        race!("Black or African American", black_men, black_women),
-        race!("Asian", asian_men, asian_women),
-        race!("White", white_men, white_women),
-        race!(
-            "American Indian/Alaska Native",
-            american_indian_men,
-            american_indian_women
-        ),
-        race!(
-            "Native Hawaiian/Pacific Islander",
-            native_hawaiian_men,
-            native_hawaiian_women
-        ),
-        race!("Two or More Races", two_or_more_men, two_or_more_women),
-        race!(
-            "Nonresident Alien",
-            nonresident_alien_men,
-            nonresident_alien_women
-        ),
-        race!(
-            "Unknown Race/Ethnicity",
-            unknown_race_men,
-            unknown_race_women
-        ),
-    ]
+    compare_groups(row, school)
+        .into_iter()
+        .map(|g| RowDemographic {
+            group: g.label.to_string(),
+            count: g.count,
+            cip_pct: g.pct,
+            baseline_pct: g.baseline_pct,
+            representation_ratio: g.ratio,
+        })
+        .collect()
 }
 
 // ============================================================================
 // Shared presentation math
 // ============================================================================
 
+/// One racial/ethnic group's completions.
+struct RaceCounts {
+    label: &'static str,
+    men: i64,
+    women: i64,
+}
+
+impl DemographicCounts {
+    /// The racial/ethnic groups IPEDS reports, in the order every answer lists them.
+    fn races(&self) -> [RaceCounts; 9] {
+        let race = |label, men, women| RaceCounts { label, men, women };
+        [
+            race("Hispanic/Latino", self.hispanic_men, self.hispanic_women),
+            race(
+                "Black or African American",
+                self.black_men,
+                self.black_women,
+            ),
+            race("Asian", self.asian_men, self.asian_women),
+            race("White", self.white_men, self.white_women),
+            race(
+                "American Indian/Alaska Native",
+                self.american_indian_men,
+                self.american_indian_women,
+            ),
+            race(
+                "Native Hawaiian/Pacific Islander",
+                self.native_hawaiian_men,
+                self.native_hawaiian_women,
+            ),
+            race(
+                "Two or More Races",
+                self.two_or_more_men,
+                self.two_or_more_women,
+            ),
+            race(
+                "Nonresident Alien",
+                self.nonresident_alien_men,
+                self.nonresident_alien_women,
+            ),
+            race(
+                "Unknown Race/Ethnicity",
+                self.unknown_race_men,
+                self.unknown_race_women,
+            ),
+        ]
+    }
+
+    /// Women, men, then each racial/ethnic group: the rows of a demographics answer.
+    fn groups(&self) -> Vec<(&'static str, i64)> {
+        [("Women", self.total_women), ("Men", self.total_men)]
+            .into_iter()
+            .chain(self.races().map(|r| (r.label, r.men + r.women)))
+            .collect()
+    }
+}
+
+/// One group's share of the selected completions, beside its share of the baseline.
+struct GroupComparison {
+    label: &'static str,
+    count: i64,
+    pct: f64,
+    baseline_count: Option<i64>,
+    baseline_pct: Option<f64>,
+    ratio: Option<f64>,
+}
+
+/// Every group of `counts` ([`DemographicCounts::groups`]) compared with `baseline`.
+fn compare_groups(
+    counts: &DemographicCounts,
+    baseline: Option<&DemographicCounts>,
+) -> Vec<GroupComparison> {
+    let baseline_groups = baseline.map(DemographicCounts::groups);
+    counts
+        .groups()
+        .into_iter()
+        .enumerate()
+        .map(|(i, (label, count))| {
+            let baseline_count = baseline_groups.as_ref().map(|groups| groups[i].1);
+            let share = pct(count, counts.total);
+            let baseline_pct = baseline.zip(baseline_count).map(|(b, n)| pct(n, b.total));
+            GroupComparison {
+                label,
+                count,
+                pct: share,
+                baseline_count,
+                baseline_pct,
+                ratio: baseline_pct.and_then(|bp| representation_ratio(share, bp)),
+            }
+        })
+        .collect()
+}
+
 /// Build the race × gender cross-tabulation from aggregated demographic counts.
 ///
 /// For each racial/ethnic group this produces:
 /// - `women_pct_within_group` — gender balance within the race (e.g. "38 % of Hispanic CS grads are women")
-/// - `women/men_pct_of_total` — each gender-race cell as share of all CS completions
-/// - `women/men_representation_ratio` — cell vs institution baseline (requires `inst_totals`)
+/// - `women/men_pct_of_total` — each gender-race cell as share of all selected completions
+/// - `women/men_representation_ratio` — cell vs the baseline (none without one)
 fn build_cross_tab(c: &DemographicCounts, inst: Option<&DemographicCounts>) -> Vec<CrossTabRow> {
-    macro_rules! cross_row {
-        ($label:expr, $men:ident, $women:ident) => {{
-            let women = c.$women;
-            let men = c.$men;
-            let group_total = women + men;
-            let women_pct_within_group = if group_total == 0 {
-                0.0
-            } else {
-                pct(women, group_total)
+    c.races()
+        .into_iter()
+        .enumerate()
+        .map(|(i, race)| {
+            let women_pct_of_total = pct(race.women, c.total);
+            let men_pct_of_total = pct(race.men, c.total);
+            let ratio = |share: f64, count: fn(&RaceCounts) -> i64| {
+                let inst = inst?;
+                representation_ratio(share, pct(count(&inst.races()[i]), inst.total))
             };
-            let women_pct_of_total = pct(women, c.total);
-            let men_pct_of_total = pct(men, c.total);
-            let women_representation_ratio =
-                inst.and_then(|i| representation_ratio(women_pct_of_total, pct(i.$women, i.total)));
-            let men_representation_ratio =
-                inst.and_then(|i| representation_ratio(men_pct_of_total, pct(i.$men, i.total)));
             CrossTabRow {
-                group: $label,
-                women_count: women,
-                men_count: men,
-                women_pct_within_group,
+                group: race.label,
+                women_count: race.women,
+                men_count: race.men,
+                women_pct_within_group: pct(race.women, race.women + race.men),
                 women_pct_of_total,
                 men_pct_of_total,
-                women_representation_ratio,
-                men_representation_ratio,
+                women_representation_ratio: ratio(women_pct_of_total, |r| r.women),
+                men_representation_ratio: ratio(men_pct_of_total, |r| r.men),
             }
-        }};
-    }
-
-    vec![
-        cross_row!("Hispanic/Latino", hispanic_men, hispanic_women),
-        cross_row!("Black or African American", black_men, black_women),
-        cross_row!("Asian", asian_men, asian_women),
-        cross_row!("White", white_men, white_women),
-        cross_row!(
-            "American Indian/Alaska Native",
-            american_indian_men,
-            american_indian_women
-        ),
-        cross_row!(
-            "Native Hawaiian/Pacific Islander",
-            native_hawaiian_men,
-            native_hawaiian_women
-        ),
-        cross_row!("Two or More Races", two_or_more_men, two_or_more_women),
-        cross_row!(
-            "Nonresident Alien",
-            nonresident_alien_men,
-            nonresident_alien_women
-        ),
-        cross_row!(
-            "Unknown Race/Ethnicity",
-            unknown_race_men,
-            unknown_race_women
-        ),
-    ]
+        })
+        .collect()
 }
 
 fn pct(part: i64, total: i64) -> f64 {
@@ -987,108 +1008,19 @@ fn build_demographics(
     c: &DemographicCounts,
     baseline: Option<&DemographicCounts>,
 ) -> Vec<DemographicRepresentation> {
-    let total_comp = c.total;
-    let baseline_total = baseline.map(|b| b.total);
-
-    macro_rules! group {
-        ($label:expr, $comp_men:expr, $comp_women:expr, $base_men:expr, $base_women:expr) => {{
-            let comp = $comp_men + $comp_women;
-            let comp_pct = pct(comp, total_comp);
-            let baseline_completions = baseline.map(|_| $base_men + $base_women);
-            let baseline_pct = baseline_completions.map(|n| pct(n, baseline_total.unwrap_or(0)));
-            let ratio = baseline_pct.and_then(|bp| representation_ratio(comp_pct, bp));
-            DemographicRepresentation {
-                group: $label.to_string(),
-                completions: comp,
-                total_completions: total_comp,
-                completion_pct: comp_pct,
-                baseline_completions,
-                baseline_total,
-                baseline_pct,
-                representation_ratio: ratio,
-            }
-        }};
-    }
-
-    vec![
-        group!(
-            "Women",
-            0,
-            c.total_women,
-            0,
-            baseline.map_or(0, |b| b.total_women)
-        ),
-        group!(
-            "Men",
-            c.total_men,
-            0,
-            baseline.map_or(0, |b| b.total_men),
-            0
-        ),
-        group!(
-            "Hispanic/Latino",
-            c.hispanic_men,
-            c.hispanic_women,
-            baseline.map_or(0, |b| b.hispanic_men),
-            baseline.map_or(0, |b| b.hispanic_women)
-        ),
-        group!(
-            "Black or African American",
-            c.black_men,
-            c.black_women,
-            baseline.map_or(0, |b| b.black_men),
-            baseline.map_or(0, |b| b.black_women)
-        ),
-        group!(
-            "Asian",
-            c.asian_men,
-            c.asian_women,
-            baseline.map_or(0, |b| b.asian_men),
-            baseline.map_or(0, |b| b.asian_women)
-        ),
-        group!(
-            "White",
-            c.white_men,
-            c.white_women,
-            baseline.map_or(0, |b| b.white_men),
-            baseline.map_or(0, |b| b.white_women)
-        ),
-        group!(
-            "American Indian/Alaska Native",
-            c.american_indian_men,
-            c.american_indian_women,
-            baseline.map_or(0, |b| b.american_indian_men),
-            baseline.map_or(0, |b| b.american_indian_women)
-        ),
-        group!(
-            "Native Hawaiian/Pacific Islander",
-            c.native_hawaiian_men,
-            c.native_hawaiian_women,
-            baseline.map_or(0, |b| b.native_hawaiian_men),
-            baseline.map_or(0, |b| b.native_hawaiian_women)
-        ),
-        group!(
-            "Two or More Races",
-            c.two_or_more_men,
-            c.two_or_more_women,
-            baseline.map_or(0, |b| b.two_or_more_men),
-            baseline.map_or(0, |b| b.two_or_more_women)
-        ),
-        group!(
-            "Nonresident Alien",
-            c.nonresident_alien_men,
-            c.nonresident_alien_women,
-            baseline.map_or(0, |b| b.nonresident_alien_men),
-            baseline.map_or(0, |b| b.nonresident_alien_women)
-        ),
-        group!(
-            "Unknown Race/Ethnicity",
-            c.unknown_race_men,
-            c.unknown_race_women,
-            baseline.map_or(0, |b| b.unknown_race_men),
-            baseline.map_or(0, |b| b.unknown_race_women)
-        ),
-    ]
+    compare_groups(c, baseline)
+        .into_iter()
+        .map(|g| DemographicRepresentation {
+            group: g.label.to_string(),
+            completions: g.count,
+            total_completions: c.total,
+            completion_pct: g.pct,
+            baseline_completions: g.baseline_count,
+            baseline_total: baseline.map(|b| b.total),
+            baseline_pct: g.baseline_pct,
+            representation_ratio: g.ratio,
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -1226,7 +1158,7 @@ mod tests {
             ]
         );
 
-        assert!(inapplicable_filters(&request(DemographicsGroupBy::Cip)).is_empty());
+        crate::test_util::assert_empty(&inapplicable_filters(&request(DemographicsGroupBy::Cip)));
     }
 
     #[test]
@@ -1343,6 +1275,7 @@ mod tests {
             .expect("answered without a query");
         let out = to_json(out);
         assert!(out["error"].as_str().unwrap().contains("unitid"), "{out}");
+        assert_eq!(out["code"], error_code::BAD_ARGUMENTS, "{out}");
     }
 
     #[test]
@@ -2014,5 +1947,104 @@ mod tests {
         let result = build_demographics(&c, Some(&e));
         let women = result.iter().find(|g| g.group == "Women").unwrap();
         assert_float_opt_eq(women.representation_ratio, Some(1.0));
+    }
+
+    /// The three presentations list the groups from one table, so each count must land under
+    /// its own label in all of them. Every column here is different, and a pair adds up to
+    /// no other pair.
+    #[test]
+    fn every_presentation_reads_each_group_from_its_own_columns() {
+        const RACES: [(&str, i64, i64); 9] = [
+            ("Hispanic/Latino", 1, 2),
+            ("Black or African American", 4, 8),
+            ("Asian", 16, 32),
+            ("White", 64, 128),
+            ("American Indian/Alaska Native", 256, 512),
+            ("Native Hawaiian/Pacific Islander", 1_024, 2_048),
+            ("Two or More Races", 4_096, 8_192),
+            ("Nonresident Alien", 16_384, 32_768),
+            ("Unknown Race/Ethnicity", 65_536, 131_072),
+        ];
+        let counts = DemographicCounts {
+            total: 262_143,
+            total_men: 87_381,
+            total_women: 174_762,
+            hispanic_men: 1,
+            hispanic_women: 2,
+            black_men: 4,
+            black_women: 8,
+            asian_men: 16,
+            asian_women: 32,
+            white_men: 64,
+            white_women: 128,
+            american_indian_men: 256,
+            american_indian_women: 512,
+            native_hawaiian_men: 1_024,
+            native_hawaiian_women: 2_048,
+            two_or_more_men: 4_096,
+            two_or_more_women: 8_192,
+            nonresident_alien_men: 16_384,
+            nonresident_alien_women: 32_768,
+            unknown_race_men: 65_536,
+            unknown_race_women: 131_072,
+        };
+        let groups: Vec<(&str, i64)> = [("Women", 174_762), ("Men", 87_381)]
+            .into_iter()
+            .chain(RACES.map(|(label, men, women)| (label, men + women)))
+            .collect();
+
+        let demographics = build_demographics(&counts, Some(&counts));
+        let listed: Vec<_> = demographics
+            .iter()
+            .map(|d| (d.group.as_str(), d.completions))
+            .collect();
+        assert_eq!(listed, groups);
+        assert!(demographics
+            .iter()
+            .all(|d| d.baseline_completions == Some(d.completions)
+                && d.baseline_total == Some(counts.total)));
+
+        let rows = build_row_demographics(&counts, Some(&counts));
+        let listed: Vec<_> = rows.iter().map(|r| (r.group.as_str(), r.count)).collect();
+        assert_eq!(listed, groups);
+        assert!(rows.iter().all(|r| r.baseline_pct == Some(r.cip_pct)));
+
+        let cross: Vec<_> = build_cross_tab(&counts, None)
+            .iter()
+            .map(|r| (r.group, r.men_count, r.women_count))
+            .collect();
+        assert_eq!(cross, RACES);
+    }
+
+    /// Every award level a caller is told to pass is one the lookup table has: `9` was
+    /// offered for doctoral, which IPEDS stopped using, and matched nothing.
+    #[test]
+    fn the_award_levels_named_in_the_request_exist() {
+        let seed = include_str!("../../../docs/database/lookup-seed.sql");
+        let levels = seed
+            .split_once("INSERT INTO award_levels")
+            .and_then(|(_, rest)| rest.split_once(';'))
+            .map(|(insert, _)| insert)
+            .expect("the seed fills award_levels");
+        let schema = serde_json::to_value(schemars::schema_for!(CompletionDemographicsRequest))
+            .expect("schema");
+        let described = schema["properties"]["award_level"]["description"]
+            .as_str()
+            .expect("described");
+        let named: Vec<&str> = described
+            .split(|c: char| !c.is_ascii_digit())
+            .filter(|n| !n.is_empty())
+            .collect();
+        for level in &named {
+            assert!(
+                levels
+                    .lines()
+                    .any(|l| l.trim_start().starts_with(&format!("({level},"))),
+                "award_levels has no {level}: {described}"
+            );
+        }
+        for doctoral in ["17", "18", "19"] {
+            assert!(named.contains(&doctoral), "{described}");
+        }
     }
 }

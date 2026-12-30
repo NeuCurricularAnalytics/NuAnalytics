@@ -12,7 +12,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::landscape_convert::convert_landscape_str;
-use super::yaml_parser::{parse_degree_yaml, resolve_prerequisites, DegreeParseError};
+use super::yaml_parser::{
+    parse_degree_yaml, resolve_prerequisites, settle_course_credits, DegreeParseError,
+};
 use crate::core::models::DegreeProgram;
 use crate::core::prerequisite_parser::parse_to_ast;
 
@@ -54,6 +56,7 @@ pub fn parse_degree_json_with_warnings(
     };
 
     resolve_prerequisites(&mut program);
+    settle_course_credits(&mut program);
     super::group_choice::expand_group_choices(&mut program);
     Ok((program, warnings))
 }
@@ -86,7 +89,8 @@ pub fn parse_degree_auto(content: &str) -> Result<(DegreeProgram, Vec<String>), 
 /// Heuristic: an ai-landscape file has a `courses` object whose values are
 /// arrays (category -> list), whereas the unified format maps course keys to
 /// course objects.
-fn looks_like_landscape(value: &Value) -> bool {
+#[must_use]
+pub fn looks_like_landscape(value: &Value) -> bool {
     value
         .get("courses")
         .and_then(Value::as_object)

@@ -6,8 +6,11 @@ Tests the NuAnalytics MCP server by simulating a full client session:
 1. Initialize handshake
 2. The tools served, against the expected set (and import_degree only with --allow-writes)
 3. get_reference, validate_degree and audit_degree, inline and by sample reference
-4. Failures: an unknown source and an unknown argument come back as isError envelopes
-5. With --with-db: the database tools against the configured backend
+4. Failures: an unknown source, an unknown argument, a file that is no degree and an
+   output of the wrong kind come back as isError envelopes
+5. With --with-db: the database tools against the configured backend. Without it the server
+   is started with no user configuration, so it signs in to nothing (Linux; elsewhere the
+   configuration directory cannot be moved).
 
 Usage:
     python3 tests/scripts/test_mcp_server.py [--yaml-file PATH] [--binary PATH] [--with-db]
@@ -22,6 +25,7 @@ import json
 import subprocess
 import sys
 import os
+import tempfile
 from pathlib import Path
 
 
@@ -61,7 +65,7 @@ courses:
 class McpTestClient:
     """Simple MCP client for testing."""
 
-    def __init__(self, server_command: list[str], cwd: str = None):
+    def __init__(self, server_command: list[str], cwd: str = None, env: dict = None):
         self.proc = subprocess.Popen(
             server_command,
             stdin=subprocess.PIPE,
@@ -69,6 +73,7 @@ class McpTestClient:
             stderr=subprocess.PIPE,
             text=True,
             cwd=cwd,
+            env=env,
         )
         self.request_id = 0
 
@@ -202,8 +207,11 @@ def server_command(project_root: Path, binary: str, allow_writes: bool) -> list:
     return cmd + (["--allow-writes"] if allow_writes else [])
 
 
-def run_session(project_root: Path, args, test_yaml: str, checks: Checks):
-    client = McpTestClient(server_command(project_root, args.binary, False), cwd=str(project_root))
+def run_session(project_root: Path, args, test_yaml: str, checks: Checks, scratch: Path):
+    # The server signs in to the configured backend as it starts, whichever tools are called.
+    env = None if args.with_db else {**os.environ, "XDG_CONFIG_HOME": str(scratch / "config")}
+    client = McpTestClient(
+        server_command(project_root, args.binary, False), cwd=str(project_root), env=env)
     try:
         print_section("Handshake and tool list")
 
@@ -218,6 +226,14 @@ def run_session(project_root: Path, args, test_yaml: str, checks: Checks):
             missing, extra = EXPECTED_TOOLS - names, names - EXPECTED_TOOLS
             return not missing and not extra, f"{len(names)} tools; missing {sorted(missing)}, unexpected {sorted(extra)}"
         checks.check("read-only server serves exactly the expected tools", tools_served)
+
+        def replacing_tools_are_destructive():
+            tools = client.list_tools().get("result", {}).get("tools", [])
+            replacing = [t for t in tools if "overwrite" in t["inputSchema"].get("properties", {})]
+            unmarked = [t["name"] for t in replacing
+                        if not t.get("annotations", {}).get("destructiveHint")]
+            return bool(replacing) and not unmarked, f"{len(replacing)} can replace a file; unmarked {unmarked}"
+        checks.check("a tool that can replace a file is marked destructive", replacing_tools_are_destructive)
 
         print_section("Degree tools")
 
@@ -258,13 +274,39 @@ def run_session(project_root: Path, args, test_yaml: str, checks: Checks):
             return err and code == "bad_arguments", f"isError={err}, code={code}"
         checks.check("an argument the tool does not take is refused", unknown_argument)
 
+        def unknown_source_field():
+            err, body = tool_text(client.call_tool("compare_degrees", {
+                "sources": [{"degree": "sample:csu", "variant": "trimmed"}], "metrics": "none"}))
+            error = body.get("error", {}) if isinstance(body, dict) else {}
+            return (err and error.get("code") == "bad_arguments"
+                    and "sources[0].variant" in error.get("message", "")), error.get("message", "")
+        checks.check("a field a compared source does not take is refused", unknown_source_field)
+
+        def not_a_degree_file():
+            other = scratch / "notes.txt"
+            other.write_text("SECRET")
+            err, body = tool_text(client.call_tool("validate_degree", {"path": str(other)}))
+            code = body.get("error", {}).get("code") if isinstance(body, dict) else None
+            return err and code == "bad_arguments" and "SECRET" not in json.dumps(body), f"isError={err}, code={code}"
+        checks.check("a file that is no degree is not read", not_a_degree_file)
+
+        def wrong_kind_of_output():
+            target = scratch / "profile.sh"
+            err, body = tool_text(client.call_tool(
+                "convert_degree",
+                {"degree": "sample:csu", "output_path": str(target), "overwrite": True}))
+            code = body.get("error", {}).get("code") if isinstance(body, dict) else None
+            return err and code == "bad_arguments" and not target.exists(), f"isError={err}, code={code}"
+        checks.check("a tool writes only its own kind of file", wrong_kind_of_output)
+
         if args.with_db:
             print_section("Database tools")
             db_checks(client, checks)
     finally:
         client.close()
 
-    writes = McpTestClient(server_command(project_root, args.binary, True), cwd=str(project_root))
+    writes = McpTestClient(
+        server_command(project_root, args.binary, True), cwd=str(project_root), env=env)
     try:
         writes.initialize()
 
@@ -362,7 +404,8 @@ def main():
         test_yaml = DEFAULT_TEST_YAML
 
     checks = Checks(args.verbose)
-    run_session(project_root, args, test_yaml, checks)
+    with tempfile.TemporaryDirectory() as scratch:
+        run_session(project_root, args, test_yaml, checks, Path(scratch))
 
     print_section("Summary")
     if checks.all_passed:
