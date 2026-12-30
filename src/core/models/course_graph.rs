@@ -1443,9 +1443,11 @@ fn add_missing_nodes(graph: &mut CourseGraph, missing_courses: &HashSet<String>)
     }
 }
 
-/// Build reverse edges (dependents) in the graph
+/// Build reverse edges (dependents) in the graph, each course's in key order: the nodes are a
+/// hash map, and walked in its order the list came out differently on every run.
 fn build_reverse_edges(graph: &mut CourseGraph) {
-    let keys: Vec<String> = graph.nodes.keys().cloned().collect();
+    let mut keys: Vec<String> = graph.nodes.keys().cloned().collect();
+    keys.sort_unstable();
     for key in &keys {
         let prereqs: Vec<String> = graph.nodes.get(key).map_or_default(|n| {
             n.prerequisites
@@ -2472,6 +2474,26 @@ courses:
 
     fn edge(course: &str, prereq: &str) -> (String, String) {
         (course.to_string(), prereq.to_string())
+    }
+
+    #[test]
+    fn test_dependents_are_listed_in_key_order() {
+        use std::fmt::Write;
+        let mut yaml = String::from(
+            "degree: {id: t, institution: T, name: T}\nrequirements: {}\ncourses:\n  \
+             CS100: {title: T, prefix: CS, number: '100', credits: 3}\n",
+        );
+        for n in 201..=212 {
+            writeln!(
+                yaml,
+                "  CS{n}: {{title: T, prefix: CS, number: '{n}', credits: 3, \
+                 prerequisites_raw: CS100}}"
+            )
+            .unwrap();
+        }
+        let (graph, _) = CourseGraph::from_degree_program(&fresh_program(&yaml)).into_acyclic();
+        let expected: Vec<String> = (201..=212).map(|n| format!("CS{n}")).collect();
+        assert_eq!(graph.get("CS100").unwrap().dependents, expected);
     }
 
     /// Two cycles through CS103: the search closes the longer one first and never goes
