@@ -713,7 +713,7 @@ pub enum DbSubcommand {
             \x20 nuanalytics db query schools --with-programs --format table\n\
             \x20 nuanalytics db query degrees --school 141574\n\
             \x20 nuanalytics db query metrics --degree <PROGRAM_KEY> --variant trimmed\n\
-            \x20 nuanalytics db query demographics --school 141574 --cip 11.\n\
+            \x20 nuanalytics db query demographics --school 141574 --cip 11. --award-level 5 --major-num 1\n\
             \x20 nuanalytics db query cip --search computer\n\
             \x20 nuanalytics db query lookup --table carnegie_class\n\
             \x20 nuanalytics db query --sql ./report.sql --max-rows 500")]

@@ -575,7 +575,7 @@ record it with `db cip set`:
 
 ```sh
 # Find the program's degree_id
-nuanalytics db query degrees --school <UNITID> --format table
+nuanalytics db query degrees --school <UNITID>
 
 # All years
 nuanalytics db cip set <UNITID> <DEGREE_ID> 11.0701 --source "registrar"
@@ -604,7 +604,9 @@ If the degree arrives under another id, `db cip relink` moves the record.
 **Demographics for one program.** `db query demographics --school <UNITID> --degree
 <DEGREE_ID>` (over MCP, `degree_id` on `get_completion_demographics`) shows who graduated from
 a program, for each IPEDS year. It looks up the CIP the program had that year, so it takes no
-CIP or school filters. The answer says:
+CIP filter, and no school filter but `--school`. Add `--major-num 1` to count each graduate
+once and compare first majors with first majors. [The fields are explained
+here](../design/CLI.md#db-query-demographics--who-earns-the-degrees). The answer says:
 
 - whether each year's CIP was confirmed or guessed, and where it changed;
 - which of the school's other programs are in the same numbers. IPEDS counts by CIP and award
