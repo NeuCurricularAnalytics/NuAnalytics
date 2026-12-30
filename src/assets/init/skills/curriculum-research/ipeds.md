@@ -72,12 +72,14 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   women is a different calculation, with a slightly different answer: women's uptake over
   the sum of women's and men's (next).
 - **`uptake_pct`**, on every row, is the percentage of the group's graduates who took this
-  field: 1.4 for women means 1.4% of the women who graduated. The ratios say who is in the
-  field; uptake says how often a group chooses it. When a field grows for everyone, shares
-  can stand still while uptake rises, so use uptake for change over years.
-  `uptake_ratio_men_women` is men's uptake over women's, given once for each list of
-  groups, and null when no women took the field. Pass `major_num=1`: second majors in the
-  baseline lower every rate.
+  field: 1.4 for women means 1.4% of the women who graduated. A group's share says who is
+  in the field; uptake says how often the group chooses it. When a field grows for
+  everyone, shares can stand still while uptake rises, so use uptake for change over years.
+- **`uptake_ratio_men_women`** is men's uptake over women's, given once for each list of
+  groups: 6.7 means men take the field at 6.7 times women's rate, 1.0 that they take it
+  equally. It is null when no women took the field or the school graduated no men.
+- **Pass `major_num=1` for uptake.** Otherwise a double major counts twice, and the rate is
+  of majors, not of graduates.
 - **The `URM` row** is last and marked `pooled: true`. It adds up the underrepresented
   minority groups and compares them as one. Use it instead of averaging their ratios: two
   groups with a handful of graduates would weigh as much as the rest. Its graduates are in

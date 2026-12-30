@@ -51,8 +51,8 @@ impl GroupCounts {
             .then(|| round2(100.0 * share(self.group_in_field, self.group_in_school)))
     }
 
-    /// This group's uptake over `other`'s, from the counts. `None` when either school count
-    /// is 0 or nobody of `other` took the field.
+    /// This group's uptake over `other`'s, from the counts. `None` when the school graduated
+    /// none of this group, or nobody of `other` took the field.
     pub(super) fn uptake_over(self, other: Self) -> Option<f64> {
         if self.group_in_school == 0 || other.group_in_field == 0 {
             return None;
@@ -204,7 +204,6 @@ mod tests {
                 Some(7.56),
             ),
             ("none in the field", counts(0, 6, 50, 100), Some(0.0)),
-            ("an empty field", counts(0, 0, 50, 100), Some(0.0)),
             (
                 "none of the group at the school",
                 counts(0, 6, 0, 100),

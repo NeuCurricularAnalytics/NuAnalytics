@@ -145,9 +145,9 @@ pub struct CompletionDemographicsRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_i32")]
     pub major_num: Option<i32>,
-    /// Include representation ratios (default true).
+    /// Include the comparisons with the baseline (default true).
     #[schemars(
-        description = "Include representation ratios against the graduates of every field, at the same award level and majors — pooled over the matched schools for total, each school's own otherwise (default true)"
+        description = "Compare each group with the graduates of every field at the same award level and majors, pooled over the matched schools for total and each school's own otherwise (default true). false gives counts and shares only: no representation ratios, normalized_pct, uptake_pct or uptake_ratio_men_women (men's uptake over women's)"
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_representation: Option<bool>,
@@ -435,8 +435,7 @@ struct DemographicsResponse {
     urm_groups: Vec<&'static str>,
     small_n_cutoff: i64,
     total_completions: i64,
-    /// Men's uptake of the field over women's. `None` without a baseline, or when no women
-    /// took it.
+    /// See [`uptake_ratio_men_women`].
     uptake_ratio_men_women: Option<f64>,
     demographics: Vec<DemographicRepresentation>,
     /// Race × gender cross-tabulation — gender parity within each racial group
@@ -490,8 +489,7 @@ struct CompletionRow {
     award_level: Option<i32>,
     major_num: Option<i32>,
     total: i64,
-    /// Men's uptake of the field over women's. `None` without a baseline, or when no women
-    /// took it.
+    /// See [`uptake_ratio_men_women`].
     uptake_ratio_men_women: Option<f64>,
     demographics: Vec<RowDemographic>,
 }
@@ -525,8 +523,7 @@ struct SchoolDemographicsResult {
     carnegie_class: Option<i32>,
     year: Option<i32>,
     total_completions: i64,
-    /// Men's uptake of the field over women's. `None` without a baseline, or when no women
-    /// took it.
+    /// See [`uptake_ratio_men_women`].
     uptake_ratio_men_women: Option<f64>,
     demographics: Vec<DemographicRepresentation>,
     /// Race × gender cross-tabulation for this school's selected completions.
@@ -944,9 +941,9 @@ fn cip_response(
 /// request that leaves either open gets a baseline wider than its rows.
 const fn cip_note(req: &CompletionDemographicsRequest) -> &'static str {
     if req.award_level.is_some() && req.major_num.is_some() {
-        "Each row's ratios and uptake compare this CIP with the school's completions across all CIPs"
+        "baseline_pct, the ratios, normalized_pct and uptake compare each CIP row with the school's completions across all CIPs"
     } else {
-        "Each row's ratios and uptake compare this CIP with the school's completions across all CIPs. A row is one award level and one major number, and the baseline covers every one not filtered: pass award_level and major_num to compare like with like"
+        "baseline_pct, the ratios, normalized_pct and uptake compare each CIP row with the school's completions across all CIPs. A row is one award level and one major number, and the baseline covers every one not filtered: pass award_level and major_num to compare like with like"
     }
 }
 
@@ -1121,7 +1118,8 @@ fn compare_groups(
         .collect()
 }
 
-/// Men's uptake of the field over women's, against `baseline`.
+/// Men's uptake of the field over women's: 2.0 means men take it at twice women's rate.
+/// `None` without a baseline, when no women took the field, and when the baseline has no men.
 fn uptake_ratio_men_women(
     counts: &DemographicCounts,
     baseline: Option<&DemographicCounts>,
@@ -1725,13 +1723,13 @@ mod tests {
         }
     }
 
-    /// Where an answer puts the ratio of men's uptake to women's: beside each list of groups.
+    /// The ratio of men's uptake to women's, read from the object that holds the list of
+    /// groups: the first school, the first CIP row, or the answer itself.
     fn uptake_ratio(answer: &serde_json::Value) -> Option<&serde_json::Value> {
-        const KEY: &str = "uptake_ratio_men_women";
-        answer["schools"][0]
-            .get(KEY)
-            .or_else(|| answer["rows"][0].get(KEY))
-            .or_else(|| answer.get(KEY))
+        [&answer["schools"][0], &answer["rows"][0], answer]
+            .into_iter()
+            .find(|holder| holder.is_object())?
+            .get("uptake_ratio_men_women")
     }
 
     #[tokio::test]
