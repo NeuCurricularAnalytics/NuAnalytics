@@ -1,0 +1,307 @@
+//! Each rule for a requirement's credits, on degrees small enough to work out by hand.
+
+use super::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
+use crate::core::degree::parse_degree_auto;
+
+/// Metrics of a degree with the given `total_credits` line and requirements, over a catalog
+/// of forty 3-credit courses `X1` to `X40`, four 4-credit ones `L1` to `L4`, a 1-credit lab
+/// `LAB1`, and `SEM1`, which carries no credit.
+fn metrics(total: &str, requirements: &str) -> DocumentMetrics {
+    metrics_with(total, requirements, DEFAULT_ELECTIVE_MIN_OPTIONS)
+}
+
+fn metrics_with(total: &str, requirements: &str, elective_min: usize) -> DocumentMetrics {
+    let course = |prefix: &str, number: usize, credits: f32| {
+        format!("  {prefix}{number}: {{ name: C, prefix: {prefix}, number: '{number}', credit_hours: {credits} }}\n")
+    };
+    let courses: String = (1..=40)
+        .map(|n| course("X", n, 3.0))
+        .chain((1..=4).map(|n| course("L", n, 4.0)))
+        .chain([course("LAB", 1, 1.0), course("SEM", 1, 0.0)])
+        .collect();
+    let text = format!(
+        "degree:\n  name: Test\n  degree_type: BS\n  system_type: semester\n{total}requirements:\n{requirements}courses:\n{courses}"
+    );
+    let (program, _) = parse_degree_auto(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    DocumentMetrics::of(&program, elective_min)
+}
+
+/// `X{from}` to `X{to}`, as a YAML list.
+fn courses(from: usize, to: usize) -> String {
+    let names: Vec<_> = (from..=to).map(|n| format!("X{n}")).collect();
+    format!("[{}]", names.join(", "))
+}
+
+const TOTAL_120: &str = "  total_credits: 120\n";
+
+/// The 120-credit degree of issue 27: 60 credits required, 1 of 3 courses, 3 of 20, 18 open
+/// credits of general education, and 40 stated credits of free electives, of which 30 are
+/// needed.
+fn worked_example() -> String {
+    format!(
+        "  core: {{ type: all, category: major, courses: {} }}
+  small: {{ type: select, category: major, count: 1, from: {{ courses: {} }} }}
+  large: {{ type: select, category: major, count: 3, from: {{ courses: {} }} }}
+  gen_ed: {{ type: select, category: gen_ed, credits: 18, from: {{ include: ['*:*'] }} }}
+  free: {{ type: select, category: elective, credits: 40, from: {{ include: ['*:*'] }}, fills_to_total: true }}
+",
+        courses(1, 20),
+        courses(21, 23),
+        courses(21, 40),
+    )
+}
+
+#[test]
+fn the_worked_example_is_47_and_a_half_percent_elective() {
+    let m = metrics(TOTAL_120, &worked_example());
+    assert_eq!((m.pool_credits, m.open_credits), (9.0, 48.0));
+    assert_eq!(m.laid_out_credits, 120.0);
+    assert_eq!(m.elective_share, Some(57.0 / 120.0));
+}
+
+#[test]
+fn the_number_of_options_that_makes_a_pool_can_be_chosen_and_is_reported() {
+    // At 3, the choice of 1 of 3 courses counts as a pool too.
+    let m = metrics_with(TOTAL_120, &worked_example(), 3);
+    assert_eq!((m.pool_credits, m.elective_min_options), (12.0, 3));
+    let m = metrics(TOTAL_120, &worked_example());
+    assert_eq!(m.elective_min_options, 5);
+}
+
+#[test]
+fn a_select_is_worth_its_credits_or_its_picks_at_the_median() {
+    for (what, select, pool) in [
+        ("stated credits win", "count: 2, credits: 10, from: { courses: [X1, X2, X3, X4, X5] }", 10.0),
+        // Four 4s and two 3s: the median is 4.
+        ("picks at the median", "count: 2, from: { courses: [X1, X2, L1, L2, L3, L4] }", 8.0),
+        // A lecture and its lab are one option of 5 credits, a pair of alternatives the lesser.
+        ("a bundle is one option", "count: 1, from: { courses: ['[L1, LAB1]', '[L2, LAB1]', '[L3, LAB1]', '[L4, LAB1]', X1] }", 5.0),
+        ("alternatives are one option", "count: 1, from: { courses: ['{X1, L1}', '{X2, L2}', '{X3, L3}', X4, X5] }", 3.0),
+        ("a pattern lists the catalog's courses", "count: 2, from: { include: ['X:*'] }", 6.0),
+        ("excluded by name and by pattern", "count: 1, from: { include: ['X:*'], exclude: ['X:2+'] }", 0.0),
+    ] {
+        let m = metrics(TOTAL_120, &format!("  r: {{ type: select, category: major, {select} }}\n"));
+        assert_eq!(m.pool_credits, pool, "{what}");
+    }
+}
+
+#[test]
+fn a_pool_needs_enough_options_and_more_than_are_taken() {
+    for (what, count, last, pool) in [
+        ("four options", 1, 4, 0.0),
+        ("five options", 1, 5, 3.0),
+        ("all five taken", 5, 5, 0.0),
+        ("four of five taken", 4, 5, 12.0),
+    ] {
+        let list = courses(1, last);
+        let m = metrics(
+            TOTAL_120,
+            &format!("  r: {{ type: select, category: major, count: {count}, from: {{ courses: {list} }} }}\n"),
+        );
+        assert_eq!(m.pool_credits, pool, "{what}");
+        assert_eq!(m.laid_out_credits, f64::from(count) * 3.0, "{what}");
+    }
+}
+
+#[test]
+fn a_select_by_credits_takes_enough_options_to_reach_them() {
+    // 18 credits at a median of 4 is four and a half options, so all five are taken.
+    let of = |credits: u32| {
+        let m = metrics(
+            TOTAL_120,
+            &format!("  r: {{ type: select, category: major, credits: {credits}, from: {{ courses: [L1, L2, L3, L4, X1] }} }}\n"),
+        );
+        (m.pool_credits, m.laid_out_credits)
+    };
+    assert_eq!(of(18), (0.0, 18.0));
+    assert_eq!(of(17), (17.0, 17.0), "four and a quarter is four");
+}
+
+#[test]
+fn a_course_the_document_does_not_define_is_no_option() {
+    let of = |last: &str| {
+        let list = format!("[X1, X2, X3, X4, {last}]");
+        metrics(
+            TOTAL_120,
+            &format!(
+                "  r: {{ type: select, category: major, count: 1, from: {{ courses: {list} }} }}\n"
+            ),
+        )
+        .pool_credits
+    };
+    assert_eq!((of("X5"), of("NONE1")), (3.0, 0.0));
+}
+
+#[test]
+fn a_course_the_degree_already_requires_is_no_option_of_a_pool_that_excludes_used_ones() {
+    let degree = |constraint: &str| {
+        format!(
+            "  core: {{ type: all, category: major, courses: [X1, X2] }}
+  pick: {{ type: select, category: major, count: 1, from: {{ courses: {} }}{constraint} }}\n",
+            courses(1, 6)
+        )
+    };
+    assert_eq!(metrics(TOTAL_120, &degree("")).pool_credits, 3.0);
+    let excluded = metrics(TOTAL_120, &degree(", constraints: { exclude_used: true }"));
+    assert_eq!(excluded.pool_credits, 0.0, "four options are left");
+}
+
+#[test]
+fn groups_count_their_options_together_and_a_count_beside_them_is_the_total() {
+    let groups = |amount: &str| {
+        let m = metrics(
+            TOTAL_120,
+            &format!("  r: {{ type: select, category: major, {amount} from: {{ groups: [{{ id: a, courses: [X1, X2, X3] }}, {{ id: b, courses: [X4, X5, X6] }}], groups_required: 2, per_group: 1 }} }}\n"),
+        );
+        (m.pool_credits, m.laid_out_credits)
+    };
+    assert_eq!(groups(""), (6.0, 6.0), "one from each of two");
+    assert_eq!(groups("count: 4,"), (12.0, 12.0), "four in all");
+    assert_eq!(groups("count: 6,"), (0.0, 18.0), "nothing left to choose");
+    assert_eq!(
+        groups("count: 1,"),
+        (6.0, 6.0),
+        "a count of groups, not of courses"
+    );
+}
+
+#[test]
+fn an_open_slot_is_worth_its_credits_or_three_a_course() {
+    for (what, slot, open) in [
+        ("stated", "credits: 9, from: { include: ['*:*'] }", 9.0),
+        (
+            "three a course",
+            "count: 2, from: { include: ['*:*'] }",
+            6.0,
+        ),
+        (
+            "beside named courses",
+            "credits: 6, from: { courses: [X1], include: ['*:*'] }",
+            6.0,
+        ),
+        (
+            "satisfied elsewhere",
+            "external_requirement: true, external_credits: 12",
+            12.0,
+        ),
+    ] {
+        let m = metrics(
+            TOTAL_120,
+            &format!("  r: {{ type: select, category: gen_ed, {slot} }}\n"),
+        );
+        assert_eq!((m.open_credits, m.laid_out_credits), (open, open), "{what}");
+    }
+}
+
+#[test]
+fn an_open_slot_is_worth_one_a_course_where_the_degree_counts_courses() {
+    let text = "degree: { name: T, degree_type: AB, system_type: semester, total_credits: 32 }
+requirements:
+  r: { type: select, category: gen_ed, count: 7, from: { include: ['*:*'] } }
+courses:
+  A1: { name: A, prefix: A, number: '1', credit_hours: 1 }
+  A2: { name: B, prefix: A, number: '2', credit_hours: 1 }
+";
+    let (program, _) = parse_degree_auto(text).expect("parses");
+    let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    assert_eq!(m.open_credits, 7.0);
+}
+
+#[test]
+fn a_one_of_is_worth_the_median_of_each_kind_of_credit() {
+    // Options worth, in pool credits, 0, 6 and 9, and in open credits 12, 0 and 0.
+    let m = metrics(
+        TOTAL_120,
+        &format!(
+            "  r:
+    type: one_of
+    category: major
+    options:
+      - {{ id: a, name: A, requirements: [{{ type: select, credits: 12, from: {{ include: ['*:*'] }} }}] }}
+      - {{ id: b, name: B, requirements: [{{ type: select, count: 2, from: {{ courses: {0} }} }}] }}
+      - {{ id: c, name: C, requirements: [{{ type: select, count: 3, from: {{ courses: {0} }} }}] }}
+",
+            courses(1, 6)
+        ),
+    );
+    assert_eq!((m.pool_credits, m.open_credits), (6.0, 0.0));
+}
+
+#[test]
+fn free_elective_blocks_share_what_the_rest_leaves_in_order() {
+    let degree = |a: u32, b: u32| {
+        format!(
+            "  core: {{ type: all, category: major, courses: {} }}
+  free_a: {{ type: select, category: elective, credits: {a}, from: {{ include: ['*:*'] }}, fills_to_total: true }}
+  free_b: {{ type: select, category: elective, credits: {b}, from: {{ include: ['*:*'] }}, fills_to_total: true }}\n",
+            courses(1, 36)
+        )
+    };
+    // 108 credits are required, so 12 are left.
+    assert_eq!(metrics(TOTAL_120, &degree(10, 10)).open_credits, 12.0);
+    assert_eq!(
+        metrics(TOTAL_120, &degree(3, 5)).open_credits,
+        8.0,
+        "never more than stated"
+    );
+    let over = metrics("  total_credits: 90\n", &degree(10, 10));
+    assert_eq!((over.open_credits, over.laid_out_credits), (0.0, 108.0));
+}
+
+#[test]
+fn a_requirement_that_states_no_credits_is_worth_none() {
+    // "Life science, satisfied by the science sequence": 0 is a statement, not a gap.
+    for slot in [
+        "credits: 0, from: { include: ['*:*'] }",
+        "credits: 0, from: { courses: [X1, X2] }",
+    ] {
+        let m = metrics(
+            TOTAL_120,
+            &format!("  r: {{ type: select, category: gen_ed, {slot} }}\n"),
+        );
+        assert_eq!(m.laid_out_credits, 0.0, "{slot}");
+    }
+}
+
+#[test]
+fn a_block_that_does_not_say_it_fills_the_total_keeps_its_credits() {
+    for flag in ["", ", fills_to_total: false"] {
+        let m = metrics(
+            "  total_credits: 30\n",
+            &format!(
+                "  core: {{ type: all, category: major, courses: {} }}
+  free: {{ type: select, category: elective, credits: 20, from: {{ include: ['*:*'] }}{flag} }}\n",
+                courses(1, 8)
+            ),
+        );
+        assert_eq!((m.open_credits, m.laid_out_credits), (20.0, 44.0), "{flag}");
+        // Laid out past the stated total: the share is of what is laid out.
+        assert_eq!(m.elective_share, Some(20.0 / 44.0));
+    }
+}
+
+#[test]
+fn a_degree_without_a_stated_total_is_measured_against_what_it_lays_out() {
+    let m = metrics("", &worked_example());
+    assert_eq!(m.stated_credits, None);
+    assert_eq!(
+        (m.open_credits, m.laid_out_credits),
+        (58.0, 130.0),
+        "free electives as stated"
+    );
+    assert_eq!(m.elective_share, Some(67.0 / 130.0));
+}
+
+#[test]
+fn a_degree_that_lays_out_nothing_has_no_share() {
+    let m = metrics(
+        "",
+        "  none: { type: all, category: major, courses: [SEM1] }\n",
+    );
+    assert_eq!((m.laid_out_credits, m.elective_share), (0.0, None));
+    let m = metrics(
+        TOTAL_120,
+        "  none: { type: all, category: major, courses: [SEM1] }\n",
+    );
+    assert_eq!(m.elective_share, Some(0.0));
+}

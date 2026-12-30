@@ -88,6 +88,40 @@ each other as prerequisites. A course never stands in for its own prerequisite: 
 requirement offers `{CS2800, CS4820}` and CS4820 requires CS2800, a plan that takes CS4820
 also takes CS2800.
 
+### What the requirements leave open
+
+Some figures come from the degree's requirements alone, not from its plans, so they do not
+depend on `--max-plans` or the seed. `analyze` prints the main one and writes them all to
+the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
+`document_metrics` in `analyze_degree` and `compare_degrees`.
+
+| Field | Meaning |
+|---|---|
+| `elective_share` | the part of the degree's credits a student chooses from a pool or an open slot: `pool_credits` plus `open_credits`, over the stated total. When the requirements add up to more than the total, over what they add up to. Null when there are no credits at all |
+| `pool_credits` | credits chosen from a list of at least `elective_min_options` options |
+| `open_credits` | credits any course can fill (`*:*`, or a requirement met outside the program), general education included |
+| `laid_out_credits` | all the requirements' credits together |
+| `stated_credits` | the degree's `total_credits` |
+| `elective_min_options` | the fewest options that made a pool, 5 unless you change it |
+
+A choice from fewer options, such as "MATH 156 or MATH 160", is not elective: it rarely lets
+a student shape the degree. `--elective-min-options` moves the line.
+
+How the credits of a requirement are counted:
+
+- `all`: its courses added up.
+- `select`: the credits it states. If it states none, the number of courses it takes times
+  the median credits of its options. A bundle `[A, B]` is one option.
+- an open slot that states no credits: 3 a course, or 1 in a degree that counts courses
+  instead of credits.
+- `one_of`: the median of its options.
+- free electives marked [`fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total):
+  only what is needed to reach the total, however many they state.
+
+These figures depend on how the degree was written down. A list of four options counts as a
+small choice and a list of five as elective, and a list the document gives only as `*:*`
+counts as open.
+
 ### Options
 
 | Option | Meaning | Default |
@@ -96,6 +130,7 @@ also takes CS2800.
 | `--sample-plans <N>` | Random plans to export in full | 5 (config) |
 | `--calc-strategy <S>` | `median` or `mean`, recorded in the run's parameters only — the statistics always include both | `median` |
 | `--sampling-strategy <S>` | Which plans to take when there are too many: `shuffled` (a random sample) or `sequential` (the first ones, which favours the options listed first). `stratified` is accepted but behaves as `shuffled` | `shuffled` |
+| `--elective-min-options <N>` | Options a requirement must offer for its credits to count as elective ([above](#what-the-requirements-leave-open)) | 5 (config) |
 | `--full-run` | Analyze plans with identical course sets too | off |
 | `--include <COURSES>` | Courses every plan must contain (comma-separated) | none |
 | `--target-course <COURSE>` | Report where one course lands across the plans, as JSON on stdout | none |
@@ -200,6 +235,9 @@ Plans analyzed: 200
 Degree Statistics (across all plans):
   Complexity: median 208.0, range 153.0-394.0
   Longest Delay: median 6.0, range 5.0-10.0
+
+Degree Requirements:
+  Elective: 47.9% (24 credits from pools and 33.5 open, of 120)
 ```
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle

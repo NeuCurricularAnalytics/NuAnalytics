@@ -110,6 +110,7 @@ Keys are accepted bare (`level`) or with their section (`logging.level`).
 | `max_plans` | `degree_analysis` | The most plans `degree analyze` analyzes. A degree with more is sampled; [Which plans](degree.md#which-plans) says how. Default 1000. |
 | `sample_plan_count` | `degree_analysis` | How many random plans to export in full (term schedules and CSVs). Statistics use every analyzed plan regardless. Default 5. |
 | `ignore_duplicates` | `degree_analysis` | Skip a plan whose set of courses equals one already analyzed. Default `true`. |
+| `elective_min_options` | `degree_analysis` | How many options a requirement must offer for its credits to count as elective. A choice from fewer is an either/or. [What the requirements leave open](degree.md#what-the-requirements-leave-open) explains the figures it changes. Default 5. |
 | `sampling_strategy` | `degree_analysis` | Which plans to analyze when there are more than `max_plans`: `shuffled` (default), a random sample, or `sequential`, the first ones in order, which favours the options listed first. `stratified` is accepted but behaves as `shuffled`. |
 
 `project_ref` is never derived from `endpoint`: a custom-domain cloud project has no

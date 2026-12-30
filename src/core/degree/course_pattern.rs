@@ -4,6 +4,8 @@
 //! courses one matches: when they each had a matcher of their own, a pool of `*:300+`
 //! analyzed correctly, failed validation, and lost all its courses to a trim.
 
+use crate::core::models::course::Course;
+
 /// What a pattern whose level is one number, such as `CS:3000`, matches. The callers differ
 /// on this, and it is the only thing they differ on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -26,6 +28,38 @@ pub fn matches(pattern: &str, key: &str, exact: ExactNumber) -> bool {
     };
     (subject == "*" || extract_subject(key).as_deref() == Some(subject))
         && extract_number(key).is_some_and(|number| level_matches(level, number, exact))
+}
+
+/// Whether a course matches `pattern` by its key or by the subject and number it states.
+///
+/// A key can run a school or campus code into the subject: `METCS422` has the prefix `CS`,
+/// and `EN601433` the prefix `EN.601` and the number `433`. [`matches`] sees only the key and
+/// misses both. Plan generation still reads the key alone, because reading more would change
+/// the pools of degrees already analyzed.
+pub fn matches_course(pattern: &str, key: &str, course: &Course, exact: ExactNumber) -> bool {
+    if matches(pattern, key, exact) {
+        return true;
+    }
+    let Some((subject, level)) = pattern.split_once(':') else {
+        return false;
+    };
+    let number = first_number(&course.number).or_else(|| first_number(key));
+    plain_subject(subject) == plain_subject(&course.prefix)
+        && number.is_some_and(|number| level_matches(level, number, exact))
+}
+
+/// A subject code without the spaces and punctuation catalogs write differently: `EN.601`,
+/// `COMP SCI` and `CPT_S` are `EN601`, `COMPSCI` and `CPTS`.
+fn plain_subject(subject: &str) -> String {
+    let kept = subject.chars().filter(|c| c.is_alphanumeric());
+    kept.flat_map(char::to_uppercase).collect()
+}
+
+/// The first run of digits in `text`: 3134 of `W3134`.
+fn first_number(text: &str) -> Option<u32> {
+    let digits = text.chars().skip_while(|c| !c.is_ascii_digit());
+    let digits: String = digits.take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
 }
 
 /// Whether `pattern` is `*:*`, any course at all: the pool of a free-elective block.
@@ -96,6 +130,27 @@ mod tests {
             ] {
                 assert_eq!(matched(pattern, exact), expected, "{pattern}");
             }
+        }
+    }
+
+    /// Keys, prefixes and numbers as real documents write them.
+    #[test]
+    fn test_a_course_matches_by_the_subject_and_number_it_states() {
+        let course = |prefix: &str, number: &str| {
+            Course::new(String::new(), prefix.into(), number.into(), 3.0)
+        };
+        for (pattern, key, prefix, number, expected) in [
+            ("CS:301-599", "METCS422", "CS", "422", true),
+            ("CS:301-599", "METCS201", "CS", "201", false),
+            ("COMS:3000+", "COMSW3134", "COMS", "W3134", true),
+            ("EN601:300-799", "EN601433", "EN.601", "433", true),
+            ("COMP SCI:400+", "COMPSCI407", "COMP SCI", "407", true),
+            ("CS:300+", "CS310", "CS", "310", true),
+            ("CS:300+", "MATH310", "MATH", "310", false),
+            ("CS", "CS310", "CS", "310", false),
+        ] {
+            let found = matches_course(pattern, key, &course(prefix, number), ExactNumber::Course);
+            assert_eq!(found, expected, "{pattern} on {key}");
         }
     }
 

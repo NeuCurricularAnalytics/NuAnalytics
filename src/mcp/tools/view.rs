@@ -278,15 +278,20 @@ mod tests {
                 "{name}: the page `db report` renders"
             );
 
+            let options = analyze::AnalyzeOptions {
+                include_per_course_metrics: true,
+                ..Default::default()
+            };
             let (fa, sa) = (
-                json(&analyze::view_json(&f, true, false)),
-                json(&analyze::view_json(&s, true, false)),
+                json(&analyze::view_json(&f, &options)),
+                json(&analyze::view_json(&s, &options)),
             );
             for key in [
                 "complexity",
                 "longest_delay",
                 "total_credits",
                 "avg_chain_length",
+                "document_metrics",
                 "selected_plans",
                 "per_course_metrics",
                 "plans_analyzed",

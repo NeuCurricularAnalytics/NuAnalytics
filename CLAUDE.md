@@ -270,6 +270,14 @@ out. `docs/clean-up-analysis-todo.md` has what is left (steps 5 and 6) and one k
 deliberately not fixed in the merge: the scheduler never sees a degree's
 `strict_corequisites`.
 
+**Document metrics read the degree, not its plans** (`src/core/degree/document_metrics/`):
+elective share and the figures that build on it. Every surface calls `DocumentMetrics::of` on
+the program it already has, so a stored run needs nothing stored; the report JSON carries
+them in `analysis.metrics` so that an import keeps them. They count a pool's options as
+written (`pool.rs`), not as the resolver enumerates it: it caps, reorders, and does not read
+`groups_required`, `per_group` or a pattern in `exclude`. The issues' rules were checked on
+the whole corpus against a separate program, so check a change to them the same way.
+
 **An OR between AND groups is resolved per plan, by branch** (2026-10-01; section 6 of
 that document). `(MATH124 & MATH126) | MATH127` is not "any one of three": the parser
 records each such OR-group's branches (`CourseNode::or_branches`), the plan DAG draws every

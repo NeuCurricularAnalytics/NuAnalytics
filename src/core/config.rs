@@ -183,6 +183,10 @@ pub struct DegreeAnalysisConfig {
     /// Defaults to "shuffled" so statistics describe the whole plan space
     #[serde(default = "default_sampling_strategy")]
     pub sampling_strategy: String,
+
+    /// Options a pool needs for its credits to count as elective, in the document metrics
+    #[serde(default = "default_elective_min_options")]
+    pub elective_min_options: usize,
 }
 
 fn default_calc_strategy() -> String {
@@ -205,6 +209,10 @@ fn default_sampling_strategy() -> String {
     "shuffled".to_string()
 }
 
+const fn default_elective_min_options() -> usize {
+    crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS
+}
+
 impl Default for DegreeAnalysisConfig {
     fn default() -> Self {
         Self {
@@ -213,6 +221,7 @@ impl Default for DegreeAnalysisConfig {
             max_plans: default_max_plans(),
             ignore_duplicates: default_ignore_duplicates(),
             sampling_strategy: default_sampling_strategy(),
+            elective_min_options: default_elective_min_options(),
         }
     }
 }
@@ -1206,6 +1215,9 @@ impl Config {
             "sampling_strategy" | "sampling-strategy" => {
                 Some(self.degree_analysis.sampling_strategy.clone())
             }
+            "elective_min_options" | "elective-min-options" => {
+                Some(self.degree_analysis.elective_min_options.to_string())
+            }
             _ => None,
         }
     }
@@ -1306,6 +1318,11 @@ impl Config {
                 }
                 self.degree_analysis.sampling_strategy = lower;
             }
+            "elective_min_options" | "elective-min-options" => {
+                self.degree_analysis.elective_min_options = value
+                    .parse::<usize>()
+                    .map_err(|_| format!("Invalid number for 'elective_min_options': '{value}'"))?;
+            }
             _ => return Err(format!("Unknown config key: '{key}'")),
         }
         Ok(())
@@ -1398,6 +1415,10 @@ impl Config {
                     .sampling_strategy
                     .clone_from(&defaults.degree_analysis.sampling_strategy);
             }
+            "elective_min_options" | "elective-min-options" => {
+                self.degree_analysis.elective_min_options =
+                    defaults.degree_analysis.elective_min_options;
+            }
             _ => return Err(format!("Unknown config key: '{key}'")),
         }
         Ok(())
@@ -1487,6 +1508,11 @@ impl fmt::Display for Config {
             f,
             "  sampling_strategy = \"{}\"",
             self.degree_analysis.sampling_strategy
+        )?;
+        writeln!(
+            f,
+            "  elective_min_options = {}",
+            self.degree_analysis.elective_min_options
         )?;
 
         Ok(())
@@ -1753,6 +1779,18 @@ mod tests {
         let mut config = Config::default();
         let err = config.set("calc_strategy", "average").unwrap_err();
         assert!(err.contains("calc_strategy"));
+    }
+
+    #[test]
+    fn test_elective_min_options_is_set_read_and_unset() {
+        let defaults = Config::default();
+        let mut config = Config::default();
+        assert_eq!(config.get("elective_min_options").as_deref(), Some("5"));
+        config.set("elective_min_options", "8").unwrap();
+        assert_eq!(config.degree_analysis.elective_min_options, 8);
+        assert!(config.set("elective_min_options", "many").is_err());
+        config.unset("elective_min_options", &defaults).unwrap();
+        assert_eq!(config.degree_analysis.elective_min_options, 5);
     }
 
     #[test]

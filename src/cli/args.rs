@@ -250,6 +250,11 @@ pub enum DegreeSubcommand {
         #[arg(long, value_name = "COUNT")]
         max_plans: Option<usize>,
 
+        /// Options a requirement must offer for its credits to count as elective. A choice
+        /// from fewer, such as "MATH 156 or 160", is an either/or (default: 5)
+        #[arg(long, value_name = "COUNT")]
+        elective_min_options: Option<usize>,
+
         /// Also analyze plans with the same courses as one already analyzed
         #[arg(long)]
         full_run: bool,

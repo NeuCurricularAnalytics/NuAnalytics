@@ -10,6 +10,7 @@
 use rmcp::schemars;
 use serde::Deserialize;
 
+use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::degree::parse_degree_auto;
 use crate::mcp::tools::shared::DegreeSourceArgs;
 
@@ -22,7 +23,7 @@ pub enum CompareMetrics {
     Fresh,
     /// The newest stored run of `variant`. Reproducible and cheap; stored programs only.
     Stored,
-    /// Identity only.
+    /// Identity and the document's own metrics only.
     None,
 }
 
@@ -47,7 +48,7 @@ pub struct CompareDegreesRequest {
     pub sources: Vec<CompareSource>,
     /// Where the metrics come from.
     #[schemars(
-        description = "Omitted: each stored program's newest stored run, and a fresh enumeration for any other source. \"fresh\" enumerates every degree now, stored programs included; \"stored\" reads stored runs only (stored programs); \"none\" gives identity only."
+        description = "Omitted: each stored program's newest stored run, and a fresh enumeration for any other source. \"fresh\" enumerates every degree now, stored programs included; \"stored\" reads stored runs only (stored programs); \"none\" gives identity and document_metrics only."
     )]
     #[serde(default)]
     pub metrics: Option<CompareMetrics>,
@@ -62,6 +63,12 @@ pub struct CompareDegreesRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_usize")]
     pub max_plans: Option<usize>,
+    /// Options a pool needs for its credits to count as elective in `document_metrics`.
+    #[schemars(
+        description = "document_metrics: how many options a requirement must offer for its credits to count as elective (default 5)"
+    )]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_usize")]
+    pub elective_min_options: Option<usize>,
 }
 
 /// A degree the server has loaded, ready to compare.
@@ -172,12 +179,13 @@ pub fn compare_json(
     degrees: Vec<LoadedDegree>,
     mode: Option<CompareMetrics>,
     max_plans: Option<usize>,
+    elective_min_options: usize,
     stored: &dyn Fn(&str) -> Result<serde_json::Value, String>,
 ) -> String {
     let entries: Vec<serde_json::Value> = degrees
         .into_iter()
         .map(|d| {
-            let mut entry = identity(&d);
+            let mut entry = identity(&d, elective_min_options);
             let this = mode.unwrap_or_else(|| {
                 if d.program_key.is_some() {
                     CompareMetrics::Stored
@@ -216,8 +224,9 @@ fn stored_metrics(
     stored(key).unwrap_or_else(|why| serde_json::json!({ "error": why }))
 }
 
-/// Who a degree is: label, source, and what it says about itself.
-fn identity(d: &LoadedDegree) -> serde_json::Value {
+/// Who a degree is, and what its document says whichever run its metrics come from: label,
+/// source, facts and `document_metrics`.
+fn identity(d: &LoadedDegree, elective_min_options: usize) -> serde_json::Value {
     let parsed = parse_degree_auto(&d.text).ok().map(|(p, _)| p);
     let degree = parsed.as_ref().map(|p| &p.degree);
     serde_json::json!({
@@ -228,12 +237,14 @@ fn identity(d: &LoadedDegree) -> serde_json::Value {
         "institution": degree.and_then(|g| g.institution.clone()),
         "total_credits": degree.and_then(|g| g.total_credits),
         "course_count": parsed.as_ref().map(|p| p.courses.len()),
+        "document_metrics": parsed.as_ref().map(|p| DocumentMetrics::of(p, elective_min_options)),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS;
 
     #[test]
     fn test_fresh_metrics_returns_metrics_for_valid_yaml() {
@@ -315,6 +326,7 @@ courses:
             vec![loaded(yaml, Some("prog:none"))],
             Some(CompareMetrics::Stored),
             None,
+            DEFAULT_ELECTIVE_MIN_OPTIONS,
             &stored,
         ))
         .unwrap();
@@ -336,6 +348,7 @@ courses:
             vec![loaded(yaml, Some("prog:1")), loaded(yaml, None)],
             Some(CompareMetrics::Stored),
             None,
+            DEFAULT_ELECTIVE_MIN_OPTIONS,
             &stored,
         ))
         .expect("json");
@@ -368,6 +381,7 @@ courses:
             vec![loaded(tiny, Some("prog:1")), loaded(tiny, None)],
             None,
             None,
+            DEFAULT_ELECTIVE_MIN_OPTIONS,
             &stored,
         ))
         .expect("json");
@@ -414,10 +428,34 @@ courses:
             vec![loaded(yaml, None)],
             Some(CompareMetrics::None),
             None,
+            DEFAULT_ELECTIVE_MIN_OPTIONS,
             &never,
         ))
         .expect("json");
         assert!(out["degrees"][0].get("metrics").is_none());
+    }
+
+    /// They come from the document, so no choice of run changes them or leaves them out.
+    #[test]
+    fn document_metrics_come_with_every_entry_whatever_its_metrics() {
+        let yaml = include_str!("../../../samples/degrees/csu-cs-bscs-general.yaml");
+        let (program, _) = parse_degree_auto(yaml).expect("the sample parses");
+        let run = |_: &str| Ok(serde_json::json!({}));
+        for elective_min_options in [DEFAULT_ELECTIVE_MIN_OPTIONS, 2] {
+            let expected =
+                serde_json::to_value(DocumentMetrics::of(&program, elective_min_options)).unwrap();
+            for mode in [CompareMetrics::None, CompareMetrics::Stored] {
+                let out: serde_json::Value = serde_json::from_str(&compare_json(
+                    vec![loaded(yaml, Some("prog:1"))],
+                    Some(mode),
+                    None,
+                    elective_min_options,
+                    &run,
+                ))
+                .expect("json");
+                assert_eq!(out["degrees"][0]["document_metrics"], expected, "{mode:?}");
+            }
+        }
     }
 
     #[test]

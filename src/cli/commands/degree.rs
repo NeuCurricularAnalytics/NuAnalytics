@@ -465,6 +465,8 @@ pub struct AnalyzeOptions {
     pub sample_plans: Option<usize>,
     /// Maximum plans to generate
     pub max_plans: Option<usize>,
+    /// Options a pool needs for its credits to count as elective
+    pub elective_min_options: Option<usize>,
     /// Generate all plans without deduplication (disables `ignore_duplicates`)
     pub full_run: bool,
     /// Override reports directory
@@ -895,6 +897,10 @@ fn analyze_child_flags(o: &AnalyzeOptions) -> Vec<String> {
         a.push("--calc-strategy".into());
         a.push(s.clone());
     }
+    if let Some(n) = o.elective_min_options {
+        a.push("--elective-min-options".into());
+        a.push(n.to_string());
+    }
     if o.full_run {
         a.push("--full-run".into());
     }
@@ -1261,6 +1267,8 @@ struct AnalysisContext<'a> {
     equivalences: &'a HashMap<String, HashSet<String>>,
     /// The run's statistics reduced to what the report and exports read.
     report_stats: &'a nu_analytics::core::report::ReportStats,
+    /// What the degree's requirements say, apart from any plan.
+    document: nu_analytics::core::degree::document_metrics::DocumentMetrics,
 }
 
 impl AnalysisContext<'_> {
@@ -1336,6 +1344,12 @@ fn analyze_program(
         verbose,
         equivalences: &analysis.equivalences,
         report_stats: &analysis.report_stats,
+        document: nu_analytics::core::degree::document_metrics::DocumentMetrics::of(
+            &analysis.program,
+            options
+                .elective_min_options
+                .unwrap_or(config.degree_analysis.elective_min_options),
+        ),
     };
 
     if let Some(stats) = &analysis.target_course_stats {
@@ -1412,6 +1426,7 @@ fn emit_target_course_stats(
         &analysis.selected,
         params.sampling_strategy,
         &params,
+        &ctx.document,
     )
     .map_err(|e| format!("--metrics-out: cannot build the report: {e}"))?;
     if let Some(block) = report
@@ -2142,6 +2157,7 @@ fn export_metrics_files(
         selected,
         run_params.sampling_strategy,
         &run_params,
+        &ctx.document,
         &metrics_dir,
     )
     .map_err(|e| format!("Failed to export the report JSON: {e}"))?;
@@ -2246,6 +2262,27 @@ fn print_analysis_summary(
         degree_stats.longest_delay.min,
         degree_stats.longest_delay.max
     );
+    println!();
+    println!("Degree Requirements:");
+    println!("  Elective: {}", elective_summary(&ctx.document));
+}
+
+/// The elective share in words: "60.8% (31 credits from pools and 42 open, of 120)".
+fn elective_summary(
+    document: &nu_analytics::core::degree::document_metrics::DocumentMetrics,
+) -> String {
+    document.elective_share.map_or_else(
+        || "not available, no credits are laid out".to_string(),
+        |share| {
+            format!(
+                "{:.1}% ({} credits from pools and {} open, of {})",
+                share * 100.0,
+                document.pool_credits,
+                document.open_credits,
+                document.degree_credits()
+            )
+        },
+    )
 }
 
 /// Validate selected plans and report any issues
@@ -2392,6 +2429,34 @@ mod tests {
         };
         let err = analyze_program(&program, &blocked, &config).unwrap_err();
         assert!(err.starts_with("--metrics-out"), "{err}");
+    }
+
+    #[test]
+    fn test_elective_min_options_comes_from_the_flag_or_the_configuration() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let program = nu_analytics::core::degree::parse_degree_auto(include_str!(
+            "../../../samples/degrees/csu-cs-bscs-general.yaml"
+        ))
+        .expect("the sample parses")
+        .0;
+        let mut config = Config::default();
+        config.degree_analysis.elective_min_options = 3;
+        for (flag, used) in [(None, 3), (Some(9), 9)] {
+            let options = AnalyzeOptions {
+                elective_min_options: flag,
+                max_plans: Some(2),
+                no_report: true,
+                no_csv: true,
+                metrics_dir: Some(dir.path().to_path_buf()),
+                ..AnalyzeOptions::default()
+            };
+            analyze_program(&program, &options, &config).expect("analyzes");
+            let path = dir.path().join("csu-cs-bscs-general_report.json");
+            let report: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+            let document = &report["analysis"]["metrics"]["document_metrics"];
+            assert_eq!(document["elective_min_options"], used, "{document}");
+        }
     }
 
     #[test]
@@ -2674,6 +2739,7 @@ courses:
             sample_plans: Some(50),
             sampling_strategy: Some("shuffled".to_string()),
             calc_strategy: Some("median".to_string()),
+            elective_min_options: Some(4),
             full_run: true,
             include_courses: Some(vec!["CS3500".to_string(), "MATH2331".to_string()]),
             ..Default::default()
@@ -2690,6 +2756,7 @@ courses:
             "--sample-plans 50",
             "--sampling-strategy shuffled",
             "--calc-strategy median",
+            "--elective-min-options 4",
             "--full-run",
             "--include CS3500,MATH2331",
         ] {
@@ -2698,6 +2765,28 @@ courses:
                 "missing {expected:?} in {joined:?}"
             );
         }
+    }
+
+    #[test]
+    fn test_elective_summary_names_the_parts_and_the_whole() {
+        use nu_analytics::core::degree::document_metrics::DocumentMetrics;
+        let document = DocumentMetrics {
+            elective_share: Some(73.0 / 120.0),
+            pool_credits: 31.0,
+            open_credits: 42.0,
+            laid_out_credits: 120.0,
+            stated_credits: Some(120),
+            elective_min_options: 5,
+        };
+        assert_eq!(
+            elective_summary(&document),
+            "60.8% (31 credits from pools and 42 open, of 120)"
+        );
+        let nothing = DocumentMetrics {
+            elective_share: None,
+            ..document
+        };
+        assert!(elective_summary(&nothing).starts_with("not available"));
     }
 
     #[test]

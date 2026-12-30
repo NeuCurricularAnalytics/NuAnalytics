@@ -9,6 +9,7 @@
 //! (`render_degree_report`, `render_plan_graph`, `get_course_detail`) reuse one run.
 
 use crate::core::degree::analysis::{analyze, AnalysisConfig, DegreeAnalysis};
+use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{
     is_placeholder_course, parse_degree_auto, DegreeParseError, SamplingStrategy,
@@ -76,6 +77,13 @@ pub struct AnalyzeDegreeRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_placeholder_metrics: Option<bool>,
+
+    /// Options a pool needs for its credits to count as elective in `document_metrics`.
+    #[schemars(
+        description = "document_metrics: how many options a requirement must offer for its credits to count as elective (default 5). A choice from fewer is an either/or. Works with stored programs too."
+    )]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_usize")]
+    pub elective_min_options: Option<usize>,
 
     /// Course ID to compute earliest-semester statistics for (e.g. `"CS4100"`).
     ///
@@ -267,6 +275,9 @@ pub struct AnalysisResponse {
     pub total_credits: Option<MetricStatsJson>,
     /// Aggregate average chain length per plan (mean of per-course chain lengths)
     pub avg_chain_length: Option<MetricStatsJson>,
+    /// What the degree's requirements ask for and leave open, read from the document and so
+    /// the same for any sample of its plans.
+    pub document_metrics: Option<DocumentMetrics>,
 
     /// Selected special plans
     pub selected_plans: Vec<PlanSummaryJson>,
@@ -363,6 +374,8 @@ pub struct AnalyzeOptions<'a> {
     pub analysis_timeout_seconds: Option<u64>,
     /// Report which terms this course was scheduled in across the plans.
     pub target_course: Option<&'a str>,
+    /// Options a pool needs for its credits to count as elective (default 5).
+    pub elective_min_options: Option<usize>,
 }
 
 /// Execute the `analyze_degree` tool on a degree's text.
@@ -376,11 +389,7 @@ pub fn execute(yaml_content: &str, opts: &AnalyzeOptions<'_>) -> AnalysisRespons
         opts.analysis_timeout_seconds,
         opts.target_course,
     ) {
-        Ok(artifacts) => build_response(
-            &AnalysisView::fresh(&artifacts),
-            opts.include_per_course_metrics,
-            opts.include_placeholder_metrics,
-        ),
+        Ok(artifacts) => build_response(&AnalysisView::fresh(&artifacts), opts),
         Err(e) => parse_error_response(&e),
     }
 }
@@ -443,6 +452,7 @@ fn parse_error_response(error: &str) -> AnalysisResponse {
         longest_delay: None,
         total_credits: None,
         avg_chain_length: None,
+        document_metrics: None,
         selected_plans: vec![],
         per_course_metrics: vec![],
         target_course_stats: None,
@@ -486,17 +496,10 @@ fn build_response_notes(view: &AnalysisView<'_>) -> Vec<String> {
     notes
 }
 
-/// The `analyze_degree` response for an analysis, fresh or stored, serialized.
-pub(crate) fn view_json(
-    view: &AnalysisView<'_>,
-    include_per_course_metrics: bool,
-    include_placeholder_metrics: bool,
-) -> String {
-    crate::core::json::to_json_pretty(&build_response(
-        view,
-        include_per_course_metrics,
-        include_placeholder_metrics,
-    ))
+/// The `analyze_degree` response for an analysis, fresh or stored, serialized. Of `opts` it
+/// reads what the response holds; the settings of a run are the view's own.
+pub(crate) fn view_json(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> String {
+    crate::core::json::to_json_pretty(&build_response(view, opts))
 }
 
 /// One selected plan as the response lists it, with its non-empty terms.
@@ -527,11 +530,7 @@ fn plan_summary_json(
 }
 
 /// Build the analysis response from an analysis, fresh or stored.
-fn build_response(
-    view: &AnalysisView<'_>,
-    include_per_course_metrics: bool,
-    include_placeholder_metrics: bool,
-) -> AnalysisResponse {
+fn build_response(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> AnalysisResponse {
     let degree_stats = view.stats.degree_stats();
 
     let selected_plans: Vec<PlanSummaryJson> = view
@@ -553,8 +552,8 @@ fn build_response(
         was_truncated,
         is_full_population,
     );
-    let per_course_metrics = if include_per_course_metrics {
-        build_per_course_metrics(view, include_placeholder_metrics)
+    let per_course_metrics = if opts.include_per_course_metrics {
+        build_per_course_metrics(view, opts.include_placeholder_metrics)
     } else {
         Vec::new()
     };
@@ -587,6 +586,11 @@ fn build_response(
         longest_delay: Some(metric_stats_json(&degree_stats.longest_delay)),
         total_credits: Some(metric_stats_json(&degree_stats.total_credits)),
         avg_chain_length: Some(metric_stats_json(&degree_stats.avg_chain_length)),
+        document_metrics: Some(DocumentMetrics::of(
+            view.program,
+            opts.elective_min_options
+                .unwrap_or(DEFAULT_ELECTIVE_MIN_OPTIONS),
+        )),
         selected_plans,
         per_course_metrics,
         target_course_stats: view.target_course_stats().cloned(),
