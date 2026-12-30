@@ -39,6 +39,13 @@ impl Backend {
         let calls = self.calls.lock().expect("no panic while held");
         calls.iter().map(|body| body["params"].clone()).collect()
     }
+
+    /// The SQL each function call sent, in order.
+    pub fn queries_sent(&self) -> Vec<String> {
+        let calls = self.calls.lock().expect("no panic while held");
+        let sql = |body: &serde_json::Value| body["q"].as_str().unwrap_or_default().to_string();
+        calls.iter().map(sql).collect()
+    }
 }
 
 async fn read_request(stream: &mut tokio::net::TcpStream) -> String {

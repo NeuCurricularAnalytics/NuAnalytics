@@ -37,7 +37,7 @@ use std::sync::Arc;
 
 use super::catalog;
 use super::race::{Pooling, Race};
-use super::representation::{round2, share, GroupCounts};
+use super::representation::GroupCounts;
 use super::sql::SqlError;
 use crate::core::database::models::DemographicRepresentation;
 use crate::core::database::DbClient;
@@ -938,12 +938,15 @@ fn cip_response(
 }
 
 /// What a `cip` row is compared with. A row is one award level and one major number, so a
-/// request that leaves either open gets a baseline wider than its rows.
-const fn cip_note(req: &CompletionDemographicsRequest) -> &'static str {
-    if req.award_level.is_some() && req.major_num.is_some() {
+/// request that leaves either open gets a baseline wider than its rows, which comes first:
+/// a table shows only the start of a long note.
+fn cip_note(req: &CompletionDemographicsRequest) -> &'static str {
+    if !wants_baseline(req) {
+        "counts and shares only: no comparison with the school was asked for"
+    } else if req.award_level.is_some() && req.major_num.is_some() {
         "baseline_pct, the ratios, normalized_pct and uptake compare each CIP row with the school's completions across all CIPs"
     } else {
-        "baseline_pct, the ratios, normalized_pct and uptake compare each CIP row with the school's completions across all CIPs. A row is one award level and one major number, and the baseline covers every one not filtered: pass award_level and major_num to compare like with like"
+        "pass award_level and major_num to compare like with like: a row is one of each, and the baseline covers every one not filtered. baseline_pct, the ratios, normalized_pct and uptake compare each CIP row with the school's completions across all CIPs"
     }
 }
 
@@ -1170,14 +1173,16 @@ fn pct(part: i64, total: i64) -> f64 {
     if total == 0 {
         return 0.0;
     }
-    (share(part, total) * 10_000.0).round() / 100.0
+    #[allow(clippy::cast_precision_loss)]
+    let result = part as f64 / total as f64 * 10_000.0;
+    result.round() / 100.0
 }
 
 fn representation_ratio(comp_pct: f64, baseline_pct: f64) -> Option<f64> {
     if baseline_pct < 0.001 {
         None
     } else {
-        Some(round2(comp_pct / baseline_pct))
+        Some((comp_pct / baseline_pct * 100.0).round() / 100.0)
     }
 }
 
@@ -1207,6 +1212,7 @@ fn build_demographics(
 
 #[cfg(test)]
 mod tests {
+    use super::super::sql::prepare_query_text;
     use super::*;
 
     /// Assert two floats are equal within a small epsilon. Avoids `float_cmp` lint
@@ -1596,6 +1602,17 @@ mod tests {
                 ..Default::default()
             };
             let answer = execute(&backend.client, &req).await.expect("answered");
+            let query = match group_by {
+                DemographicsGroupBy::Total => &catalog::COMPLETIONS_TOTAL,
+                DemographicsGroupBy::School => &catalog::COMPLETIONS_BY_SCHOOL,
+                DemographicsGroupBy::Cip => &catalog::COMPLETIONS_BY_CIP,
+            };
+            let asked_for = backend.queries_sent().pop();
+            assert_eq!(
+                asked_for,
+                Some(prepare_query_text(query.sql)),
+                "{group_by:?}"
+            );
             let sent = backend.params_sent().pop().expect("one query a grouping");
             asked.push((sent, to_json(answer)));
         }
@@ -1847,17 +1864,25 @@ mod tests {
     }
 
     #[test]
-    fn a_cip_answer_says_when_its_rows_are_narrower_than_the_baseline() {
-        let note = |award_level, major_num| {
+    fn a_cip_answer_says_what_its_rows_are_compared_with() {
+        let note = |award_level, major_num, include_representation| {
             cip_note(&CompletionDemographicsRequest {
                 award_level,
                 major_num,
+                include_representation,
                 ..Default::default()
             })
         };
-        assert!(!note(Some(5), Some(1)).contains("pass"));
+        let matched = note(Some(5), Some(1), None);
+        assert!(matched.contains("across all CIPs") && !matched.contains("pass"));
         for (award_level, major_num) in [(None, None), (Some(5), None), (None, Some(1))] {
-            assert!(note(award_level, major_num).contains("pass award_level and major_num"));
+            let wider = note(award_level, major_num, None);
+            assert!(
+                wider.starts_with("pass award_level and major_num"),
+                "{wider}"
+            );
+            let raw = note(award_level, major_num, Some(false));
+            assert!(raw.starts_with("counts and shares only"), "{raw}");
         }
     }
 

@@ -38,8 +38,11 @@ project uses semantic versioning.
   `major_num` does over MCP.
 
 ### Fixed
-- Analyzing several degrees at once could join two rows of `index.csv` into one broken line.
-  It was rare, and only with more than one job.
+- **`index.csv` stays whole when several processes write it.** Two rows could join into one
+  broken line, `scripts/analyze-batch.sh` could write the header more than once, and a
+  second batch started in the same folder could damage a row of the first.
+- Tables (`--format table`) no longer pass control characters from the database on to the
+  terminal.
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
 
 ## [0.8.0] — 2026-12-30

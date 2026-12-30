@@ -86,8 +86,9 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   their own rows too, so leave it out of any sum. The answer lists what it adds up in
   `urm_groups`: Hispanic/Latino, Black or African American, American Indian/Alaska Native
   and Native Hawaiian/Pacific Islander. Definitions vary, so name them; the `urm_groups`
-  argument changes them, for example to add `two_or_more`. Its ratio comes from the counts,
-  so for a tiny group it can differ slightly from the ratio in that group's own row.
+  argument changes them, for example to add `two_or_more`. Its ratio comes from the counts.
+  A group's own row uses rounded percentages, so where a group is a tiny share of the school
+  its two ratios can differ a lot, or only the `URM` one be given.
 - **`small_n: true`** on that row means the field would have fewer than 10 of these
   graduates even at the school's rate (`small_n_cutoff` changes the 10). Give the counts,
   and draw no conclusion from the ratio.

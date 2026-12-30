@@ -45,6 +45,12 @@ changes.
   schools confirm for their programs. `db doctor` checks a whole database setup and names
   what to fix. Every read and write needs a signed-in session. See
   [Database setup](docs/database/setup.md).
+- **Who earns the degrees** (`db query demographics`, needs the database): compares women,
+  men and each racial or ethnic group among a field's graduates with all graduates of the
+  same schools. It gives each group's representation ratio and its uptake (the percentage of
+  the group's graduates who took the field), a pooled row for underrepresented minorities,
+  and a normalized percentage for comparing schools with different gender mixes. See
+  [Reading the database](docs/design/CLI.md#db-query).
 - **MCP server** (optional): tools that let a model author, validate, analyze and render
   degrees, read stored programs and their analysis, and query completion demographics or
   run read-only SQL. Tools that write to the database are served only with

@@ -697,20 +697,35 @@ pub fn append_degree_summary_jsonl(
     let summary = DegreeSummary::from_analysis(school, degree, stats, selected);
     let json_line = summary.to_json_line()?;
 
-    append_line(output_path, &json_line)?;
+    append_line(output_path, None, &json_line)?;
     Ok(())
 }
 
-/// Add `line` and its line break to the end of a file, creating it if need be.
+/// Add `line` to the end of a file that other processes may be writing too, creating it if
+/// need be. A `header` goes above it when the file is empty.
 ///
-/// Both go in one write. `writeln!` on a file makes two, and another process appending to the
-/// same file (`degree analyze` with several jobs) could write its row between them.
-fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
-    std::fs::OpenOptions::new()
+/// The file is locked meanwhile, so that only one writer finds it empty, and everything goes
+/// in one write, so that rows stay whole even where a file system does not support locks.
+fn append_line(path: &Path, header: Option<&str>, line: &str) -> std::io::Result<()> {
+    let mut file = open_shared(path)?;
+    let header = header.filter(|_| file.metadata().is_ok_and(|m| m.len() == 0));
+    let text: String = header
+        .into_iter()
+        .chain([line])
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    file.write_all(text.as_bytes())
+}
+
+/// Open a file for appending and hold its lock until it is closed.
+fn open_shared(path: &Path) -> std::io::Result<File> {
+    let file = std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(path)?
-        .write_all(format!("{line}\n").as_bytes())
+        .open(path)?;
+    // Some network file systems have no locks. Writing without one is better than failing.
+    let _ = file.lock();
+    Ok(file)
 }
 
 /// Index CSV header for multi-degree analysis
@@ -747,26 +762,16 @@ pub fn export_index_csv(
         fs::create_dir_all(parent)?;
     }
 
-    // Check if file exists to determine if we need header
-    let needs_header = !output_path.exists();
-
-    if needs_header {
-        append_line(&output_path, INDEX_CSV_HEADER)?;
-    }
-
     let row = format_index_csv_row(school, degree, stats, selected);
-    append_line(&output_path, &row)?;
+    append_line(&output_path, Some(INDEX_CSV_HEADER), &row)?;
 
     Ok(output_path)
 }
 
 /// (Re)create `index.csv` in `output_dir` containing only the header row.
 ///
-/// Used by parallel batch runners to write the header once up front so that
-/// concurrent [`export_index_csv`] calls (which only append a row when the file
-/// already exists) don't each race to write their own header. For typical row
-/// sizes, an `O_APPEND` write stays under `PIPE_BUF` and so lands atomically on
-/// POSIX; a pathologically long row could in principle interleave.
+/// A batch runner calls it once before its workers start, so that a batch's index holds only
+/// that batch. [`export_index_csv`] writes the header itself when nobody has.
 ///
 /// # Errors
 /// Returns an error if the file cannot be created or written.
@@ -775,8 +780,11 @@ pub fn write_index_csv_header(output_dir: &Path) -> Result<std::path::PathBuf, B
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut file = File::create(&output_path)?;
-    writeln!(file, "{INDEX_CSV_HEADER}")?;
+    // Emptied under the lock and then appended to: writing from the start instead could land
+    // on a row another process had just added.
+    let mut file = open_shared(&output_path)?;
+    file.set_len(0)?;
+    file.write_all(format!("{INDEX_CSV_HEADER}\n").as_bytes())?;
     Ok(output_path)
 }
 
@@ -1218,6 +1226,70 @@ mod tests {
             .count();
         assert_eq!(broken, 0, "rows run together or are blank");
         assert_eq!(contents.lines().count(), 1 + WORKERS * ROWS_EACH);
+    }
+
+    #[test]
+    fn test_workers_sharing_a_new_folder_write_one_header_first() {
+        // `scripts/analyze-batch.sh` runs one process a file and nothing writes the header.
+        let (school, degree) = (create_test_school(), create_test_degree());
+        let (stats, selected) = (create_test_stats(), create_test_selected());
+        for round in 0..200 {
+            let tmp = TempDir::new().unwrap();
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        start.wait();
+                        export_index_csv(&school, &degree, &stats, &selected, tmp.path()).unwrap();
+                    });
+                }
+            });
+            let contents = fs::read_to_string(tmp.path().join("index.csv")).unwrap();
+            assert!(
+                contents.starts_with(INDEX_CSV_HEADER),
+                "round {round}: {contents}"
+            );
+            assert_eq!(contents.matches("degree_id,").count(), 1, "round {round}");
+            assert_eq!(contents.lines().count(), 5, "round {round}");
+        }
+    }
+
+    #[test]
+    fn test_starting_the_index_again_leaves_no_broken_rows() {
+        // A second batch into the same folder empties the index while the first is still
+        // adding to it.
+        let (school, degree) = (create_test_school(), create_test_degree());
+        let (stats, selected) = (create_test_stats(), create_test_selected());
+        // The rows are the same but for the time in their last column.
+        let row = format_index_csv_row(&school, &degree, &stats, &selected);
+        let same = &row[..=row.rfind(',').unwrap()];
+        for round in 0..50 {
+            let tmp = TempDir::new().unwrap();
+            let index = write_index_csv_header(tmp.path()).unwrap();
+            let header_only = fs::metadata(&index).unwrap().len();
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        for _ in 0..50 {
+                            export_index_csv(&school, &degree, &stats, &selected, tmp.path())
+                                .unwrap();
+                        }
+                    });
+                }
+                while fs::metadata(&index).unwrap().len() <= header_only {
+                    std::thread::yield_now();
+                }
+                write_index_csv_header(tmp.path()).unwrap();
+            });
+            let contents = fs::read_to_string(&index).unwrap();
+            assert!(
+                contents.starts_with(INDEX_CSV_HEADER),
+                "round {round}: {contents}"
+            );
+            for line in contents.lines().skip(1) {
+                assert!(line.starts_with(same), "round {round}: {line}");
+            }
+        }
     }
 
     #[test]
