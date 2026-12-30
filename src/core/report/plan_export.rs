@@ -704,10 +704,16 @@ pub fn append_degree_summary_jsonl(
 /// Add `line` to the end of a file that other processes may be writing too, creating it if
 /// need be. A `header` goes above it when the file is empty.
 ///
-/// The file is locked meanwhile, so that only one writer finds it empty, and everything goes
-/// in one write, so that rows stay whole even where a file system does not support locks.
+/// The file is locked meanwhile, so that only one writer finds it empty. Everything goes in
+/// one write, which on a local disk keeps rows whole even without the lock.
 fn append_line(path: &Path, header: Option<&str>, line: &str) -> std::io::Result<()> {
-    let mut file = open_shared(path)?;
+    // Read access as well, because Windows cannot lock a file opened only to append.
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)?;
+    lock_if_possible(&file);
     let header = header.filter(|_| file.metadata().is_ok_and(|m| m.len() == 0));
     let text: String = header
         .into_iter()
@@ -717,15 +723,10 @@ fn append_line(path: &Path, header: Option<&str>, line: &str) -> std::io::Result
     file.write_all(text.as_bytes())
 }
 
-/// Open a file for appending and hold its lock until it is closed.
-fn open_shared(path: &Path) -> std::io::Result<File> {
-    let file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(path)?;
-    // Some network file systems have no locks. Writing without one is better than failing.
+/// Hold a file's lock until it is closed. Some network file systems have no locks, and
+/// writing without one is better than failing.
+fn lock_if_possible(file: &File) {
     let _ = file.lock();
-    Ok(file)
 }
 
 /// Index CSV header for multi-degree analysis
@@ -770,8 +771,9 @@ pub fn export_index_csv(
 
 /// (Re)create `index.csv` in `output_dir` containing only the header row.
 ///
-/// A batch runner calls it once before its workers start, so that a batch's index holds only
-/// that batch. [`export_index_csv`] writes the header itself when nobody has.
+/// A batch runner calls it once before its workers start, to drop the rows of an earlier
+/// batch. A batch that is still running keeps adding its own. [`export_index_csv`] writes the
+/// header itself when nobody has.
 ///
 /// # Errors
 /// Returns an error if the file cannot be created or written.
@@ -780,9 +782,14 @@ pub fn write_index_csv_header(output_dir: &Path) -> Result<std::path::PathBuf, B
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    // Emptied under the lock and then appended to: writing from the start instead could land
-    // on a row another process had just added.
-    let mut file = open_shared(&output_path)?;
+    // Emptied under the lock and not on opening: a row added between the two would be
+    // overwritten. Not opened to append, because Windows cannot shorten such a file.
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&output_path)?;
+    lock_if_possible(&file);
     file.set_len(0)?;
     file.write_all(format!("{INDEX_CSV_HEADER}\n").as_bytes())?;
     Ok(output_path)
@@ -1276,7 +1283,9 @@ mod tests {
                         }
                     });
                 }
+                let give_up = std::time::Instant::now() + std::time::Duration::from_secs(10);
                 while fs::metadata(&index).unwrap().len() <= header_only {
+                    assert!(std::time::Instant::now() < give_up, "no row was written");
                     std::thread::yield_now();
                 }
                 write_index_csv_header(tmp.path()).unwrap();

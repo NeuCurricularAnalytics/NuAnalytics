@@ -22,7 +22,7 @@ pub enum OutputFormat {
     Table,
 }
 
-/// Footer naming the columns dropped for being nested. A constant so the tests cannot
+/// Footer naming what the table leaves out for being nested. A constant so the tests cannot
 /// pass against a message that changed.
 const NESTED_NOTE: &str = "nested, use --format json: ";
 
@@ -40,9 +40,18 @@ pub fn render(json_text: &str, format: OutputFormat) -> String {
         OutputFormat::Json => json_text.to_string(),
         // Not parseable as JSON: hand back what we got rather than swallow it. An engine
         // that failed before producing JSON still has something worth reading.
-        OutputFormat::Table => serde_json::from_str::<serde_json::Value>(json_text)
-            .map_or_else(|_| json_text.to_string(), |v| render_table(&v)),
+        OutputFormat::Table => without_control_characters(
+            &serde_json::from_str::<serde_json::Value>(json_text)
+                .map_or_else(|_| json_text.to_string(), |v| render_table(&v)),
+        ),
     }
+}
+
+/// `text` with every control character but the line break replaced. Any member can write text
+/// to the database, and a control character in it could move the cursor or recolour the
+/// terminal. JSON escapes only some of them.
+fn without_control_characters(text: &str) -> String {
+    text.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}")
 }
 
 /// Render a parsed response as a table, falling back to JSON when there is no single
@@ -51,8 +60,9 @@ fn render_table(value: &serde_json::Value) -> String {
     match find_rows(value) {
         Some(rows) if !rows.is_empty() => {
             let mut out = rows_to_table(rows);
-            // Silently dropping a column would make the table look like the whole answer.
-            let nested = nested_columns(rows);
+            // Silently dropping anything would make the table look like the whole answer.
+            let mut nested = nested_columns(rows);
+            nested.extend(unshown_siblings(value, rows));
             if !nested.is_empty() {
                 let _ = write!(out, "\n{NESTED_NOTE}{}", nested.join(", "));
             }
@@ -166,6 +176,23 @@ fn nested_columns(rows: &[serde_json::Value]) -> Vec<String> {
     nested
 }
 
+/// The keys beside `rows` that hold more than a table's last line can: other lists of
+/// objects, and objects.
+fn unshown_siblings(value: &serde_json::Value, rows: &[serde_json::Value]) -> Vec<String> {
+    let is_rows = |v: &serde_json::Value| v.as_array().is_some_and(|a| a.as_slice() == rows);
+    let is_empty = |v: &serde_json::Value| {
+        v.as_array().is_some_and(Vec::is_empty)
+            || v.as_object().is_some_and(serde_json::Map::is_empty)
+    };
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, v)| !is_rows(v) && !is_empty(v) && footer_value(v).is_none())
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
 /// Column order: the identity-ish columns above first, then everything else in first-seen
 /// order — which is alphabetical in the common case where every row carries the same keys,
 /// because `serde_json::Map` is a `BTreeMap`. A key only a later row has is appended after
@@ -194,8 +221,7 @@ fn columns(rows: &[serde_json::Value]) -> Vec<String> {
 fn scalar(v: &serde_json::Value) -> String {
     let raw = match v {
         serde_json::Value::Null => String::new(),
-        // Text from the database, which any member can write: a control character in it could
-        // move the cursor or recolour the terminal.
+        // A line break inside a value would split its row.
         serde_json::Value::String(s) => s.replace(char::is_control, "\u{fffd}"),
         other => other.to_string(),
     };
@@ -319,6 +345,24 @@ mod tests {
     }
 
     #[test]
+    fn a_table_names_the_parts_of_the_answer_it_leaves_out() {
+        let text = json!({
+            "demographics": [{"group": "Women", "completions": 9, "detail": {"a": 1}}],
+            "cross_tab": [{"group": "Asian", "women_count": 1}],
+            "filters": {"year": 2025},
+            "empty": [],
+            "urm_groups": ["Hispanic/Latino"],
+            "group_by": "total",
+        })
+        .to_string();
+        let out = render(&text, OutputFormat::Table);
+        assert!(
+            out.contains(&format!("{NESTED_NOTE}detail, cross_tab, filters\n")),
+            "{out}"
+        );
+    }
+
+    #[test]
     fn control_characters_never_reach_the_terminal() {
         let hostile = "A\u{1b}[31mB\u{7}\nC\u{9b}2J";
         let text = json!({"rows": [{"name": hostile}], "note": hostile, "list": [hostile]});
@@ -326,6 +370,16 @@ mod tests {
         assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
         // Header, rule, one row, a blank line and the footer: the name added no line.
         assert_eq!(out.lines().count(), 5, "{out:?}");
+
+        // Answers with no single list of rows print as JSON, which escapes ESC but not the
+        // one-character form of `ESC [`.
+        for answer in [
+            json!({"error": "several match", "matches": [hostile]}),
+            json!([{"document": {"name": hostile}}]),
+        ] {
+            let out = render(&answer.to_string(), OutputFormat::Table);
+            assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+        }
     }
 
     #[test]

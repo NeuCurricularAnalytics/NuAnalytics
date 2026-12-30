@@ -41,8 +41,8 @@ project uses semantic versioning.
 - **`index.csv` stays whole when several processes write it.** Two rows could join into one
   broken line, `scripts/analyze-batch.sh` could write the header more than once, and a
   second batch started in the same folder could damage a row of the first.
-- Tables (`--format table`) no longer pass control characters from the database on to the
-  terminal.
+- Tables (`--format table`) name the parts of an answer they leave out, such as `cross_tab`,
+  and no longer pass control characters from the database on to the terminal.
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
 
 ## [0.8.0] — 2026-12-30

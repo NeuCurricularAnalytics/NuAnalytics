@@ -55,9 +55,13 @@ Data out:
 
 #### `db query`
 
-Every subcommand prints JSON on stdout; `--format table` prints columns for a terminal. Logs
-go to stderr, so `db query ... | jq` works. A failure prints JSON with an `error` key and
-exits 1.
+Every subcommand prints JSON on stdout; `--format table` prints columns for a terminal. A
+table shortens long values, so copy a `degree_id` or `program_key` from the JSON, and it says
+below when something is left out. An answer with no single list of rows, such as `demographics
+--degree`, prints as JSON either way. Logs go to stderr, so `db query ... | jq` works.
+
+A failure prints JSON with an `error` key and exits 1. A wrong option prints a message and
+exits 2. A search that finds nothing is not a failure: it gives an empty list or a `note`.
 
 * `db query schools`      — institutions. `--name` is always a case-insensitive
   substring (`hawaii`), never exact; plus `--state`, `--control`, `--carnegie-class`,
@@ -71,7 +75,8 @@ exits 1.
   `--cip-codes`, `--year`, `--award-level`, `--major-num`, `--group-by`,
   `--urm-groups`, `--small-n-cutoff`, `--raw`.
   `--degree <DEGREE_ID>` (with `--school`) answers for one program instead: each IPEDS year
-  under the CIP it was filed under that year, marked `confirmed` or `guessed`
+  under the CIP it was filed under that year, marked `confirmed` or `guessed`. See
+  [who earns the degrees](#db-query-demographics--who-earns-the-degrees)
 * `db query cip`          — the CIP catalogue: `--search`, `--prefix`, `--limit`
 * `db query lookup`       — an IPEDS lookup table, i.e. what the numeric codes mean
 * `db query --sql <FILE>` — one read-only SELECT from a file, plus `--max-rows`
@@ -185,36 +190,57 @@ The function also sets `statement_timeout = '30s'`.
 program again adds a row rather than replacing one — so a program accumulates runs across
 analyzer versions. `--all` shows the history.
 
-**`db query demographics` ratios are never about enrolment.** The baseline is always the
-group's share of *all completions* in the same year, award level and majors (`--major-num`,
-both when left out), across every CIP — summed from `completions` with the CIP 99
-grand-total rows left out; this database holds no enrolment data. The output names it
-`baseline_completions`, `baseline_total` and `baseline_pct` (without `baseline_total` in the
-`cip` rows).
-Women and men rows add `normalized_pct`, 50 times the ratio computed from the counts: 50
-means the group's share of the field equals its share of all graduates. It is an index, not
-a share, and not the same as reweighting the school to half women.
+#### `db query demographics` — who earns the degrees
 
-Every row has `uptake_pct`, the percentage of the group's graduates who took the field
-(`completions` over `baseline_completions`), and each list of groups one
-`uptake_ratio_men_women`, computed from the counts and null when no women took the field or
-the school graduated no men. Rates of graduates need `--major-num 1`: with both majors a
-double major counts twice.
+```sh
+# computing bachelor's degrees at one school, first majors only
+nuanalytics db query demographics --school 126818 --cip-codes 11.0101,11.0701 \
+    --award-level 5 --major-num 1 --format table
+```
 
-Each list of groups ends with a `URM` row, which pools the underrepresented minority
-groups: their graduates added up on both sides, then one ratio, since averaging the groups'
-own ratios gives a group of nine the weight of a group of 784. `--urm-groups` picks the
-groups and the answer lists them. The row is marked `pooled` because its graduates are in
-their own rows too, and `small_n` when the field would have fewer than `--small-n-cutoff`
-of them (10) at the school's rate. Graduates who are nonresident or of unknown race count
-in every total.
+Each row is a group: women, men, the race and ethnicity groups IPEDS reports, then `URM`,
+the underrepresented minority groups added together. A row compares the group's graduates in
+the field you chose with the **baseline**: all graduates of the same schools, in every field,
+for the same year, award level and majors.
 
-`--group-by` picks what a row is — one aggregate (`total`), one institution (`school`), or
-one CIP code at one school (`cip`) — and each is one SQL query
-(`src/core/query/catalog/completions_*.sql`). A filter the chosen grouping cannot honour —
-an institution filter with `cip`, which is one school, or `--limit` with `total` — is
-**refused by name** rather than silently dropped, because silently dropping `--state`
-would answer for the one school under a heading that said otherwise.
+| Field | Meaning |
+|---|---|
+| `completions`, `completion_pct` | the group's graduates in the field, and their share of it |
+| `baseline_completions`, `baseline_pct` | the group's graduates in every field, and their share of those |
+| `representation_ratio` | the first share over the second. 1.0 is parity; 0.29 means the group is represented at 29% of the level its share of all graduates would give |
+| `normalized_pct` | women and men only: 50 times that ratio, so 50 is parity. For comparing schools whose gender mix differs. An index, not a share, and not the same as reweighting a school to half women |
+| `uptake_pct` | the percentage of the group's graduates who took the field |
+| `uptake_ratio_men_women` | men's uptake over women's, once for each list of groups. Null when no women took the field or the school graduated no men |
+| `small_n` | `URM` only: true when the field would have fewer than 10 of these graduates (`--small-n-cutoff`) even at the school's share, too few to judge. False does not show that a difference is real |
+
+`normalized_pct`, uptake and the `URM` ratio are worked out from the counts, and so can
+differ slightly from what the rounded figures beside them give.
+
+- **Pass `--award-level` and `--major-num 1`.** Without them the answer mixes levels, and a
+  double major counts twice.
+- **`URM`** is Hispanic/Latino, Black or African American, American Indian/Alaska Native and
+  Native Hawaiian/Pacific Islander. `--urm-groups` changes the list, and the answer names it.
+  It is pooled because averaging the groups' ratios would give a group of nine the weight of
+  a group of 784. Its graduates are in their own rows too, so leave the row out of a sum.
+- **Graduates who are nonresident or of unknown race** count in every total.
+- **There is no enrolment data.** Every figure compares graduates with graduates.
+
+`--group-by` picks what the answer lists:
+
+- `total` (the default): one list of groups, every matched school added together.
+- `school`: one list for each school, compared with that school's own baseline.
+- `cip`: one list for each CIP code, award level and major number at one school. Here the
+  counts are named `count` and `cip_pct`, and the field's total is `total`.
+
+A table shows the lists of groups for `total` only. Use JSON for the groups under each school
+or CIP, for `--degree`, and for `cross_tab`, which splits each race and ethnicity group into
+women and men and compares each with its share of all graduates.
+
+*For contributors.* Each grouping is one SQL query (`src/core/query/catalog/completions_*.sql`),
+and the CIP 99 grand-total rows are left out of every sum. A filter the chosen grouping cannot
+honour — an institution filter with `cip`, which is one school, or `--limit` with `total` — is
+**refused by name** rather than silently dropped, because silently dropping `--state` would
+answer for the one school under a heading that said otherwise.
 
 ### `degree` subcommands
 * `degree validate    <FILES>...`         — check a degree file's structure

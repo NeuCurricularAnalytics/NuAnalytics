@@ -14,8 +14,8 @@ in a unit test uses `crate::test_util::assert_empty`, which `clippy::assert_is_e
 
 Default features: `log-info`, `log-debug`, `verbose`, `file-logging`, `database`, `mcp`.
 
-    cargo test --all-features                       # 1797 tests, clean
-    cargo test --no-default-features --features database   # 1538 — the CLI's feature set
+    cargo test --all-features                       # 1798 tests, clean
+    cargo test --no-default-features --features database   # 1539 — the CLI's feature set
     cargo build --features database
 
 **Three feature sets are tested in CI, and the middle one is load-bearing.** The query

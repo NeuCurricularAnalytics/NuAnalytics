@@ -70,8 +70,8 @@ fn times(a: i64, b: i64) -> i128 {
     i128::from(a) * i128::from(b)
 }
 
-/// `numerator / denominator` to two decimals, a tie rounding up, as every percentage and
-/// ratio of these answers is given. `None` when the denominator is 0.
+/// `numerator / denominator` to two decimals, a tie rounding up. `None` when the denominator
+/// is 0.
 fn rounded(numerator: i128, denominator: i128) -> Option<f64> {
     if denominator == 0 {
         return None;

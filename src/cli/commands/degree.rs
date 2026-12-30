@@ -720,7 +720,7 @@ fn run_analyze_parallel(inputs: &[&Path], options: &AnalyzeOptions) {
     };
     let metrics_dir = metrics_dir_or_default(options);
 
-    // Write the index.csv header once so concurrent workers only append rows.
+    // Start index.csv again, so that it does not keep the rows of an earlier batch.
     if !options.no_csv && !options.no_metrics {
         if let Err(e) =
             nu_analytics::core::report::plan_export::write_index_csv_header(&metrics_dir)

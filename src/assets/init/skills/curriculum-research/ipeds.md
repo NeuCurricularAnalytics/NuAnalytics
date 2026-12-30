@@ -87,11 +87,17 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   `urm_groups`: Hispanic/Latino, Black or African American, American Indian/Alaska Native
   and Native Hawaiian/Pacific Islander. Definitions vary, so name them; the `urm_groups`
   argument changes them, for example to add `two_or_more`. Its ratio comes from the counts.
-  A group's own row uses rounded percentages, so where a group is a tiny share of the school
-  its two ratios can differ a lot, or only the `URM` one be given.
+  A group's own row uses rounded percentages, so when `urm_groups` names one group that is a
+  tiny share of the school, the two rows can disagree.
 - **`small_n: true`** on that row means the field would have fewer than 10 of these
   graduates even at the school's rate (`small_n_cutoff` changes the 10). Give the counts,
-  and draw no conclusion from the ratio.
+  and draw no conclusion from the ratio. `false` does not show that a difference is real: a
+  gap of a few graduates can still be chance.
+- **`cross_tab`** splits each race and ethnicity group into women and men. Its ratios work
+  the same way: Hispanic women's share of the field over their share of all graduates. It has
+  no `URM` row.
+- **In `group_by="cip"` rows** the counts are named `count`, `cip_pct` and `total` instead of
+  `completions`, `completion_pct` and `total_completions`.
 - **The baseline is all completions at the same schools, in every field.** For
   `group_by="total"` it is pooled across the matched schools; otherwise it is each
   school's own. The response carries it as `baseline_completions`, `baseline_total` and
