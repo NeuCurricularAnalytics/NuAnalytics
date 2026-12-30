@@ -16,7 +16,7 @@ pub use aggregator::{
 };
 pub use box_plot::{BoxPlotConfig, BoxPlotData, BoxPlotGenerator};
 pub use descriptive::DescriptiveStats;
-pub use strategy::{CalculationStrategy, MeanStrategy, MedianStrategy};
+pub use strategy::{median, CalculationStrategy, MeanStrategy, MedianStrategy};
 
 /// Compute a percentile from a pre-sorted slice using linear interpolation
 ///

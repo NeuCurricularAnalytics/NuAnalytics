@@ -109,18 +109,23 @@ a student shape the degree. `--elective-min-options` moves the line.
 
 How the credits of a requirement are counted:
 
-- `all`: its courses added up.
+- `all`: its courses added up. A choice such as `{A, B}` counts the smaller of the two.
 - `select`: the credits it states. If it states none, the number of courses it takes times
   the median credits of its options. A bundle `[A, B]` is one option.
 - an open slot that states no credits: 3 a course, or 1 in a degree that counts courses
   instead of credits.
-- `one_of`: the median of its options.
+- `one_of`: the median over its options, worked out separately for each kind of credit.
 - free electives marked [`fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total):
-  only what is needed to reach the total, however many they state.
+  only what is needed to reach the total, however many they state. Inside a `one_of` the
+  mark has no effect.
 
-These figures depend on how the degree was written down. A list of four options counts as a
-small choice and a list of five as elective, and a list the document gives only as `*:*`
-counts as open.
+These figures depend on how the degree was written down:
+
+- A list of four options counts as a small choice and a list of five as elective.
+- A list given only as `*:*` counts as open.
+- A list the document gives as a pattern but defines no course of, such as `CS:5000+` with
+  no 5000-level course under `courses`, leaves nothing to count and is not elective. Add the
+  courses.
 
 ### Options
 

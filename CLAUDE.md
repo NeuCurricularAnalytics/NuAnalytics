@@ -238,7 +238,9 @@ through `report::markup` (`escape_html`, `script_json`); in a planner or plan CS
 **One matcher reads course patterns** (`src/core/degree/course_pattern.rs`), for the resolver,
 validation and trim. They still differ on a bare number, on purpose: `CS:3000` is the whole
 thousand in analysis and one course in the other two (`ExactNumber`), because changing
-analysis would move stored results.
+analysis would move stored results. The document metrics also read the prefix and number a
+course states (`StatedCourse`), which the other three do not, for the same reason: keys
+such as `METCS422` for `CS 422` are missed by a `CS:` pattern in 16 corpus degrees.
 
 **`"{[A, B], C}"` is expanded at parse time** (`src/core/degree/group_choice.rs`, called
 beside `resolve_prerequisites` in both parsers) into the `one_of` it means, so nothing

@@ -7,7 +7,8 @@
 use crate::core::models::course::Course;
 
 /// What a pattern whose level is one number, such as `CS:3000`, matches. The callers differ
-/// on this, and it is the only thing they differ on.
+/// on this, and on whether a course is read by its key or by what it states
+/// ([`StatedCourse`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ExactNumber {
     /// The thousand it falls in: `CS:3000` is CS3000 to CS3999.
@@ -30,22 +31,64 @@ pub fn matches(pattern: &str, key: &str, exact: ExactNumber) -> bool {
         && extract_number(key).is_some_and(|number| level_matches(level, number, exact))
 }
 
-/// Whether a course matches `pattern` by its key or by the subject and number it states.
+/// A course as it states itself: its subject and number, or its key's where it states none.
 ///
 /// A key can run a school or campus code into the subject: `METCS422` has the prefix `CS`,
 /// and `EN601433` the prefix `EN.601` and the number `433`. [`matches`] sees only the key and
-/// misses both. Plan generation still reads the key alone, because reading more would change
-/// the pools of degrees already analyzed.
-pub fn matches_course(pattern: &str, key: &str, course: &Course, exact: ExactNumber) -> bool {
-    if matches(pattern, key, exact) {
-        return true;
+/// misses both. The document metrics read courses this way; plan generation, validation and
+/// trim still read the key alone, because reading more would change the pools of degrees
+/// already analyzed.
+#[derive(Debug, Clone)]
+pub struct StatedCourse {
+    subject: String,
+    number: Option<u32>,
+}
+
+impl StatedCourse {
+    pub fn new(key: &str, course: &Course) -> Self {
+        let stated = plain_subject(&course.prefix);
+        if stated.is_empty() {
+            Self {
+                subject: extract_subject(key).unwrap_or_default().to_uppercase(),
+                number: extract_number(key),
+            }
+        } else {
+            Self {
+                subject: stated,
+                number: first_number(&course.number).or_else(|| first_number(key)),
+            }
+        }
     }
-    let Some((subject, level)) = pattern.split_once(':') else {
-        return false;
-    };
-    let number = first_number(&course.number).or_else(|| first_number(key));
-    plain_subject(subject) == plain_subject(&course.prefix)
-        && number.is_some_and(|number| level_matches(level, number, exact))
+}
+
+/// A pattern read once, to compare with many courses.
+#[derive(Debug, Clone)]
+pub struct StatedPattern<'a> {
+    /// `None` for `*`.
+    subject: Option<String>,
+    level: &'a str,
+    exact: ExactNumber,
+}
+
+impl<'a> StatedPattern<'a> {
+    /// `None` for a text that is no pattern, a course key among them.
+    pub fn new(pattern: &'a str, exact: ExactNumber) -> Option<Self> {
+        let (subject, level) = pattern.split_once(':')?;
+        Some(Self {
+            subject: (subject != "*").then(|| plain_subject(subject)),
+            level,
+            exact,
+        })
+    }
+
+    pub fn matches(&self, course: &StatedCourse) -> bool {
+        self.subject
+            .as_ref()
+            .is_none_or(|subject| *subject == course.subject)
+            && course
+                .number
+                .is_some_and(|number| level_matches(self.level, number, self.exact))
+    }
 }
 
 /// A subject code without the spaces and punctuation catalogs write differently: `EN.601`,
@@ -148,8 +191,14 @@ mod tests {
             ("CS:300+", "CS310", "CS", "310", true),
             ("CS:300+", "MATH310", "MATH", "310", false),
             ("CS", "CS310", "CS", "310", false),
+            ("*:300-799", "EN601433", "EN.601", "433", true),
+            // By its key this is number 601; it states 433.
+            ("*:600+", "EN601433", "EN.601", "433", false),
+            ("CS:300+", "CS310", "", "", true),
         ] {
-            let found = matches_course(pattern, key, &course(prefix, number), ExactNumber::Course);
+            let course = StatedCourse::new(key, &course(prefix, number));
+            let found = StatedPattern::new(pattern, ExactNumber::Course)
+                .is_some_and(|pattern| pattern.matches(&course));
             assert_eq!(found, expected, "{pattern} on {key}");
         }
     }

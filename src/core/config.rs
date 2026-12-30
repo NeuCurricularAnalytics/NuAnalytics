@@ -1784,7 +1784,7 @@ mod tests {
     #[test]
     fn test_elective_min_options_is_set_read_and_unset() {
         let defaults = Config::default();
-        let mut config = Config::default();
+        let mut config = Config::from_defaults();
         assert_eq!(config.get("elective_min_options").as_deref(), Some("5"));
         config.set("elective_min_options", "8").unwrap();
         assert_eq!(config.degree_analysis.elective_min_options, 8);

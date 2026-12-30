@@ -13,7 +13,7 @@
 //! |---|---|
 //! | `all` | its courses' |
 //! | `select` | those it states, else its picks at the median of its options |
-//! | open slot, `*:*` or external | those it states, else 3 a course, or 1 where the degree counts courses |
+//! | open slot, `*:*` or external | those it states, else 3 a course, or 1 where the degree counts courses, not credits |
 //! | `one_of` | the median over its options, for each class on its own |
 //! | free electives, `fills_to_total` | what is needed to reach the stated total, at most those it states |
 
@@ -24,6 +24,7 @@ use serde::Serialize;
 
 use crate::core::models::DegreeProgram;
 use credits::Credits;
+use pool::PoolReader;
 
 /// How many options a pool needs for its credits to count as elective. A choice from fewer
 /// is an either/or, which rarely lets a student shape the degree.
@@ -54,19 +55,20 @@ impl DocumentMetrics {
     #[must_use]
     pub fn of(program: &DegreeProgram, elective_min_options: usize) -> Self {
         let stated_credits = program.degree.total_credits;
+        let reader = PoolReader::new(&program.courses, &program.requirements);
         let parts = credits::laid_out(
+            &reader,
             &program.requirements,
-            &program.courses,
             stated_credits.map(f64::from),
             elective_min_options,
         );
-        let whole: Credits = parts.iter().map(|(_, credits)| *credits).sum();
+        let whole: Credits = parts.iter().map(|part| part.credits).sum();
         let degree = degree_credits(stated_credits, whole.total());
         Self {
             elective_share: share(whole.elective(), degree),
-            pool_credits: whole.pool,
-            open_credits: whole.open,
-            laid_out_credits: whole.total(),
+            pool_credits: rounded(whole.pool),
+            open_credits: rounded(whole.open),
+            laid_out_credits: rounded(whole.total()),
             stated_credits,
             elective_min_options,
         }
@@ -82,6 +84,11 @@ impl DocumentMetrics {
 
 fn degree_credits(stated: Option<u32>, laid_out: f64) -> f64 {
     laid_out.max(stated.map_or(0.0, f64::from))
+}
+
+/// Credits to two decimals, which clears what adding up fractions leaves behind.
+fn rounded(credits: f64) -> f64 {
+    (credits * 100.0).round() / 100.0
 }
 
 /// `part` of `whole`, or `None` when there is no whole.

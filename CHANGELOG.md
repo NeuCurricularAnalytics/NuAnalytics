@@ -20,8 +20,9 @@ project uses semantic versioning.
   of five or more courses or from an open slot, with the credits it is made of. It comes
   from the degree's requirements, not its plans, so sampling does not change it. It is in
   `document_metrics` in `analyze_degree` and `compare_degrees`, in the report JSON under
-  `analysis.metrics`, and in what `degree analyze` prints. `--elective-min-options` and
-  `degree_analysis.elective_min_options` change the five.
+  `analysis.metrics`, and in what `degree analyze` prints. `elective_min_options` changes
+  the five: an argument over MCP, and `--elective-min-options` or the setting
+  `degree_analysis.elective_min_options` for `degree analyze`.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with
