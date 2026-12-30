@@ -25,32 +25,29 @@ fn assert_close(actual: f64, expected: f64, what: &str) {
     );
 }
 
-/// Name, then pool, open and laid-out credits, and the elective share.
-const ELECTIVES: [(&str, f64, f64, f64, f64); 8] = [
-    ("computer science", 31.0, 42.0, 120.0, 73.0 / 120.0),
-    ("artificial intelligence", 20.0, 34.0, 120.0, 54.0 / 120.0),
-    ("computing for creatives", 27.0, 39.5, 120.0, 66.5 / 120.0),
-    (
-        "computer science education",
-        18.0,
-        25.0,
-        120.0,
-        43.0 / 120.0,
-    ),
-    ("human-centered computing", 23.0, 35.0, 120.0, 58.0 / 120.0),
-    ("networks and security", 20.0, 38.0, 120.0, 58.0 / 120.0),
-    ("software engineering", 18.0, 38.0, 120.0, 56.0 / 120.0),
-    ("computing systems", 32.0, 37.0, 120.0, 69.0 / 120.0),
+/// Name, then fixed, either/or, pool and open credits. Each degree lays out 120.
+const CLASSES: [(&str, [f64; 4]); 8] = [
+    ("computer science", [23.0, 24.0, 31.0, 42.0]),
+    ("artificial intelligence", [26.0, 40.0, 20.0, 34.0]),
+    ("computing for creatives", [30.0, 23.5, 27.0, 39.5]),
+    ("computer science education", [45.0, 32.0, 18.0, 25.0]),
+    ("human-centered computing", [26.0, 36.0, 23.0, 35.0]),
+    ("networks and security", [34.0, 28.0, 20.0, 38.0]),
+    ("software engineering", [40.0, 24.0, 18.0, 38.0]),
+    ("computing systems", [23.0, 28.0, 32.0, 37.0]),
 ];
 
 #[test]
-fn elective_share_and_its_parts_match_the_values_worked_out_separately() {
-    for (name, pool, open, laid_out, share) in ELECTIVES {
+fn the_credits_and_the_elective_share_match_the_values_worked_out_separately() {
+    for (name, [fixed, either_or, pool, open]) in CLASSES {
         let metrics = metrics_of(name);
+        assert_close(metrics.fixed_credits, fixed, name);
+        assert_close(metrics.either_or_credits, either_or, name);
         assert_close(metrics.pool_credits, pool, name);
         assert_close(metrics.open_credits, open, name);
-        assert_close(metrics.laid_out_credits, laid_out, name);
-        assert_close(metrics.elective_share.expect(name), share, name);
+        assert_close(metrics.laid_out_credits, 120.0, name);
         assert_eq!(metrics.stated_credits, Some(120), "{name}");
+        let share = metrics.elective_share.expect(name);
+        assert_close(share, (pool + open) / 120.0, name);
     }
 }

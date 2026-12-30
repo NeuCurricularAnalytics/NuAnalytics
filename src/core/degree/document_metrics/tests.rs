@@ -57,6 +57,7 @@ fn the_worked_example_is_47_and_a_half_percent_elective() {
     assert_eq!((m.pool_credits, m.open_credits), (9.0, 48.0));
     assert_eq!(m.laid_out_credits, 120.0);
     assert_eq!(m.elective_share, Some(57.0 / 120.0));
+    assert_eq!((m.fixed_credits, m.either_or_credits), (60.0, 3.0));
 }
 
 #[test]
@@ -64,8 +65,9 @@ fn the_number_of_options_that_makes_a_pool_can_be_chosen_and_is_reported() {
     // At 3, the choice of 1 of 3 courses counts as a pool too.
     let m = metrics_with(TOTAL_120, &worked_example(), 3);
     assert_eq!((m.pool_credits, m.elective_min_options), (12.0, 3));
+    assert_eq!(m.either_or_credits, 0.0);
     let m = metrics(TOTAL_120, &worked_example());
-    assert_eq!(m.elective_min_options, 5);
+    assert_eq!((m.elective_min_options, m.either_or_credits), (5, 3.0));
 }
 
 #[test]
@@ -379,6 +381,142 @@ courses:
     let (program, _) = parse_degree_auto(text).expect("parses");
     let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
     assert_eq!(serde_json::json!(m.laid_out_credits).to_string(), "9.9");
+}
+
+/// (fixed, either/or, pool, open) of a degree with one requirement.
+fn classes(requirement: &str) -> (f64, f64, f64, f64) {
+    let m = metrics(TOTAL_120, &format!("  r: {{ {requirement} }}\n"));
+    (
+        m.fixed_credits,
+        m.either_or_credits,
+        m.pool_credits,
+        m.open_credits,
+    )
+}
+
+#[test]
+fn each_kind_of_requirement_goes_to_its_class() {
+    for (what, requirement, expected) in [
+        (
+            "a list",
+            "type: all, category: major, courses: [X1, L1]",
+            (7.0, 0.0, 0.0, 0.0),
+        ),
+        (
+            "a pair in a list",
+            "type: all, category: major, courses: [X1, '{L1, L2}']",
+            (3.0, 4.0, 0.0, 0.0),
+        ),
+        (
+            "a bundle in a list",
+            "type: all, category: major, courses: ['[L1, LAB1]']",
+            (5.0, 0.0, 0.0, 0.0),
+        ),
+        (
+            "1 of 2",
+            "type: select, category: major, count: 1, from: { courses: [L1, L2] }",
+            (0.0, 4.0, 0.0, 0.0),
+        ),
+        (
+            "1 of 4",
+            "type: select, category: major, count: 1, from: { courses: [X1, X2, X3, X4] }",
+            (0.0, 3.0, 0.0, 0.0),
+        ),
+        (
+            "1 of 5",
+            "type: select, category: major, count: 1, from: { courses: [X1, X2, X3, X4, X5] }",
+            (0.0, 0.0, 3.0, 0.0),
+        ),
+        (
+            "2 of 2",
+            "type: select, category: major, count: 2, from: { courses: [L1, L2] }",
+            (8.0, 0.0, 0.0, 0.0),
+        ),
+        (
+            "any course",
+            "type: select, category: gen_ed, credits: 6, from: { include: ['*:*'] }",
+            (0.0, 0.0, 0.0, 6.0),
+        ),
+    ] {
+        assert_eq!(classes(requirement), expected, "{what}");
+    }
+}
+
+/// A `one_of` whose options differ in size: 8 fixed credits, 3 fixed and a pair of 4s, and 3
+/// fixed with 9 from a pool.
+#[test]
+fn what_a_one_of_option_fixes_is_either_or() {
+    let m = metrics(
+        TOTAL_120,
+        &format!(
+            "  r:
+    type: one_of
+    category: major
+    options:
+      - {{ id: a, name: A, requirements: [{{ type: all, courses: [L1, L2] }}] }}
+      - {{ id: b, name: B, requirements: [{{ type: all, courses: [X1, '{{L3, L4}}'] }}] }}
+      - {{ id: c, name: C, requirements: [{{ type: all, courses: [X1] }}, {{ type: select, count: 3, from: {{ courses: {} }} }}] }}
+",
+            courses(2, 9)
+        ),
+    );
+    // Either/or: the median of 8, 7 and 3. Pool: the median of 0, 0 and 9.
+    assert_eq!((m.fixed_credits, m.either_or_credits), (0.0, 7.0));
+    assert_eq!((m.pool_credits, m.laid_out_credits), (0.0, 7.0));
+}
+
+#[test]
+fn a_pair_in_a_list_is_either_or_wherever_the_line_is_drawn() {
+    let m = metrics_with(
+        TOTAL_120,
+        "  r: { type: all, category: major, courses: ['{L1, L2, L3}'] }\n",
+        2,
+    );
+    assert_eq!((m.either_or_credits, m.pool_credits), (4.0, 0.0));
+}
+
+#[test]
+fn a_one_of_inside_a_one_of_takes_the_median_of_medians() {
+    // Inside: 3, 4 and 7 either/or credits, so 4. Outside: that 4 and 3 more, against 12.
+    let m = metrics(
+        TOTAL_120,
+        "  r:
+    type: one_of
+    category: major
+    options:
+      - id: a
+        name: A
+        requirements:
+          - { type: all, courses: [X1] }
+          - type: one_of
+            options:
+              - { id: x, name: X, requirements: [{ type: all, courses: [X2] }] }
+              - { id: y, name: Y, requirements: [{ type: all, courses: [L1] }] }
+              - { id: z, name: Z, requirements: [{ type: all, courses: [X3, L2] }] }
+      - { id: b, name: B, requirements: [{ type: all, courses: [L1, L2, L3] }] }
+",
+    );
+    assert_eq!((m.either_or_credits, m.laid_out_credits), (9.5, 9.5));
+}
+
+#[test]
+fn the_classes_add_up_to_the_total_as_they_are_given() {
+    // Two classes of 3.375 each: 3.38 and 3.38, and so 6.76 laid out.
+    let text = "degree: { name: T, degree_type: BS, system_type: semester, total_credits: 120 }
+requirements:
+  a: { type: select, category: major, count: 1, from: { courses: [A1, A2] } }
+  b: { type: select, category: major, count: 1, from: { courses: [A1, A2, A3, A4, A5] } }
+courses:
+  A1: { name: A, prefix: A, number: '1', credit_hours: 3.375 }
+  A2: { name: A, prefix: A, number: '2', credit_hours: 3.375 }
+  A3: { name: A, prefix: A, number: '3', credit_hours: 3.375 }
+  A4: { name: A, prefix: A, number: '4', credit_hours: 3.375 }
+  A5: { name: A, prefix: A, number: '5', credit_hours: 3.375 }
+";
+    let (program, _) = parse_degree_auto(text).expect("parses");
+    let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    assert_eq!((m.either_or_credits, m.pool_credits), (3.38, 3.38));
+    assert_eq!(m.laid_out_credits, 6.76);
 }
 
 #[test]

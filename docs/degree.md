@@ -91,21 +91,23 @@ also takes CS2800.
 ### What the requirements leave open
 
 Some figures come from the degree's requirements alone, not from its plans, so they do not
-depend on `--max-plans` or the seed. `analyze` prints the main one and writes them all to
+depend on `--max-plans` or the seed. `analyze` prints the main ones and writes them all to
 the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 `document_metrics` in `analyze_degree` and `compare_degrees`.
 
 | Field | Meaning |
 |---|---|
 | `elective_share` | the part of the degree's credits a student chooses from a pool or an open slot: `pool_credits` plus `open_credits`, over the stated total. When the requirements add up to more than the total, over what they add up to. Null when there are no credits at all |
+| `fixed_credits` | credits with nothing to choose |
+| `either_or_credits` | credits of a small choice: a `select` from fewer than `elective_min_options` options, such as "MATH 156 or MATH 160", a `{A, B}` in an `all`, and everything the options of a `one_of` fix |
 | `pool_credits` | credits chosen from a list of at least `elective_min_options` options |
 | `open_credits` | credits any course can fill (`*:*`, or a requirement met outside the program), general education included |
-| `laid_out_credits` | all the requirements' credits together |
+| `laid_out_credits` | all the requirements' credits: the four kinds above added up |
 | `stated_credits` | the degree's `total_credits` |
 | `elective_min_options` | the fewest options that made a pool, 5 unless you change it |
 
-A choice from fewer options, such as "MATH 156 or MATH 160", is not elective: it rarely lets
-a student shape the degree. `--elective-min-options` moves the line.
+An either/or is a choice, but one that rarely lets a student shape the degree, so it is
+counted apart from the electives. `--elective-min-options` moves the line between them.
 
 How the credits of a requirement are counted:
 
@@ -121,11 +123,11 @@ How the credits of a requirement are counted:
 
 These figures depend on how the degree was written down:
 
-- A list of four options counts as a small choice and a list of five as elective.
+- A list of four options counts as either/or and a list of five as elective.
 - A list given only as `*:*` counts as open.
 - A list the document gives as a pattern but defines no course of, such as `CS:5000+` with
-  no 5000-level course under `courses`, leaves nothing to count and is not elective. Add the
-  courses.
+  no 5000-level course under `courses`, has no options to count, so its credits count as
+  fixed. Add the courses.
 
 ### Options
 
@@ -242,7 +244,8 @@ Degree Statistics (across all plans):
   Longest Delay: median 6.0, range 5.0-10.0
 
 Degree Requirements:
-  Elective: 47.9% (24 credits from pools and 33.5 open, of 120)
+  Credits: 20 fixed, 32.5 either/or, 24 from pools, 33.5 open
+  Elective: 47.9% of 120 credits
 ```
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle
