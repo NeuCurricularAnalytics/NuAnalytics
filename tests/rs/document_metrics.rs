@@ -54,3 +54,33 @@ fn elective_share_and_its_parts_match_the_values_worked_out_separately() {
         assert_eq!(metrics.stated_credits, Some(120), "{name}");
     }
 }
+
+/// Name, then fixed and either/or credits. With the pools and open slots above they are all
+/// the credits laid out.
+const FIXED_AND_EITHER_OR: [(&str, f64, f64); 8] = [
+    ("computer science", 23.0, 24.0),
+    ("artificial intelligence", 26.0, 40.0),
+    ("computing for creatives", 30.0, 23.5),
+    ("computer science education", 45.0, 32.0),
+    ("human-centered computing", 26.0, 36.0),
+    ("networks and security", 34.0, 28.0),
+    ("software engineering", 40.0, 24.0),
+    ("computing systems", 23.0, 28.0),
+];
+
+#[test]
+fn the_four_classes_match_the_values_worked_out_separately_and_add_up() {
+    for (name, fixed, either_or) in FIXED_AND_EITHER_OR {
+        let metrics = metrics_of(name);
+        assert_close(metrics.fixed_credits, fixed, name);
+        assert_close(metrics.either_or_credits, either_or, name);
+        assert_close(
+            metrics.fixed_credits
+                + metrics.either_or_credits
+                + metrics.pool_credits
+                + metrics.open_credits,
+            metrics.laid_out_credits,
+            name,
+        );
+    }
+}

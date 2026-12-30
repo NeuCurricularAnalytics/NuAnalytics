@@ -2264,25 +2264,35 @@ fn print_analysis_summary(
     );
     println!();
     println!("Degree Requirements:");
-    println!("  Elective: {}", elective_summary(&ctx.document));
+    for line in document_summary(&ctx.document) {
+        println!("  {line}");
+    }
 }
 
-/// The elective share in words: "60.8% (31 credits from pools and 42 open, of 120)".
-fn elective_summary(
+/// What the requirements leave open, a line for each figure.
+fn document_summary(
     document: &nu_analytics::core::degree::document_metrics::DocumentMetrics,
-) -> String {
-    document.elective_share.map_or_else(
-        || "not available, no credits are laid out".to_string(),
-        |share| {
-            format!(
-                "{:.1}% ({} credits from pools and {} open, of {})",
-                share * 100.0,
-                document.pool_credits,
-                document.open_credits,
-                document.degree_credits()
-            )
-        },
-    )
+) -> Vec<String> {
+    let percent = |share: Option<f64>| {
+        share.map_or_else(
+            || "not available".to_string(),
+            |share| format!("{:.1}%", share * 100.0),
+        )
+    };
+    vec![
+        format!(
+            "Credits: {} fixed, {} either/or, {} from pools, {} open",
+            document.fixed_credits,
+            document.either_or_credits,
+            document.pool_credits,
+            document.open_credits
+        ),
+        format!(
+            "Elective: {} of {} credits",
+            percent(document.elective_share),
+            document.degree_credits()
+        ),
+    ]
 }
 
 /// Validate selected plans and report any issues
@@ -2768,25 +2778,30 @@ courses:
     }
 
     #[test]
-    fn test_elective_summary_names_the_parts_and_the_whole() {
+    fn test_document_summary_gives_the_classes_and_the_share() {
         use nu_analytics::core::degree::document_metrics::DocumentMetrics;
         let document = DocumentMetrics {
             elective_share: Some(73.0 / 120.0),
+            fixed_credits: 23.0,
+            either_or_credits: 23.5,
             pool_credits: 31.0,
             open_credits: 42.0,
-            laid_out_credits: 120.0,
+            laid_out_credits: 119.5,
             stated_credits: Some(120),
             elective_min_options: 5,
         };
         assert_eq!(
-            elective_summary(&document),
-            "60.8% (31 credits from pools and 42 open, of 120)"
+            document_summary(&document),
+            [
+                "Credits: 23 fixed, 23.5 either/or, 31 from pools, 42 open",
+                "Elective: 60.8% of 120 credits",
+            ]
         );
         let nothing = DocumentMetrics {
             elective_share: None,
             ..document
         };
-        assert!(elective_summary(&nothing).starts_with("not available"));
+        assert!(document_summary(&nothing)[1].starts_with("Elective: not available"));
     }
 
     #[test]

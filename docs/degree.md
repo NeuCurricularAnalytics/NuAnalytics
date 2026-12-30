@@ -98,14 +98,16 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | Field | Meaning |
 |---|---|
 | `elective_share` | the part of the degree's credits a student chooses from a pool or an open slot: `pool_credits` plus `open_credits`, over the stated total. When the requirements add up to more than the total, over what they add up to. Null when there are no credits at all |
+| `fixed_credits` | credits with nothing to choose |
+| `either_or_credits` | credits from a choice of fewer than `elective_min_options` options, such as "MATH 156 or MATH 160", and everything the options of a `one_of` fix |
 | `pool_credits` | credits chosen from a list of at least `elective_min_options` options |
 | `open_credits` | credits any course can fill (`*:*`, or a requirement met outside the program), general education included |
-| `laid_out_credits` | all the requirements' credits together |
+| `laid_out_credits` | all the requirements' credits: the four kinds above added up |
 | `stated_credits` | the degree's `total_credits` |
 | `elective_min_options` | the fewest options that made a pool, 5 unless you change it |
 
-A choice from fewer options, such as "MATH 156 or MATH 160", is not elective: it rarely lets
-a student shape the degree. `--elective-min-options` moves the line.
+An either/or is a choice, but one that rarely lets a student shape the degree, so it is
+counted apart from the electives. `--elective-min-options` moves the line between them.
 
 How the credits of a requirement are counted:
 
@@ -242,7 +244,8 @@ Degree Statistics (across all plans):
   Longest Delay: median 6.0, range 5.0-10.0
 
 Degree Requirements:
-  Elective: 47.9% (24 credits from pools and 33.5 open, of 120)
+  Credits: 20 fixed, 32.5 either/or, 24 from pools, 33.5 open
+  Elective: 47.9% of 120 credits
 ```
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle
