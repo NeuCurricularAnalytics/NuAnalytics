@@ -3,7 +3,8 @@
 //! Tests the plan generation functionality using realistic degree requirements.
 
 use nu_analytics::core::degree::{
-    load_degree_from_yaml, PlanGenerator, PlanGeneratorConfig, PlanVariant, RequirementResolver,
+    load_degree_from_yaml, parse_degree_auto, PlanGenerator, PlanGeneratorConfig, PlanVariant,
+    RequirementResolver,
 };
 use std::path::PathBuf;
 
@@ -185,43 +186,43 @@ fn test_plan_deduplication() {
     assert_eq!(plan1.fingerprint(), plan2.fingerprint());
 }
 
-/// Test that all generated plans are unique (when not deduplicating)
+/// Two different sets of choices can come to the same courses, when a course sits in two
+/// pools. `ignore_duplicates` skips the repeat; without it, both plans are kept.
 #[test]
-fn test_plan_uniqueness() {
-    let degree_path = samples_dir().join("neu-khoury-bscs-boston.yaml");
-    assert!(
-        degree_path.exists(),
-        "fixture missing: {} — a missing fixture is a broken test, not a skip",
-        degree_path.display()
-    );
-
-    let program = load_degree_from_yaml(&degree_path).expect("Failed to load degree");
-
-    let config = PlanGeneratorConfig {
-        max_plans: 50,
-        ignore_duplicates: false,
-        sample_count: 5,
-        ..Default::default()
+fn test_ignore_duplicates_decides_whether_a_repeated_plan_is_kept() {
+    let (program, _) = parse_degree_auto(
+        r"
+degree:
+  name: Two pools with the same courses
+  degree_type: BS
+  system_type: semester
+requirements:
+  first: { type: select, category: major, count: 1, from: { courses: [CS1, CS2, CS3] } }
+  second: { type: select, category: major, count: 1, from: { courses: [CS1, CS2, CS3] } }
+courses:
+  CS1: { name: One, prefix: CS, number: '1', credit_hours: 3 }
+  CS2: { name: Two, prefix: CS, number: '2', credit_hours: 3 }
+  CS3: { name: Three, prefix: CS, number: '3', credit_hours: 3 }
+",
+    )
+    .expect("parses");
+    let plans = |ignore_duplicates| {
+        let config = PlanGeneratorConfig {
+            ignore_duplicates,
+            ..Default::default()
+        };
+        let (plans, _) =
+            PlanGenerator::new(&program.requirements, &program.courses, config).generate_all();
+        let mut courses: Vec<_> = plans.iter().map(PlanVariant::fingerprint).collect();
+        courses.sort_unstable();
+        courses
     };
-
-    let generator = PlanGenerator::new(&program.requirements, &program.courses, config);
-    let plans: Vec<PlanVariant> = generator.generate().collect();
-
-    assert!(
-        !plans.is_empty(),
-        "the generator produced no plans to check for uniqueness"
-    );
-
-    // ignore_duplicates: false above means the generator must not emit the same course
-    // set twice, so fingerprints are expected to be distinct one-for-one.
-    let seen: std::collections::HashSet<_> = plans.iter().map(PlanVariant::fingerprint).collect();
-    assert_eq!(
-        seen.len(),
-        plans.len(),
-        "{} of {} generated plans share a fingerprint despite ignore_duplicates = false",
-        plans.len() - seen.len(),
-        plans.len()
-    );
+    let kept = plans(false);
+    let mut distinct = kept.clone();
+    distinct.dedup();
+    // Choosing CS1 then CS2 is the same plan as CS2 then CS1.
+    assert!(kept.len() > distinct.len(), "no plan repeated: {kept:?}");
+    assert_eq!(plans(true), distinct);
 }
 
 /// Test plan score comparison logic
