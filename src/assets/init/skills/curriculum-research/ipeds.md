@@ -76,7 +76,8 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   their own rows too, so leave it out of any sum. The answer lists what it adds up in
   `urm_groups`: Hispanic/Latino, Black or African American, American Indian/Alaska Native
   and Native Hawaiian/Pacific Islander. Definitions vary, so name them; the `urm_groups`
-  argument changes them, for example to add `two_or_more`.
+  argument changes them, for example to add `two_or_more`. Its ratio comes from the counts,
+  so for a tiny group it can differ slightly from the ratio in that group's own row.
 - **`small_n: true`** on that row means the field would have fewer than 10 of these
   graduates even at the school's rate (`small_n_cutoff` changes the 10). Give the counts,
   and draw no conclusion from the ratio.
@@ -96,8 +97,8 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   all of them. The same holds for `major_num` with `degree_id`.
 - **Race categories** are the IPEDS ones, including "Nonresident Alien" (international
   students, counted in no race group) and "Unknown Race/Ethnicity". Say which groups a
-  figure leaves out. Both count in every total, so a field with many international students
-  shows lower ratios for the others, `URM` included.
+  figure leaves out. Both count in every total, so a field with a larger share of
+  international students than its school shows lower ratios for the others, `URM` included.
 - **Small cells.** A school with 12 CS graduates can swing from 0 to 2.0 on one student.
   Put the counts beside every ratio. When ranking schools, set `min_completions`.
 - **Year.** The default is the latest year with data for the matched schools. Name the

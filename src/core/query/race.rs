@@ -107,7 +107,7 @@ impl Pooling {
         }
         if !unknown.is_empty() {
             return Err(format!(
-                "urm_groups does not know {}; it takes {}",
+                "no such URM group: {}. The groups are {}",
                 unknown.join(", "),
                 Race::ALL.map(Race::key).join(", ")
             ));
@@ -122,7 +122,10 @@ impl Pooling {
         };
         Ok(Self {
             groups,
-            small_n_cutoff: small_n_cutoff.unwrap_or(Self::SMALL_N_CUTOFF),
+            // Far above any field, and low enough to multiply by a count of graduates.
+            small_n_cutoff: small_n_cutoff
+                .unwrap_or(Self::SMALL_N_CUTOFF)
+                .clamp(0, i64::from(i32::MAX)),
         })
     }
 
@@ -151,7 +154,9 @@ mod tests {
                 (&default[..], 10)
             );
         }
-        assert_eq!(Pooling::of(None, Some(25)).unwrap().small_n_cutoff, 25);
+        for (asked, used) in [(25, 25), (-1, 0), (i64::MAX, i64::from(i32::MAX))] {
+            assert_eq!(Pooling::of(None, Some(asked)).unwrap().small_n_cutoff, used);
+        }
     }
 
     #[test]

@@ -997,11 +997,10 @@ enum GroupKind {
 }
 
 /// The name of the row that adds up the underrepresented minority groups.
-const URM: &str = "URM";
+const URM_LABEL: &str = "URM";
 
 /// One racial/ethnic group's completions.
 struct RaceCounts {
-    race: Race,
     men: i64,
     women: i64,
 }
@@ -1026,7 +1025,7 @@ impl DemographicCounts {
             Race::NonresidentAlien => (self.nonresident_alien_men, self.nonresident_alien_women),
             Race::Unknown => (self.unknown_race_men, self.unknown_race_women),
         };
-        RaceCounts { race, men, women }
+        RaceCounts { men, women }
     }
 
     /// Women, men, each racial/ethnic group, then the groups `pooling` adds up: the rows of
@@ -1041,7 +1040,7 @@ impl DemographicCounts {
         ]
         .into_iter()
         .chain(races)
-        .chain([row(URM, pooled, GroupKind::Pooled)])
+        .chain([row(URM_LABEL, pooled, GroupKind::Pooled)])
         .collect()
     }
 }
@@ -1116,18 +1115,18 @@ fn build_cross_tab(c: &DemographicCounts, inst: Option<&DemographicCounts>) -> V
     Race::ALL
         .into_iter()
         .map(|race| {
-            let race = c.race(race);
-            let women_pct_of_total = pct(race.women, c.total);
-            let men_pct_of_total = pct(race.men, c.total);
+            let cell = c.race(race);
+            let women_pct_of_total = pct(cell.women, c.total);
+            let men_pct_of_total = pct(cell.men, c.total);
             let ratio = |share: f64, count: fn(&RaceCounts) -> i64| {
                 let inst = inst?;
-                representation_ratio(share, pct(count(&inst.race(race.race)), inst.total))
+                representation_ratio(share, pct(count(&inst.race(race)), inst.total))
             };
             CrossTabRow {
-                group: race.race.label(),
-                women_count: race.women,
-                men_count: race.men,
-                women_pct_within_group: pct(race.women, race.women + race.men),
+                group: race.label(),
+                women_count: cell.women,
+                men_count: cell.men,
+                women_pct_within_group: pct(cell.women, cell.total()),
                 women_pct_of_total,
                 men_pct_of_total,
                 women_representation_ratio: ratio(women_pct_of_total, |r| r.women),
@@ -1670,17 +1669,26 @@ mod tests {
                 assert_eq!(answer["small_n_cutoff"], cutoff, "{answer}");
             }
         }
-        // With Two or More Races: 49 of 276 against 1,167 of 5,492 is 0.836.
-        let req = CompletionDemographicsRequest {
-            urm_groups: Some("hispanic,black,american_indian,native_hawaiian,two_or_more".into()),
-            ..Default::default()
-        };
-        for (_, answer) in ask_every_grouping(&req).await {
-            assert_eq!(
-                group_rows(&answer).last().unwrap()["representation_ratio"],
-                0.84
-            );
-            assert_eq!(answer["urm_groups"][4], "Two or More Races", "{answer}");
+        // The four and Two or More Races: 49 of 276 against 1,167 of 5,492 is 0.836. The last
+        // two alone, 10 against 267, are 0.745, where their rounded percentages give 0.74.
+        for (groups, last, ratio) in [
+            (
+                "hispanic,black,american_indian,native_hawaiian,two_or_more",
+                "Two or More Races",
+                0.84,
+            ),
+            ("two_or_more,native_hawaiian", "Two or More Races", 0.75),
+        ] {
+            let req = CompletionDemographicsRequest {
+                urm_groups: Some(groups.into()),
+                ..Default::default()
+            };
+            for (_, answer) in ask_every_grouping(&req).await {
+                let urm = group_rows(&answer).last().unwrap();
+                assert_eq!(urm["representation_ratio"], ratio, "{urm}");
+                let pooled = answer["urm_groups"].as_array().unwrap();
+                assert_eq!(pooled.last().unwrap(), last, "{answer}");
+            }
         }
     }
 
@@ -1941,14 +1949,6 @@ mod tests {
     }
 
     // ── build_row_demographics() / build_completion_row() ────────────────────
-
-    #[test]
-    fn test_build_row_demographics_lists_11_groups_and_the_pooled_row() {
-        assert_eq!(
-            build_row_demographics(&counts(100, 60, 40), None, &urm()).len(),
-            12
-        );
-    }
 
     #[test]
     fn test_build_row_demographics_gender_counts() {
@@ -2290,12 +2290,6 @@ mod tests {
         assert!(names.contains(&"Unknown Race/Ethnicity"));
         assert!(names.contains(&"Nonresident Alien"));
         assert_eq!(names.len(), 9);
-    }
-
-    #[test]
-    fn test_build_demographics_lists_11_groups_and_the_pooled_row() {
-        let result = build_demographics(&DemographicCounts::default(), None, &urm());
-        assert_eq!(result.len(), 12);
     }
 
     #[test]

@@ -56,13 +56,13 @@ fn render_table(value: &serde_json::Value) -> String {
             if !nested.is_empty() {
                 let _ = write!(out, "\n{NESTED_NOTE}{}", nested.join(", "));
             }
-            // Scalar siblings of the row array carry the context that makes a count
-            // meaningful ("year": 2025, "truncated": true) and would otherwise be lost.
+            // Scalar siblings of the row array, and lists of them, carry the context that
+            // makes a count meaningful ("year": 2025, "urm_groups": [..]) and would
+            // otherwise be lost.
             if let Some(obj) = value.as_object() {
                 let notes: Vec<String> = obj
                     .iter()
-                    .filter(|(_, v)| !v.is_array() && !v.is_object())
-                    .map(|(k, v)| format!("{k}: {}", scalar(v)))
+                    .filter_map(|(k, v)| Some(format!("{k}: {}", footer_value(v)?)))
                     .collect();
                 if !notes.is_empty() {
                     let _ = write!(out, "\n{}", notes.join("  |  "));
@@ -77,13 +77,23 @@ fn render_table(value: &serde_json::Value) -> String {
     }
 }
 
+/// A value short enough for the line under a table: a scalar, or a list of nothing else.
+fn footer_value(value: &serde_json::Value) -> Option<String> {
+    let is_nested = |v: &serde_json::Value| v.is_array() || v.is_object();
+    match value.as_array() {
+        Some(items) if items.is_empty() || items.iter().any(is_nested) => None,
+        Some(items) => Some(items.iter().map(scalar).collect::<Vec<_>>().join(", ")),
+        None => (!is_nested(value)).then(|| scalar(value)),
+    }
+}
+
 /// Tie-break for a response carrying more than one array, in priority order.
 ///
-/// `demographics` and `rows` win over their sibling `cross_tab`, which is the race x
+/// `demographics`, `rows` and `schools` win over their sibling `cross_tab`, which is the race x
 /// gender expansion of the same figures rather than a second subject — `cross_tab` is
 /// excluded by not appearing here at all. `runs` is defensive: `metrics` currently
 /// returns a single array and so takes the sole-array branch instead.
-const SUBJECT_KEYS: [&str; 3] = ["demographics", "rows", "runs"];
+const SUBJECT_KEYS: [&str; 4] = ["demographics", "rows", "schools", "runs"];
 
 /// The array of rows in a response.
 ///
@@ -282,6 +292,28 @@ mod tests {
         assert!(out.contains("A University"), "row missing: {out}");
         // The scalar sibling is the context for the rows and must survive.
         assert!(out.contains("count: 2"), "count note missing: {out}");
+    }
+
+    #[test]
+    fn a_list_beside_the_rows_goes_under_the_table_and_does_not_stop_it() {
+        // The shape of `db query demographics --group-by school`.
+        let text = json!({
+            "count": 1,
+            "schools": [{"unitid": 1, "name": "A University", "total_completions": 9}],
+            "urm_groups": ["Hispanic/Latino", "Black or African American"],
+            "nothing": [],
+        })
+        .to_string();
+        let out = render(&text, OutputFormat::Table);
+        assert!(out.starts_with("unitid"), "not a table: {out}");
+        assert!(
+            out.contains("urm_groups: Hispanic/Latino, Black or African American"),
+            "the list is lost: {out}"
+        );
+        assert!(
+            !out.contains("nothing"),
+            "an empty list says nothing: {out}"
+        );
     }
 
     #[test]

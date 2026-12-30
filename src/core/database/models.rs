@@ -206,7 +206,8 @@ pub struct DemographicRepresentation {
     pub baseline_total: Option<i64>,
     /// This group's share of the baseline, as a percentage.
     pub baseline_pct: Option<f64>,
-    /// Representation ratio: `completion_pct` / `baseline_pct` (1.0 = proportional)
+    /// Representation ratio: `completion_pct` / `baseline_pct` (1.0 = proportional). A pooled
+    /// row takes it from the counts instead, which is a little more exact.
     pub representation_ratio: Option<f64>,
     /// Women and men rows only: 50 times the group's share of the field over its share of the
     /// baseline, from the counts. 50 means the two shares are equal, less means the group is

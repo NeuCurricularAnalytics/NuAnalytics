@@ -195,12 +195,13 @@ Women and men rows add `normalized_pct`, 50 times the ratio computed from the co
 means the group's share of the field equals its share of all graduates. It is an index, not
 a share, and not the same as reweighting the school to half women.
 
-The last row, `URM`, pools the underrepresented minority groups: their graduates added up on
-both sides, then one ratio, since averaging the groups' own ratios gives a group of nine the
-weight of a group of 784. `--urm-groups` picks the groups and the answer lists them. The row
-is marked `pooled` because its graduates are in their own rows too, and `small_n` when the
-field would have fewer than `--small-n-cutoff` of them (10) at the school's rate. Graduates
-who are nonresident or of unknown race count in every total.
+Each list of groups ends with a `URM` row, which pools the underrepresented minority
+groups: their graduates added up on both sides, then one ratio, since averaging the groups'
+own ratios gives a group of nine the weight of a group of 784. `--urm-groups` picks the
+groups and the answer lists them. The row is marked `pooled` because its graduates are in
+their own rows too, and `small_n` when the field would have fewer than `--small-n-cutoff`
+of them (10) at the school's rate. Graduates who are nonresident or of unknown race count
+in every total.
 
 `--group-by` picks what a row is — one aggregate (`total`), one institution (`school`), or
 one CIP code at one school (`cip`) — and each is one SQL query

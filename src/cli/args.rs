@@ -1055,13 +1055,13 @@ pub struct DemographicsArgs {
     /// count both, where a double major counts under each of its CIPs.
     #[arg(long = "major-num", value_name = "N", value_parser = clap::value_parser!(i32).range(1..=2))]
     pub major_num: Option<i32>,
-    /// Groups the pooled `URM` row adds up, comma-separated. Default
-    /// `hispanic,black,american_indian,native_hawaiian`; it also takes `two_or_more`, `asian`,
-    /// `white`, `nonresident_alien` and `unknown_race`.
+    /// Race groups counted as underrepresented minorities, which the `URM` row adds up.
+    /// Comma-separated; default `hispanic,black,american_indian,native_hawaiian`. Also takes
+    /// `two_or_more`, `asian`, `white`, `nonresident_alien` and `unknown_race`.
     #[arg(long = "urm-groups", value_name = "LIST")]
     pub urm_groups: Option<String>,
     /// Mark the `URM` row `small_n` when the field would have fewer URM graduates than this
-    /// at the school's rate (default 10).
+    /// even if their share matched the school's (default 10). 0 turns the mark off.
     #[arg(long = "small-n-cutoff", value_name = "N")]
     pub small_n_cutoff: Option<i64>,
     /// Two-letter state code. Refused with `--group-by cip`, which is one school.
@@ -1212,9 +1212,9 @@ pub enum QuerySubcommand {
     /// the counts and so more exact than the rounded ratio beside it. 50 means the group's
     /// share here equals its share of all graduates. The two need not add to 100.
     ///
-    /// The last row, `URM`, adds up the underrepresented minority groups (`--urm-groups`)
-    /// and compares them as one, which averaging their ratios would not do. Its graduates are
-    /// also in their own rows, so leave it out of a sum.
+    /// Each list of groups ends with a `URM` row. It adds up the underrepresented minority
+    /// groups (`--urm-groups`) and compares them as one, which averaging their ratios would
+    /// not do. Its graduates are also in their own rows, so leave it out of a sum.
     ///
     /// `--group-by` picks what a row is: `total` gives one row per race/gender group
     /// aggregated over everything matched, `school` one row per institution, and `cip`
