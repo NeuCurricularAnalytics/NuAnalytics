@@ -1212,6 +1212,9 @@ pub enum QuerySubcommand {
     /// the counts and so more exact than the rounded ratio beside it. 50 means the group's
     /// share here equals its share of all graduates. The two need not add to 100.
     ///
+    /// `uptake_pct` is the percentage of the group's graduates who took this field, which
+    /// shows growth that shares hide. `uptake_ratio_men_women` is men's over women's.
+    ///
     /// Each list of groups ends with a `URM` row. It adds up the underrepresented minority
     /// groups (`--urm-groups`) and compares them as one, which averaging their ratios would
     /// not do. Its graduates are also in their own rows, so leave it out of a sum.

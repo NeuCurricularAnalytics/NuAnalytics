@@ -1,4 +1,4 @@
-//! How a group's share of a field compares with its share of the school, from raw counts.
+//! How a group's place in a field compares with its place in the school, from raw counts.
 //!
 //! The demographics answers round their percentages to two decimals and their ratios are
 //! built on those. A figure that multiplies such a ratio multiplies its rounding too: 0.29
@@ -42,6 +42,25 @@ impl GroupCounts {
     /// The parity as a representation ratio, 1.0 when the two shares are equal.
     pub(super) fn representation_ratio(self) -> Option<f64> {
         self.parity().map(round2)
+    }
+
+    /// Uptake: the percentage of the group's graduates who took the field. `None` when the
+    /// school graduated none of the group.
+    pub(super) fn uptake_pct(self) -> Option<f64> {
+        (self.group_in_school != 0)
+            .then(|| round2(100.0 * share(self.group_in_field, self.group_in_school)))
+    }
+
+    /// This group's uptake over `other`'s, from the counts. `None` when either school count
+    /// is 0 or nobody of `other` took the field.
+    pub(super) fn uptake_over(self, other: Self) -> Option<f64> {
+        if self.group_in_school == 0 || other.group_in_field == 0 {
+            return None;
+        }
+        Some(round2(share(
+            self.group_in_field * other.group_in_school,
+            self.group_in_school * other.group_in_field,
+        )))
     }
 
     /// Whether the field would have fewer than `cutoff` of the group's graduates if it had
@@ -147,6 +166,70 @@ mod tests {
             ),
         ] {
             assert_eq!(group.representation_ratio(), expected, "{name}");
+        }
+    }
+
+    /// IPEDS bachelor's first majors, CIP 11.0101 and 11.0701.
+    #[test]
+    fn uptake_is_the_part_of_the_group_that_chose_the_field() {
+        for (name, group, expected) in [
+            (
+                "Colorado State 2025, women",
+                counts(44, 276, 3069, 5492),
+                Some(1.43),
+            ),
+            (
+                "Colorado State 2025, men",
+                counts(232, 276, 2423, 5492),
+                Some(9.57),
+            ),
+            (
+                "United States 2022, women",
+                counts(13_923, 65_915, 1_192_798, 2_036_336),
+                Some(1.17),
+            ),
+            (
+                "United States 2022, men",
+                counts(51_992, 65_915, 843_538, 2_036_336),
+                Some(6.16),
+            ),
+            (
+                "United States 2025, women",
+                counts(19_303, 83_867, 1_187_706, 2_041_806),
+                Some(1.63),
+            ),
+            (
+                "United States 2025, men",
+                counts(64_564, 83_867, 854_100, 2_041_806),
+                Some(7.56),
+            ),
+            ("none in the field", counts(0, 6, 50, 100), Some(0.0)),
+            ("an empty field", counts(0, 0, 50, 100), Some(0.0)),
+            (
+                "none of the group at the school",
+                counts(0, 6, 0, 100),
+                None,
+            ),
+        ] {
+            assert_eq!(group.uptake_pct(), expected, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_uptake_ratio_is_mens_over_womens_from_the_counts() {
+        let women = counts(44, 276, 3069, 5492);
+        let men = counts(232, 276, 2423, 5492);
+        // From the rounded rates it would be 9.57 / 1.43 = 6.69.
+        assert_eq!(men.uptake_over(women), Some(6.68));
+        assert_eq!(women.uptake_over(men), Some(0.15));
+        let no_men = counts(0, 276, 2423, 5492);
+        assert_eq!(no_men.uptake_over(women), Some(0.0));
+        for (name, men, women) in [
+            ("no women in the field", men, counts(0, 276, 3069, 5492)),
+            ("no women at the school", men, counts(0, 276, 0, 5492)),
+            ("no men at the school", counts(0, 276, 0, 5492), women),
+        ] {
+            assert_eq!(men.uptake_over(women), None, "{name}");
         }
     }
 

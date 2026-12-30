@@ -195,6 +195,11 @@ Women and men rows add `normalized_pct`, 50 times the ratio computed from the co
 means the group's share of the field equals its share of all graduates. It is an index, not
 a share, and not the same as reweighting the school to half women.
 
+Every row has `uptake_pct`, the percentage of the group's graduates who took the field
+(`completions` over `baseline_completions`), and each list of groups one
+`uptake_ratio_men_women`, computed from the counts and null when no women took the field.
+With both majors in the baseline every rate is lower, so compare rates under `--major-num 1`.
+
 Each list of groups ends with a `URM` row, which pools the underrepresented minority
 groups: their graduates added up on both sides, then one ratio, since averaging the groups'
 own ratios gives a group of nine the weight of a group of 784. `--urm-groups` picks the

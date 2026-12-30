@@ -209,6 +209,11 @@ pub struct DemographicRepresentation {
     /// Representation ratio: `completion_pct` / `baseline_pct` (1.0 = proportional). A pooled
     /// row takes it from the counts instead, which is a little more exact.
     pub representation_ratio: Option<f64>,
+    /// Uptake: `completions` as a percentage of `baseline_completions`, the part of the
+    /// group's graduates who took this field. `None` without a baseline, or when the baseline
+    /// has none of the group.
+    #[serde(default)]
+    pub uptake_pct: Option<f64>,
     /// Women and men rows only: 50 times the group's share of the field over its share of the
     /// baseline, from the counts. 50 means the two shares are equal, less means the group is
     /// underrepresented in the field. Left out without a baseline, when the field has no

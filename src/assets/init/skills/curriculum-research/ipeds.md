@@ -69,7 +69,15 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   index, not a share: the women and men values need not add to 100, and it passes 100 when
   the ratio passes 2. It is 50 times the ratio, from the counts, so it can differ slightly
   from 50 times the rounded `representation_ratio`. Reweighting a school to exactly half
-  women is a different calculation, with a slightly different answer.
+  women is a different calculation, with a slightly different answer: women's uptake over
+  the sum of women's and men's (next).
+- **`uptake_pct`**, on every row, is the percentage of the group's graduates who took this
+  field: 1.4 for women means 1.4% of the women who graduated. The ratios say who is in the
+  field; uptake says how often a group chooses it. When a field grows for everyone, shares
+  can stand still while uptake rises, so use uptake for change over years.
+  `uptake_ratio_men_women` is men's uptake over women's, given once for each list of
+  groups, and null when no women took the field. Pass `major_num=1`: second majors in the
+  baseline lower every rate.
 - **The `URM` row** is last and marked `pooled: true`. It adds up the underrepresented
   minority groups and compares them as one. Use it instead of averaging their ratios: two
   groups with a handful of graduates would weigh as much as the rest. Its graduates are in
