@@ -267,7 +267,7 @@ pub fn fill_requirement_ids<S: std::hash::BuildHasher>(
 ) -> Vec<String> {
     let mut ids: Vec<String> = requirements
         .iter()
-        .filter(|(_, req)| req.fills_to_total == Some(true))
+        .filter(|(_, req)| req.is_fill())
         .map(|(id, _)| id.clone())
         .collect();
     ids.sort();

@@ -37,6 +37,11 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   `seed_used` reproduces the sample; pass it back as `random_seed`.
 - `selected_plans` holds the shortest and longest plans plus random samples, each with a
   term-by-term schedule.
+- **`document_metrics`** come from the requirements, not the plans, so no sample or cap
+  changes them. `elective_share` is the part of the degree's credits a student chooses from
+  a list of at least five options (`pool_credits`) or an open slot (`open_credits`). A
+  smaller choice, such as "MATH 156 or 160", is not elective. The value depends on how the
+  degree was written down, so compare degrees that were written the same way.
 - **Placeholders:** `FE01`, `ELEC001` and similar courses stand in for electives no
   specific course was chosen for. They are not real courses; say so when one shows up
   in a schedule.

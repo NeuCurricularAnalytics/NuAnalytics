@@ -238,7 +238,9 @@ through `report::markup` (`escape_html`, `script_json`); in a planner or plan CS
 **One matcher reads course patterns** (`src/core/degree/course_pattern.rs`), for the resolver,
 validation and trim. They still differ on a bare number, on purpose: `CS:3000` is the whole
 thousand in analysis and one course in the other two (`ExactNumber`), because changing
-analysis would move stored results.
+analysis would move stored results. The document metrics also read the prefix and number a
+course states (`StatedCourse`), which the other three do not, for the same reason: keys
+such as `METCS422` for `CS 422` are missed by a `CS:` pattern in 16 corpus degrees.
 
 **`"{[A, B], C}"` is expanded at parse time** (`src/core/degree/group_choice.rs`, called
 beside `resolve_prerequisites` in both parsers) into the `one_of` it means, so nothing
@@ -269,6 +271,14 @@ an `AnalysisConfig` option instead. `planner` is a different level of analysis a
 out. `docs/clean-up-analysis-todo.md` has what is left (steps 5 and 6) and one known gap
 deliberately not fixed in the merge: the scheduler never sees a degree's
 `strict_corequisites`.
+
+**Document metrics read the degree, not its plans** (`src/core/degree/document_metrics/`):
+elective share and the figures that build on it. Every surface calls `DocumentMetrics::of` on
+the program it already has, so a stored run needs nothing stored; the report JSON carries
+them in `analysis.metrics` so that an import keeps them. They count a pool's options as
+written (`pool.rs`), not as the resolver enumerates it: it caps, reorders, and does not read
+`groups_required`, `per_group` or a pattern in `exclude`. The issues' rules were checked on
+the whole corpus against a separate program, so check a change to them the same way.
 
 **An OR between AND groups is resolved per plan, by branch** (2026-10-01; section 6 of
 that document). `(MATH124 & MATH126) | MATH127` is not "any one of three": the parser

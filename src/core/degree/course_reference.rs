@@ -8,7 +8,7 @@
 use crate::core::models::degree::Requirement;
 
 /// Represents different types of course references in degree requirements
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum CourseReference {
     /// A single course (e.g., "CS314")
     Single(String),

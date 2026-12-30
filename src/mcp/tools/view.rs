@@ -278,15 +278,21 @@ mod tests {
                 "{name}: the page `db report` renders"
             );
 
+            let options = analyze::AnalyzeOptions {
+                include_per_course_metrics: true,
+                elective_min_options: Some(2),
+                ..Default::default()
+            };
             let (fa, sa) = (
-                json(&analyze::view_json(&f, true, false)),
-                json(&analyze::view_json(&s, true, false)),
+                json(&analyze::view_json(&f, &options)),
+                json(&analyze::view_json(&s, &options)),
             );
             for key in [
                 "complexity",
                 "longest_delay",
                 "total_credits",
                 "avg_chain_length",
+                "document_metrics",
                 "selected_plans",
                 "per_course_metrics",
                 "plans_analyzed",
@@ -297,6 +303,7 @@ mod tests {
             ] {
                 assert_eq!(fa[key], sa[key], "{name}: analyze_degree {key}");
             }
+            assert_eq!(sa["document_metrics"]["elective_min_options"], 2, "{name}");
             assert_eq!(sa["population_size"], sa["plans_analyzed"], "{name}");
             assert!(sa["recommended_max_plans"].is_null(), "{name}");
             assert!(

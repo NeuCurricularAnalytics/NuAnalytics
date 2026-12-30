@@ -89,3 +89,7 @@ ignore_duplicates = true
 #   sequential | shuffled | stratified (stratified is not yet implemented and
 #   currently behaves as shuffled)
 sampling_strategy = "shuffled"
+
+# How many options a pool needs before its credits count as elective in the
+# document metrics. A choice from fewer is an either/or, such as "MATH 156 or 160".
+elective_min_options = 5

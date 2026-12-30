@@ -28,6 +28,7 @@ pub mod choice_space;
 mod course_pattern;
 pub mod course_reference;
 mod credit_choices;
+pub mod document_metrics;
 pub mod fill_electives;
 pub mod gen_ed_tracker;
 pub mod group_choice;

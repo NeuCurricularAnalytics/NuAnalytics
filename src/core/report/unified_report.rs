@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
+use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::degree::json_parser::to_unified_value;
 use crate::core::models::DegreeProgram;
 use crate::core::report::plan_export::sanitize_filename;
@@ -58,7 +59,8 @@ struct SelectedPlanReport {
 
 /// Build the unified report `Value` for a single analyzed degree.
 ///
-/// `sample_type` is the human-readable sampling strategy (e.g. "shuffled").
+/// `sample_type` is the human-readable sampling strategy (e.g. "shuffled"). `document` is
+/// what the degree's own requirements say, apart from any plan.
 ///
 /// # Errors
 /// Returns an error if the program cannot be serialized.
@@ -68,6 +70,7 @@ pub fn build_degree_report(
     selected: &crate::core::degree::SelectedPlans,
     sample_type: &str,
     params: &RunParameters<'_>,
+    document: &DocumentMetrics,
 ) -> Result<Value, Box<dyn Error>> {
     // Start from the unified program (degree, requirements, courses w/ prereqs).
     let mut value = to_unified_value(program).map_err(|e| Box::<dyn Error>::from(e.to_string()))?;
@@ -149,6 +152,9 @@ pub fn build_degree_report(
                     // is that path. Measured across all 13 fixtures: min was 1.0 in
                     // every one, and max equalled `delay.max` in 13 of 13.
                     "avg_chain_length": degree_stats.avg_chain_length,
+                    // Read from the degree itself rather than its plans. In this block
+                    // because `db import` stores it whole.
+                    "document_metrics": document,
                 }
             }),
         );
@@ -195,9 +201,10 @@ pub fn export_degree_report_json(
     selected: &crate::core::degree::SelectedPlans,
     sample_type: &str,
     params: &RunParameters<'_>,
+    document: &DocumentMetrics,
     out_dir: &Path,
 ) -> Result<PathBuf, Box<dyn Error>> {
-    let value = build_degree_report(program, aggregator, selected, sample_type, params)?;
+    let value = build_degree_report(program, aggregator, selected, sample_type, params, document)?;
     let path = out_dir.join(format!(
         "{}_report.json",
         sanitize_filename(&program.degree.degree_id())
@@ -416,6 +423,26 @@ mod tests {
     }
 
     #[test]
+    fn the_report_carries_the_document_metrics_where_import_stores_them() {
+        let program = sample_program();
+        let value = build_degree_report(
+            &program,
+            &aggregator_with_two_plans(),
+            &no_plans(),
+            "shuffled",
+            &run_parameters(),
+            &DocumentMetrics::of(&program, 7),
+        )
+        .expect("builds");
+        let stored = &value["analysis"]["metrics"]["document_metrics"];
+        assert_eq!(stored["elective_min_options"], 7, "{stored}");
+        assert_eq!(
+            stored["stated_credits"],
+            serde_json::json!(program.degree.total_credits)
+        );
+    }
+
+    #[test]
     fn the_written_report_keeps_the_provenance_blocks() {
         // `report_value_to_pretty`'s struct is the report's field list, and `db import`
         // reads this file — a key missing there can never reach the database. Nothing
@@ -431,6 +458,7 @@ mod tests {
             &no_plans(),
             "shuffled",
             &run_parameters(),
+            &DocumentMetrics::of(&program, 7),
         )
         .expect("report builds");
         let written: Value =
@@ -456,6 +484,7 @@ mod tests {
             &no_plans(),
             "shuffled",
             &run_parameters(),
+            &DocumentMetrics::of(&sample_program(), 7),
         )
         .expect("report builds");
         let out = report_value_to_pretty(&value).expect("serializes");
@@ -512,6 +541,7 @@ mod tests {
             &no_plans(),
             "shuffled",
             &run_parameters(),
+            &DocumentMetrics::of(&sample_program(), 7),
         )
         .unwrap();
         write_degree_report(&value, &path).unwrap();

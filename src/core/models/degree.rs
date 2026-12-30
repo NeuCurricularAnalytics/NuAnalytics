@@ -323,6 +323,15 @@ fn default_degree_type() -> String {
     "BS".to_string()
 }
 
+impl Requirement {
+    /// Whether the block is there only to bring the degree to its total. The document says
+    /// so ([`Self::fills_to_total`]); nothing is read from its name.
+    #[must_use]
+    pub fn is_fill(&self) -> bool {
+        self.fills_to_total == Some(true)
+    }
+}
+
 impl Degree {
     /// Create a new degree with basic fields (for CSV loading)
     ///

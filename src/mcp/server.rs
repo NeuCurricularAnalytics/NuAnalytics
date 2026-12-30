@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::core::config::DatabaseConfig;
+use crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS;
 use crate::mcp::tools::{
     analyze, audit, convert, course_detail, match_courses, plan_graph, reference, report, samples,
     shared, trim, validate, AnalyzeDegreeRequest, AuditDegreeRequest, ConvertDegreeRequest,
@@ -204,56 +205,41 @@ impl NuAnalyticsMcpServer {
 
     /// Analyze a degree program YAML
     #[tool(
-        description = "A degree's plan metrics: complexity, delay and credits as five-number summaries, plus curated selected_plans (shortest, longest, random samples). A stored program is read from its stored run (variant, default full) and nothing is enumerated; any other source, or fresh=true, enumerates plans afresh, bounded by max_plans and analysis_timeout_seconds. is_full_population says whether every plan was seen, and tool_followups suggest a stable cutoff for large degrees.",
+        description = "A degree's plan metrics: complexity, delay and credits as five-number summaries, plus selected_plans (shortest, longest, random samples). A stored program is read from its stored run (variant, default full); any other source, or fresh=true, enumerates plans afresh, bounded by max_plans and analysis_timeout_seconds. is_full_population says whether every plan was seen; tool_followups suggest a stable cutoff. document_metrics (elective_share, …) come from the requirements, not the plans.",
         annotations(read_only_hint = true)
     )]
     fn analyze_degree(&self, Parameters(req): Parameters<AnalyzeDegreeRequest>) -> String {
         let include_courses = req
             .include_courses
             .map(|s| crate::core::json::parse_comma_list(&s));
-        let include_per_course_metrics = req.include_per_course_metrics.unwrap_or(false);
-        let include_placeholder_metrics = req.include_placeholder_metrics.unwrap_or(false);
-        let random_seed = req.random_seed;
-        let analysis_timeout_seconds = req.analysis_timeout_seconds;
-        let max_plans = req.max_plans;
-        let target_course = req.target_course;
+        let options = analyze::AnalyzeOptions {
+            max_plans: req.max_plans,
+            include_courses: include_courses.as_deref(),
+            include_per_course_metrics: req.include_per_course_metrics.unwrap_or(false),
+            include_placeholder_metrics: req.include_placeholder_metrics.unwrap_or(false),
+            random_seed: req.random_seed,
+            analysis_timeout_seconds: req.analysis_timeout_seconds,
+            target_course: req.target_course.as_deref(),
+            elective_min_options: req.elective_min_options,
+        };
         let generation = [
-            ("max_plans", max_plans.is_some()),
-            ("include_courses", include_courses.is_some()),
-            ("random_seed", random_seed.is_some()),
+            ("max_plans", options.max_plans.is_some()),
+            ("include_courses", options.include_courses.is_some()),
+            ("random_seed", options.random_seed.is_some()),
             (
                 "analysis_timeout_seconds",
-                analysis_timeout_seconds.is_some(),
+                options.analysis_timeout_seconds.is_some(),
             ),
             // Never stored: where one course lands is computed during enumeration.
-            ("target_course", target_course.is_some()),
+            ("target_course", options.target_course.is_some()),
         ];
         self.run_analysis_tool(
             "analyze_degree",
             req.source,
             &req.run,
             &generation,
-            |view| {
-                analyze::view_json(
-                    view,
-                    include_per_course_metrics,
-                    include_placeholder_metrics,
-                )
-            },
-            move |yaml, _| {
-                analyze::execute_json(
-                    yaml,
-                    &analyze::AnalyzeOptions {
-                        max_plans,
-                        include_courses: include_courses.as_deref(),
-                        include_per_course_metrics,
-                        include_placeholder_metrics,
-                        random_seed,
-                        analysis_timeout_seconds,
-                        target_course: target_course.as_deref(),
-                    },
-                )
-            },
+            |view| analyze::view_json(view, &options),
+            |yaml, _| analyze::execute_json(yaml, &options),
         )
     }
 
@@ -505,7 +491,7 @@ impl NuAnalyticsMcpServer {
 
     /// Compare degrees side by side
     #[tool(
-        description = "Compare degrees side by side: each source is {label?, degree | content | path}. By default a stored program's metrics are its newest stored run of variant and any other source's are enumerated afresh; each entry's metrics_from says which. metrics=\"fresh\" enumerates every degree afresh, \"stored\" reads stored runs only, \"none\" gives identity only. The degrees themselves are not echoed back.",
+        description = "Compare degrees side by side: each source is {label?, degree | content | path}. By default a stored program's metrics are its newest stored run of variant and any other source's are enumerated afresh; each entry's metrics_from says which. metrics=\"fresh\" enumerates every degree afresh, \"stored\" reads stored runs only, \"none\" gives neither. Every entry has document_metrics, such as elective_share, from its requirements.",
         annotations(read_only_hint = true)
     )]
     fn compare_degrees(&self, Parameters(req): Parameters<CompareDegreesRequest>) -> String {
@@ -530,8 +516,11 @@ impl NuAnalyticsMcpServer {
                 .unwrap_or_else(|| crate::core::database::variants::FULL.to_string()),
         );
         let (mode, max_plans) = (req.metrics, req.max_plans);
+        let elective_min_options = req
+            .elective_min_options
+            .unwrap_or(DEFAULT_ELECTIVE_MIN_OPTIONS);
         guard_panics("compare_degrees", || {
-            compare::compare_json(loaded, mode, max_plans, &stored)
+            compare::compare_json(loaded, mode, max_plans, elective_min_options, &stored)
         })
     }
 

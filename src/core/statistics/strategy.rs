@@ -24,6 +24,20 @@ pub trait CalculationStrategy: Send + Sync + fmt::Debug {
     fn name(&self) -> &'static str;
 }
 
+/// The middle value when sorted, or the mean of the middle two. `None` for no values.
+#[must_use]
+pub fn median(values: &[f64]) -> Option<f64> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let middle = sorted.len() / 2;
+    let upper = *sorted.get(middle)?;
+    Some(if sorted.len().is_multiple_of(2) {
+        f64::midpoint(sorted[middle - 1], upper)
+    } else {
+        upper
+    })
+}
+
 /// Median calculation strategy (default)
 ///
 /// Returns the middle value when sorted. For even-length collections,
@@ -33,19 +47,7 @@ pub struct MedianStrategy;
 
 impl CalculationStrategy for MedianStrategy {
     fn aggregate(&self, values: &[f64]) -> f64 {
-        if values.is_empty() {
-            return 0.0;
-        }
-
-        let mut sorted: Vec<f64> = values.to_vec();
-        sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-
-        let len = sorted.len();
-        if len.is_multiple_of(2) {
-            f64::midpoint(sorted[len / 2 - 1], sorted[len / 2])
-        } else {
-            sorted[len / 2]
-        }
+        median(values).unwrap_or(0.0)
     }
 
     fn name(&self) -> &'static str {
