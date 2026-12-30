@@ -2011,6 +2011,7 @@ fn demographics_request(
         cip_prefix: args.cip.clone(),
         cip_codes: args.cip_codes.clone(),
         award_level: args.award_level,
+        major_num: args.major_num,
         year: args.year,
         // `--raw` is the opt-out: both figures is the useful default, and the ratios are
         // what make counts comparable across schools of different sizes.
@@ -2472,6 +2473,7 @@ mod tests {
             cip_codes: None,
             year: None,
             award_level: None,
+            major_num: None,
             state: None,
             control: None,
             carnegie_class: None,
@@ -2638,7 +2640,7 @@ mod tests {
         let mut a = demo_args(DemographicsGrouping::School);
         (a.hbcu, a.tribal, a.raw) = (true, true, true);
         (a.school, a.limit, a.control, a.carnegie_class) = (Some(1), Some(3), Some(1), Some(15));
-        (a.year, a.award_level) = (Some(2024), Some(5));
+        (a.year, a.award_level, a.major_num) = (Some(2024), Some(5), Some(2));
         a.state = Some("MA".into());
         a.cip = Some("11.".into());
         a.cip_codes = Some("11.0701".into());
@@ -2655,9 +2657,18 @@ mod tests {
                 r.control,
                 r.carnegie_class,
                 r.year,
-                r.award_level
+                r.award_level,
+                r.major_num
             ),
-            (Some(1), Some(3), Some(1), Some(15), Some(2024), Some(5))
+            (
+                Some(1),
+                Some(3),
+                Some(1),
+                Some(15),
+                Some(2024),
+                Some(5),
+                Some(2)
+            )
         );
         assert_eq!(
             (

@@ -6,6 +6,19 @@ project uses semantic versioning.
 
 ## [Unreleased]
 
+### Changed — representation ratios with `major_num`
+- `get_completion_demographics` now applies `major_num` to the baseline too. The baseline
+  always counted first and second majors, so with `major_num=1` a ratio compared first majors
+  with both. `representation_ratio`, `baseline_pct`, `baseline_completions`, `baseline_total`
+  and the ratios in `cross_tab` change for calls that pass `major_num`. For most schools the
+  ratios barely move. The counts move more where many students take a second major.
+- An answer with results names the majors its baseline counts in `baseline_majors`: `first`,
+  `second` or `both`, or null when no baseline was asked for.
+
+### Added
+- `db query demographics --major-num <1|2>` counts first or second majors only, as
+  `major_num` does over MCP.
+
 ### Fixed
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
 

@@ -70,7 +70,13 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   enrollment data.
 - **`major_num`:** 1 is a graduate's first major and 2 the second. The default counts
   both, so a CS–math double major appears under both CIPs. Totals across CIPs then
-  exceed the number of people. Use `major_num=1` for one count per graduate.
+  exceed the number of people. Use `major_num=1` for one count per graduate. The baseline
+  counts the same majors, and `baseline_majors` names them: `first`, `second` or `both`.
+  An answer that has ratios but no `baseline_majors` came from an older version, whose
+  baseline always counted both.
+- **With `group_by="cip"`, pass `award_level` and `major_num`.** Each row is one award
+  level and one major number. Leave either out, and the row is compared with a baseline of
+  all of them. The same holds for `major_num` with `degree_id`.
 - **Race categories** are the IPEDS ones, including "Nonresident Alien" (international
   students, counted in no race group) and "Unknown Race/Ethnicity". Say which groups a
   figure leaves out.
