@@ -23,7 +23,7 @@ engines live in `src/core/query/` so the CLI can call them without `mcp`; if `co
 imports `crate::mcp` again, only `--no-default-features --features database` catches it.
 
 **Degree fixtures are compiled in, so a missing one is a build error, not a test
-failure.** `tests/rs/degree_fixtures.rs` `include_str!`s 13 real degree builds from
+failure.** `tests/rs/degree_fixtures.rs` `include_str!`s 21 real degree builds from
 `tests/assets/degrees/`; renaming or deleting one takes out the whole `integration`
 target rather than failing a test. That directory's `Readme.md` records where each came
 from (a private corpus of converted degrees) and how to refresh one.

@@ -64,7 +64,7 @@ memory-limited cgroup (`systemd-run --user --scope -p MemoryMax=8G -- cargo buil
 - Unit tests sit in a `#[cfg(test)] mod tests` block in the file they test.
 - Integration tests are in `tests/rs/`, compiled as the one `integration` target through
   `tests/integration.rs`. `tests/config_tests.rs` is a separate target for configuration.
-- `tests/assets/degrees/` holds 13 real degrees that the integration tests compile in with
+- `tests/assets/degrees/` holds 21 real degrees that the integration tests compile in with
   `include_str!`, so a missing fixture is a build error. Its `Readme.md` says where each
   came from.
 

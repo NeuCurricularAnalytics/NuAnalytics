@@ -1,5 +1,7 @@
 //! Rust integration test modules
 
+/// What the eight Colorado State calculus-ready fixtures promise the tests that use them.
+pub mod calc_ready_fixtures;
 pub mod cli_degree;
 pub mod course_graph;
 pub mod course_syntax;

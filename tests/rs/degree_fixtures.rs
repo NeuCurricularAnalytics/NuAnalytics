@@ -46,10 +46,47 @@ pub const BELLEVUE: &str = include_str!(
     "../assets/degrees/bellevue-college-software-development-bas-artificial-intelligence-concentration.unified.json"
 );
 
+/// Colorado State's eight computer science concentrations, each as taken by a student who
+/// starts at calculus. One school and one catalog, so they can be compared with each other.
+pub const CSU_CALC_READY: [(&str, &str); 8] = [
+    (
+        "computer science",
+        include_str!("../assets/degrees/colorado-state-university-computer-science-calc-ready.unified.json"),
+    ),
+    (
+        "artificial intelligence",
+        include_str!("../assets/degrees/colorado-state-university-artificial-intelligence-machine-learning-calc-ready.unified.json"),
+    ),
+    (
+        "computing for creatives",
+        include_str!("../assets/degrees/colorado-state-university-computing-for-creatives-calc-ready.unified.json"),
+    ),
+    (
+        "computer science education",
+        include_str!("../assets/degrees/colorado-state-university-computer-science-education-calc-ready.unified.json"),
+    ),
+    (
+        "human-centered computing",
+        include_str!("../assets/degrees/colorado-state-university-human-centered-computing-calc-ready.unified.json"),
+    ),
+    (
+        "networks and security",
+        include_str!("../assets/degrees/colorado-state-university-networks-security-calc-ready.unified.json"),
+    ),
+    (
+        "software engineering",
+        include_str!("../assets/degrees/colorado-state-university-software-engineering-calc-ready.unified.json"),
+    ),
+    (
+        "computing systems",
+        include_str!("../assets/degrees/colorado-state-university-computing-systems-calc-ready.unified.json"),
+    ),
+];
+
 /// Analyze `degree_json` through the MCP's `analyze_degree`, asking where `course` lands.
 ///
-/// `label` identifies the degree in failure messages — without it a panic from one of the
-/// thirteen fixtures does not say which one.
+/// `label` identifies the degree in failure messages — without it a panic does not say which
+/// fixture it came from.
 #[cfg(feature = "mcp")]
 pub fn analyze_target(
     label: &str,

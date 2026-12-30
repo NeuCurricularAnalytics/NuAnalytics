@@ -39,6 +39,22 @@ Two that are easy to confuse:
   Metropolitan State University in Minnesota has no such course.
 - **WKU** is the BS in Computer Science, not the AI and analytics certificate.
 
+### Colorado State, starting at calculus
+
+Eight more files, `colorado-state-university-*-calc-ready.unified.json`: every computer science
+concentration in Colorado State's 2026-2027 catalog, as taken by a student who is placed into
+calculus and so skips precalculus. They come from one school and one catalog, so they can be
+compared with each other. The tests of the choice and credit metrics use them, against values
+worked out by a separate program.
+
+`degree`, `requirements` and `courses` are unchanged. The conversion notes were removed because
+they are private, and `tests/rs/calc_ready_fixtures.rs` fails if a refreshed copy brings them back.
+
+> [!NOTE]
+> The seed for sampling plans comes from the whole document, notes included. Without its notes a
+> degree is analyzed on a different sample of plans, so its averages differ a little from those of
+> the same degree with them.
+
 ## Refreshing a fixture
 
 Maintainers: copy the newer build over the file here and keep its name.
