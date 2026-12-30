@@ -18,6 +18,7 @@ pub mod institutions;
 pub mod lookup;
 pub mod metrics;
 pub mod program_demographics;
+mod race;
 pub mod report_source;
 mod representation;
 pub mod schema_doc;

@@ -68,7 +68,8 @@ exits 1.
 * `db query metrics`      — analysis runs for one program: `--degree` (program key or
   degree id), `--variant`, `--all`
 * `db query demographics` — IPEDS completions by race and gender: `--school`, `--cip`,
-  `--cip-codes`, `--year`, `--award-level`, `--major-num`, `--group-by`, `--raw`.
+  `--cip-codes`, `--year`, `--award-level`, `--major-num`, `--group-by`,
+  `--urm-groups`, `--small-n-cutoff`, `--raw`.
   `--degree <DEGREE_ID>` (with `--school`) answers for one program instead: each IPEDS year
   under the CIP it was filed under that year, marked `confirmed` or `guessed`
 * `db query cip`          — the CIP catalogue: `--search`, `--prefix`, `--limit`
@@ -188,11 +189,20 @@ analyzer versions. `--all` shows the history.
 group's share of *all completions* in the same year, award level and majors (`--major-num`,
 both when left out), across every CIP — summed from `completions` with the CIP 99
 grand-total rows left out; this database holds no enrolment data. The output names it
-`baseline_completions`, `baseline_total` and `baseline_pct` (`baseline_pct` alone in the
+`baseline_completions`, `baseline_total` and `baseline_pct` (without `baseline_total` in the
 `cip` rows).
 Women and men rows add `normalized_pct`, 50 times the ratio computed from the counts: 50
 means the group's share of the field equals its share of all graduates. It is an index, not
 a share, and not the same as reweighting the school to half women.
+
+Each list of groups ends with a `URM` row, which pools the underrepresented minority
+groups: their graduates added up on both sides, then one ratio, since averaging the groups'
+own ratios gives a group of nine the weight of a group of 784. `--urm-groups` picks the
+groups and the answer lists them. The row is marked `pooled` because its graduates are in
+their own rows too, and `small_n` when the field would have fewer than `--small-n-cutoff`
+of them (10) at the school's rate. Graduates who are nonresident or of unknown race count
+in every total.
+
 `--group-by` picks what a row is — one aggregate (`total`), one institution (`school`), or
 one CIP code at one school (`cip`) — and each is one SQL query
 (`src/core/query/catalog/completions_*.sql`). A filter the chosen grouping cannot honour —
