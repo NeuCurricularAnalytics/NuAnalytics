@@ -27,9 +27,9 @@ impl GroupCounts {
         Some(share(self.group_in_field, self.field) / share(self.group_in_school, self.school))
     }
 
-    /// Normalized percentage: 50 times the parity, so 50 means the field matches the
-    /// school. An index, not a share: it passes 100 when the parity passes 2, and the
-    /// values for women and men do not add to 100.
+    /// Normalized percentage: 50 times the parity, so 50 means the two shares are equal. An
+    /// index, not a share: it passes 100 when the parity passes 2, and the values for women
+    /// and men need not add to 100.
     pub(super) fn normalized_pct(self) -> Option<f64> {
         self.parity().map(|parity| round2(50.0 * parity))
     }
@@ -37,12 +37,12 @@ impl GroupCounts {
 
 /// `part` of `whole`, for counts of graduates, which are far below the 2^53 an `f64` holds.
 #[allow(clippy::cast_precision_loss)]
-fn share(part: i64, whole: i64) -> f64 {
+pub(super) fn share(part: i64, whole: i64) -> f64 {
     part as f64 / whole as f64
 }
 
 /// Two decimals, as every percentage and ratio of these answers is given.
-fn round2(value: f64) -> f64 {
+pub(super) fn round2(value: f64) -> f64 {
     (value * 100.0).round() / 100.0
 }
 

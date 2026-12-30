@@ -191,8 +191,8 @@ grand-total rows left out; this database holds no enrolment data. The output nam
 `baseline_completions`, `baseline_total` and `baseline_pct` (`baseline_pct` alone in the
 `cip` rows).
 Women and men rows add `normalized_pct`, 50 times the ratio computed from the counts: 50
-means the field matches its school. It is an index, not a share, and not the same as
-reweighting the school to half women.
+means the group's share of the field equals its share of all graduates. It is an index, not
+a share, and not the same as reweighting the school to half women.
 `--group-by` picks what a row is — one aggregate (`total`), one institution (`school`), or
 one CIP code at one school (`cip`) — and each is one SQL query
 (`src/core/query/catalog/completions_*.sql`). A filter the chosen grouping cannot honour —

@@ -64,12 +64,12 @@ Control is 1 public, 2 private not-for-profit, 3 private for-profit.
   its share of the baseline. 1.0 is parity; 0.57 means the group earns these degrees at
   57% of the rate its presence among the schools' graduates would predict.
 - **`normalized_pct`**, on the women and men rows, puts that ratio on a percentage scale:
-  50 means the field matches its school, less means the group is underrepresented in it.
-  Use it to compare schools whose overall gender mix differs. It is an index, not a share:
-  the women and men values do not add to 100, and it passes 100 when the ratio passes 2. It
-  is 50 times the ratio, from the counts, so it can differ slightly from 50 times the
-  rounded `representation_ratio`. Reweighting a school to exactly half women is a different
-  calculation, with a slightly different answer.
+  50 means the group's share of the field equals its share of all graduates, less means it
+  is underrepresented. Use it to compare schools whose overall gender mix differs. It is an
+  index, not a share: the women and men values need not add to 100, and it passes 100 when
+  the ratio passes 2. It is 50 times the ratio, from the counts, so it can differ slightly
+  from 50 times the rounded `representation_ratio`. Reweighting a school to exactly half
+  women is a different calculation, with a slightly different answer.
 - **The baseline is all completions at the same schools, in every field.** For
   `group_by="total"` it is pooled across the matched schools; otherwise it is each
   school's own. The response carries it as `baseline_completions`, `baseline_total` and
