@@ -1,0 +1,1429 @@
+{
+ "degree": {
+  "catalog_year": "2026-2027",
+  "cip_code": "11.0101",
+  "degree_type": "BS",
+  "id": "colorado-state-university-fort-collins-computer-science-major-computing-for-creatives-concentration",
+  "institution": "Colorado State University-Fort Collins",
+  "major_subjects": [
+   "CS",
+   "IDEA",
+   "DSCI",
+   "MATH",
+   "STAT",
+   "CT"
+  ],
+  "name": "Computer Science Major - Computing for Creatives Concentration",
+  "source_url": "https://catalog.colostate.edu/general-catalog/colleges/natural-sciences/computer-science/computer-science-major/computing-for-creatives-concentration/",
+  "system_type": "semester",
+  "tags": [
+   "computer-science",
+   "computing-for-creatives",
+   "concentration",
+   "calc-ready"
+  ],
+  "total_credits": 120,
+  "unitid": 126818,
+  "upper_division_credits": 42,
+  "grade_minimum": "C",
+  "grade_minimum_note": "A minimum grade of C (2.000) is required in CO 150 and in all CS, DSCI, MATH, STAT and IDEA courses which are required for graduation."
+ },
+ "requirements": {
+  "co_150": {
+   "name": "CO 150",
+   "category": "gen_ed",
+   "tags": [
+    "aucc-1a"
+   ],
+   "type": "all",
+   "courses": [
+    "CO150"
+   ]
+  },
+  "cs_201_phil_201": {
+   "name": "CS 201/PHIL 201",
+   "category": "major",
+   "tags": [
+    "aucc-3b"
+   ],
+   "type": "all",
+   "courses": [
+    "CS201"
+   ]
+  },
+  "math_156_or_160": {
+   "name": "MATH 156 or 160",
+   "category": "major",
+   "tags": [
+    "aucc-1b"
+   ],
+   "type": "select",
+   "from": {
+    "courses": [
+     "MATH156",
+     "MATH160"
+    ]
+   },
+   "count": 1
+  },
+  "select_one_group_from_the_following": {
+   "name": "Select one group from the following:",
+   "category": "major",
+   "type": "one_of",
+   "options": [
+    {
+     "id": "group_a",
+     "name": "Group A",
+     "requirements": [
+      {
+       "name": "CS 150A or 150B",
+       "category": "major",
+       "tags": [
+        "aucc-3b"
+       ],
+       "type": "select",
+       "from": {
+        "courses": [
+         "CS150A",
+         "CS150B"
+        ]
+       },
+       "count": 1
+      },
+      {
+       "name": "CS 162 or 164",
+       "category": "major",
+       "type": "select",
+       "from": {
+        "courses": [
+         "CS162",
+         "CS164"
+        ]
+       },
+       "count": 1
+      }
+     ]
+    },
+    {
+     "id": "group_b",
+     "name": "Group B",
+     "requirements": [
+      {
+       "name": "CS 152",
+       "category": "major",
+       "type": "all",
+       "courses": [
+        "CS152"
+       ]
+      },
+      {
+       "name": "CS 162 or 164",
+       "category": "major",
+       "type": "select",
+       "from": {
+        "courses": [
+         "CS162",
+         "CS164"
+        ]
+       },
+       "count": 1
+      }
+     ]
+    },
+    {
+     "id": "group_c",
+     "name": "Group C",
+     "requirements": [
+      {
+       "name": "CS 163",
+       "category": "major",
+       "type": "all",
+       "courses": [
+        "CS163"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "select_at_least_two_courses_totaling_a_minimum_o": {
+   "name": "Select at least two courses totaling a minimum of 7 credits from the following (one course must be or include the sequenced laboratory):",
+   "category": "gen_ed",
+   "tags": [
+    "aucc-3a"
+   ],
+   "type": "select",
+   "from": {
+    "courses": [
+     "AA100",
+     "AA101",
+     "ANTH120",
+     "ANTH121",
+     "BZ110",
+     "BZ111",
+     "BZ120",
+     "CHEM107",
+     "CHEM108",
+     "CHEM111",
+     "CHEM112",
+     "GEOL120",
+     "GEOL121",
+     "GEOL122",
+     "GEOL124",
+     "GEOL150",
+     "HONR292A",
+     "LIFE102",
+     "LIFE103",
+     "LIFE201A",
+     "LIFE201B",
+     "LIFE220",
+     "NR150",
+     "PH121",
+     "PH122",
+     "PH141",
+     "PH142"
+    ]
+   },
+   "count": 2
+  },
+  "1c": {
+   "name": "1C",
+   "category": "gen_ed",
+   "tags": [
+    "aucc-1c"
+   ],
+   "type": "select",
+   "credits": 3,
+   "external_requirement": true,
+   "external_credits": 3,
+   "external_note": "AUCC 1C",
+   "from": {
+    "include": [
+     "*:*"
+    ]
+   }
+  },
+  "cs_165": {
+   "name": "CS 165",
+   "category": "major",
+   "type": "all",
+   "courses": [
+    "CS165"
+   ]
+  },
+  "cs_220": {
+   "name": "CS 220",
+   "category": "major",
+   "type": "all",
+   "courses": [
+    "CS220"
+   ]
+  },
+  "idea_210": {
+   "name": "IDEA 210",
+   "category": "major",
+   "tags": [
+    "aucc-3b"
+   ],
+   "type": "all",
+   "courses": [
+    "IDEA210"
+   ]
+  },
+  "select_one_group_from_the_following_2": {
+   "name": "Select one group from the following:",
+   "category": "major",
+   "type": "one_of",
+   "options": [
+    {
+     "id": "group_a",
+     "name": "Group A",
+     "requirements": [
+      {
+       "name": "Group A",
+       "category": "major",
+       "type": "all",
+       "courses": [
+        "CS214",
+        "CT301"
+       ]
+      }
+     ]
+    },
+    {
+     "id": "group_b",
+     "name": "Group B",
+     "requirements": [
+      {
+       "name": "CS 253",
+       "category": "major",
+       "type": "all",
+       "courses": [
+        "CS253"
+       ]
+      }
+     ]
+    }
+   ]
+  },
+  "select_one_course_from_the_following": {
+   "name": "Select one course from the following:",
+   "category": "supporting",
+   "type": "select",
+   "from": {
+    "courses": [
+     "DSCI369",
+     "MATH269",
+     "MATH369"
+    ]
+   },
+   "count": 1
+  },
+  "select_one_course_from_the_following_2": {
+   "name": "Select one course from the following:",
+   "category": "major",
+   "type": "select",
+   "from": {
+    "courses": [
+     "STAT301",
+     "STAT302A",
+     "STAT307",
+     "STAT315"
+    ]
+   },
+   "count": 1
+  },
+  "historical_perspectives": {
+   "name": "Historical Perspectives",
+   "category": "gen_ed",
+   "tags": [
+    "aucc-3d"
+   ],
+   "type": "select",
+   "credits": 3,
+   "external_requirement": true,
+   "external_credits": 3,
+   "external_note": "AUCC 3D Historical Perspectives",
+   "from": {
+    "include": [
+     "*:*"
+    ]
+   }
+  },
+  "social_and_behavioral_sciences": {
+   "name": "Social and Behavioral Sciences",
+   "category": "gen_ed",
+   "tags": [
+    "aucc-3c"
+   ],
+   "type": "select",
+   "credits": 3,
+   "external_requirement": true,
+   "external_credits": 3,
+   "external_note": "AUCC 3C Social and Behavioral Sciences",
+   "from": {
+    "include": [
+     "*:*"
+    ]
+   }
+  },
+  "cs_250": {
+   "name": "CS 250",
+   "category": "major",
+   "type": "all",
+   "courses": [
+    "CS250"
+   ]
+  },
+  "cs_314": {
+   "name": "CS 314",
+   "category": "major",
+   "tags": [
+    "aucc-4a,4b"
+   ],
+   "type": "all",
+   "courses": [
+    "CS314"
+   ]
+  },
+  "cs_320": {
+   "name": "CS 320",
+   "category": "major",
+   "type": "all",
+   "courses": [
+    "CS320"
+   ]
+  },
+  "cs_345": {
+   "name": "CS 345",
+   "category": "major",
+   "type": "all",
+   "courses": [
+    "CS345"
+   ]
+  },
+  "cs_course_numbered_300_or_above_excluding_386_39": {
+   "name": "CS course numbered 300- or above, excluding 386-399 and 486-499",
+   "category": "major",
+   "type": "select",
+   "constraints": {
+    "exclude_used": true
+   },
+   "from": {
+    "include": [
+     "CS:300+"
+    ],
+    "exclude": [
+     "CS:386-399",
+     "CS:486-499"
+    ]
+   },
+   "count": 1
+  },
+  "advanced_writing": {
+   "name": "Advanced Writing",
+   "category": "gen_ed",
+   "tags": [
+    "aucc-2"
+   ],
+   "type": "select",
+   "credits": 3,
+   "external_requirement": true,
+   "external_credits": 3,
+   "external_note": "AUCC 2 Advanced Writing",
+   "from": {
+    "include": [
+     "*:*"
+    ]
+   }
+  },
+  "capstone_course_select_one_course_from_the_follo": {
+   "name": "Capstone Course - Select one course from the following:",
+   "category": "major",
+   "tags": [
+    "aucc-4c"
+   ],
+   "type": "select",
+   "from": {
+    "courses": [
+     "CS462",
+     "CS464",
+     "CS465"
+    ]
+   },
+   "count": 1
+  },
+  "design_thinking_select_a_minimum_of_nine_credits": {
+   "name": "Design Thinking - Select a minimum of nine credits from the following courses:",
+   "category": "major",
+   "type": "select",
+   "from": {
+    "courses": [
+     "IDEA310B",
+     "IDEA310H",
+     "IDEA310O",
+     "IDEA310Q",
+     "IDEA450",
+     "IDEA455"
+    ]
+   },
+   "credits": 9,
+   "count": 3
+  },
+  "two_cs_courses_numbered_400_or_above_excluding_4": {
+   "name": "Two CS courses numbered 400- or above, excluding 486-499",
+   "category": "major",
+   "type": "select",
+   "constraints": {
+    "exclude_used": true
+   },
+   "from": {
+    "include": [
+     "CS:400+"
+    ],
+    "exclude": [
+     "CS:486-499"
+    ]
+   },
+   "count": 2
+  },
+  "free_electives": {
+   "name": "Electives (bring the total to 120 credits, at least 42 upper-division)",
+   "category": "elective",
+   "type": "select",
+   "credits": 38,
+   "external_requirement": true,
+   "external_credits": 38,
+   "fills_to_total": true,
+   "from": {
+    "include": [
+     "*:*"
+    ]
+   },
+   "tags": [
+    "elective"
+   ]
+  }
+ },
+ "courses": {
+  "AA100": {
+   "name": "Introduction to Astronomy (GT-SC2)",
+   "prefix": "AA",
+   "number": "100",
+   "credit_hours": 3.0
+  },
+  "AA101": {
+   "name": "Astronomy Laboratory (GT-SC1)",
+   "prefix": "AA",
+   "number": "101",
+   "credit_hours": 1.0,
+   "corequisites": [
+    "AA100"
+   ]
+  },
+  "ANTH120": {
+   "name": "Human Origins and Variation (GT-SC2)",
+   "prefix": "ANTH",
+   "number": "120",
+   "credit_hours": 3.0
+  },
+  "ANTH121": {
+   "name": "Human Origins and Variation Laboratory (GT-SC1)",
+   "prefix": "ANTH",
+   "number": "121",
+   "credit_hours": 1.0,
+   "corequisites": [
+    "ANTH120"
+   ]
+  },
+  "BZ110": {
+   "name": "Principles of Animal Biology (GT-SC2)",
+   "prefix": "BZ",
+   "number": "110",
+   "credit_hours": 3.0
+  },
+  "BZ111": {
+   "name": "Animal Biology Laboratory (GT-SC1)",
+   "prefix": "BZ",
+   "number": "111",
+   "credit_hours": 1.0,
+   "corequisites": [
+    "BZ110"
+   ]
+  },
+  "BZ120": {
+   "name": "Principles of Plant Biology (GT-SC1)",
+   "prefix": "BZ",
+   "number": "120",
+   "credit_hours": 4.0
+  },
+  "CHEM107": {
+   "name": "Fundamentals of Chemistry (GT-SC2)",
+   "prefix": "CHEM",
+   "number": "107",
+   "credit_hours": 4.0,
+   "prerequisites": null
+  },
+  "CHEM108": {
+   "name": "Fundamentals of Chemistry Laboratory (GT-SC1)",
+   "prefix": "CHEM",
+   "number": "108",
+   "credit_hours": 1.0,
+   "corequisites": [
+    "CHEM107"
+   ]
+  },
+  "CHEM111": {
+   "name": "General Chemistry I (GT-SC2)",
+   "prefix": "CHEM",
+   "number": "111",
+   "credit_hours": 4.0,
+   "prerequisites": null
+  },
+  "CHEM112": {
+   "name": "General Chemistry Lab I (GT-SC1)",
+   "prefix": "CHEM",
+   "number": "112",
+   "credit_hours": 1.0,
+   "prerequisites": "CHEM111"
+  },
+  "CO150": {
+   "name": "College Composition (GT-CO2)",
+   "prefix": "CO",
+   "number": "150",
+   "credit_hours": 3.0
+  },
+  "CS150A": {
+   "name": "Culture and Coding: Java (GT-AH3)",
+   "prefix": "CS",
+   "number": "150A",
+   "credit_hours": 3.0
+  },
+  "CS150B": {
+   "name": "Culture and Coding: Python",
+   "prefix": "CS",
+   "number": "150B",
+   "credit_hours": 3.0
+  },
+  "CS152": {
+   "name": "Python for STEM",
+   "prefix": "CS",
+   "number": "152",
+   "credit_hours": 2.0,
+   "prerequisites": null
+  },
+  "CS162": {
+   "name": "CS1--Introduction to Java Programming",
+   "prefix": "CS",
+   "number": "162",
+   "credit_hours": 2.0,
+   "prerequisites": {
+    "or": [
+     "CS150B",
+     "CS152",
+     "CS163"
+    ]
+   }
+  },
+  "CS163": {
+   "name": "CS1---No Prior Programming Experience",
+   "prefix": "CS",
+   "number": "163",
+   "credit_hours": 4.0,
+   "prerequisites": null
+  },
+  "CS164": {
+   "name": "CS1--Computational Thinking with Java",
+   "prefix": "CS",
+   "number": "164",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "or": [
+     "CS150A",
+     "CS150B",
+     "CS152",
+     "CS163"
+    ]
+   }
+  },
+  "CS165": {
+   "name": "CS2--Data Structures",
+   "prefix": "CS",
+   "number": "165",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "or": [
+     "CS162",
+     "CS163",
+     "CS164"
+    ]
+   }
+  },
+  "CS201": {
+   "name": "Ethical Computing Systems",
+   "prefix": "CS",
+   "number": "201",
+   "credit_hours": 3.0
+  },
+  "CS214": {
+   "name": "Software Development",
+   "prefix": "CS",
+   "number": "214",
+   "credit_hours": 3.0,
+   "prerequisites": "CS165"
+  },
+  "CS220": {
+   "name": "Discrete Structures",
+   "prefix": "CS",
+   "number": "220",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     {
+      "or": [
+       "CS152",
+       "CS162",
+       "CS163",
+       "CS164"
+      ]
+     },
+     {
+      "or": [
+       "MATH156",
+       "MATH160"
+      ]
+     }
+    ]
+   }
+  },
+  "CS250": {
+   "name": "Computer Systems Foundations",
+   "prefix": "CS",
+   "number": "250",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "or": [
+     "CS162",
+     "CS163",
+     "CS164"
+    ]
+   }
+  },
+  "CS253": {
+   "name": "Software Development with C++",
+   "prefix": "CS",
+   "number": "253",
+   "credit_hours": 4.0,
+   "prerequisites": "CS165"
+  },
+  "CS310H": {
+   "name": "Design Thinking Toolbox: Mixed Reality Design",
+   "prefix": "CS",
+   "number": "310H",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "or": [
+     "CS214",
+     "CS253",
+     "IDEA210"
+    ]
+   }
+  },
+  "CS312": {
+   "name": "Modern Web Applications",
+   "prefix": "CS",
+   "number": "312",
+   "credit_hours": 3.0,
+   "prerequisites": "CS165"
+  },
+  "CS314": {
+   "name": "Software Engineering",
+   "prefix": "CS",
+   "number": "314",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "or": [
+     "CS214",
+     "CS253"
+    ]
+   }
+  },
+  "CS320": {
+   "name": "Algorithms--Theory and Practice",
+   "prefix": "CS",
+   "number": "320",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "and": [
+     {
+      "and": [
+       "CS220",
+       "CS165"
+      ]
+     },
+     {
+      "or": [
+       "MATH156",
+       "MATH160"
+      ]
+     },
+     {
+      "or": [
+       "DSCI369",
+       "MATH369"
+      ]
+     }
+    ]
+   }
+  },
+  "CS345": {
+   "name": "Machine Learning Foundations and Practice",
+   "prefix": "CS",
+   "number": "345",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "and": [
+     "CS220",
+     {
+      "or": [
+       "CS150B",
+       "CS152",
+       "CS165"
+      ]
+     },
+     {
+      "or": [
+       "MATH156",
+       "MATH160"
+      ]
+     },
+     {
+      "or": [
+       "STAT301",
+       "STAT302A",
+       "STAT307",
+       "STAT315"
+      ]
+     }
+    ]
+   }
+  },
+  "CS356": {
+   "name": "Systems Security",
+   "prefix": "CS",
+   "number": "356",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "or": [
+     "CS214",
+     "CS253",
+     "CS370"
+    ]
+   }
+  },
+  "CS370": {
+   "name": "Operating Systems",
+   "prefix": "CS",
+   "number": "370",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "and": [
+     "CS165",
+     "CS250"
+    ]
+   }
+  },
+  "CS384": {
+   "name": "Supervised College Teaching",
+   "prefix": "CS",
+   "number": "384",
+   "credit_hours": 1.0
+  },
+  "CS408": {
+   "name": "Introduction to Computer Science Education",
+   "prefix": "CS",
+   "number": "408",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "or": [
+     "CS312",
+     "CS314"
+    ]
+   }
+  },
+  "CS414": {
+   "name": "Object-Oriented Design",
+   "prefix": "CS",
+   "number": "414",
+   "credit_hours": 4.0,
+   "prerequisites": "CS314"
+  },
+  "CS415": {
+   "name": "Software Testing",
+   "prefix": "CS",
+   "number": "415",
+   "credit_hours": 4.0,
+   "prerequisites": "CS314"
+  },
+  "CS420": {
+   "name": "Introduction to Analysis of Algorithms",
+   "prefix": "CS",
+   "number": "420",
+   "credit_hours": 4.0,
+   "prerequisites": "CS320"
+  },
+  "CS422": {
+   "name": "Automata, Logic, and Computation",
+   "prefix": "CS",
+   "number": "422",
+   "credit_hours": 4.0,
+   "prerequisites": "CS320"
+  },
+  "CS425": {
+   "name": "Introduction to Bioinformatics Algorithms",
+   "prefix": "CS",
+   "number": "425",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     "CS320",
+     "CS345"
+    ]
+   }
+  },
+  "CS430": {
+   "name": "Database Systems",
+   "prefix": "CS",
+   "number": "430",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "or": [
+     "CS314",
+     "CS320",
+     "CS370"
+    ]
+   }
+  },
+  "CS435": {
+   "name": "Introduction to Big Data",
+   "prefix": "CS",
+   "number": "435",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "or": [
+     "CS320",
+     "CS370"
+    ]
+   }
+  },
+  "CS440": {
+   "name": "Introduction to Artificial Intelligence",
+   "prefix": "CS",
+   "number": "440",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     "CS320",
+     "CS345"
+    ]
+   }
+  },
+  "CS445": {
+   "name": "Introduction to Machine Learning",
+   "prefix": "CS",
+   "number": "445",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     "CS165",
+     "CS345",
+     {
+      "or": [
+       "DSCI369",
+       "MATH369"
+      ]
+     }
+    ]
+   }
+  },
+  "CS453": {
+   "name": "Introduction to Compiler Construction",
+   "prefix": "CS",
+   "number": "453",
+   "credit_hours": 4.0,
+   "prerequisites": "CS314"
+  },
+  "CS454": {
+   "name": "Principles of Programming Languages",
+   "prefix": "CS",
+   "number": "454",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     "CS253",
+     "CS320"
+    ]
+   }
+  },
+  "CS455": {
+   "name": "Introduction to Distributed Systems",
+   "prefix": "CS",
+   "number": "455",
+   "credit_hours": 4.0,
+   "prerequisites": "CS370"
+  },
+  "CS456": {
+   "name": "Modern CyberSecurity",
+   "prefix": "CS",
+   "number": "456",
+   "credit_hours": 4.0,
+   "prerequisites": "CS356"
+  },
+  "CS457": {
+   "name": "Computer Networks and the Internet",
+   "prefix": "CS",
+   "number": "457",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     {
+      "or": [
+       "CS214",
+       "CS253"
+      ]
+     },
+     "CS370",
+     {
+      "or": [
+       "STAT301",
+       "STAT307",
+       "STAT315"
+      ]
+     }
+    ]
+   }
+  },
+  "CS458": {
+   "name": "Blockchain Principles and Applications",
+   "prefix": "CS",
+   "number": "458",
+   "credit_hours": 4.0,
+   "prerequisites": "CS314"
+  },
+  "CS462": {
+   "name": "Engaging in Virtual Worlds",
+   "prefix": "CS",
+   "number": "462",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     {
+      "or": [
+       "CS214",
+       "CS253"
+      ]
+     },
+     {
+      "or": [
+       "DSCI369",
+       "MATH269",
+       "MATH369"
+      ]
+     }
+    ]
+   }
+  },
+  "CS464": {
+   "name": "Principles of Human-Computer Interaction",
+   "prefix": "CS",
+   "number": "464",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "or": [
+     "CS214",
+     "CS253"
+    ]
+   }
+  },
+  "CS465": {
+   "name": "Multimodal Interaction for 3D User Interfaces",
+   "prefix": "CS",
+   "number": "465",
+   "credit_hours": 4.0,
+   "prerequisites": "CS250"
+  },
+  "CS470": {
+   "name": "Computer Architecture",
+   "prefix": "CS",
+   "number": "470",
+   "credit_hours": 4.0,
+   "prerequisites": "CS370"
+  },
+  "CS475": {
+   "name": "Parallel Programming",
+   "prefix": "CS",
+   "number": "475",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     "CS250",
+     {
+      "and": [
+       "CS320",
+       "CT301"
+      ]
+     }
+    ]
+   }
+  },
+  "CS482A": {
+   "name": "Study Abroad--Japan: Engaging in Virtual Worlds",
+   "prefix": "CS",
+   "number": "482A",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "and": [
+     {
+      "or": [
+       "CS214",
+       "CS253"
+      ]
+     },
+     {
+      "or": [
+       "DSCI369",
+       "MATH269",
+       "MATH369"
+      ]
+     }
+    ]
+   }
+  },
+  "CT301": {
+   "name": "C++ Fundamentals",
+   "prefix": "CT",
+   "number": "301",
+   "credit_hours": 2.0,
+   "prerequisites": {
+    "or": [
+     "CS162",
+     "CS163",
+     "CS164"
+    ]
+   }
+  },
+  "DSCI369": {
+   "name": "Linear Algebra for Data Science",
+   "prefix": "DSCI",
+   "number": "369",
+   "credit_hours": 4.0,
+   "prerequisites": {
+    "or": [
+     "MATH156",
+     "MATH160",
+     "MATH161"
+    ]
+   }
+  },
+  "GEOL120": {
+   "name": "Geology and Society (GT-SC2)",
+   "prefix": "GEOL",
+   "number": "120",
+   "credit_hours": 3.0
+  },
+  "GEOL121": {
+   "name": "Experiential Geoscience Laboratory (GT-SC1)",
+   "prefix": "GEOL",
+   "number": "121",
+   "credit_hours": 1.0,
+   "prerequisites": {
+    "or": [
+     "GEOL120",
+     "GEOL122",
+     "GEOL124"
+    ]
+   }
+  },
+  "GEOL122": {
+   "name": "Geoscience--Climate and Environmental Change (GT-SC2)",
+   "prefix": "GEOL",
+   "number": "122",
+   "credit_hours": 3.0
+  },
+  "GEOL124": {
+   "name": "Earth Resources and Sustainability (GT-SC2)",
+   "prefix": "GEOL",
+   "number": "124",
+   "credit_hours": 3.0
+  },
+  "GEOL150": {
+   "name": "Dynamic Earth (GT-SC1)",
+   "prefix": "GEOL",
+   "number": "150",
+   "credit_hours": 4.0
+  },
+  "HONR192": {
+   "name": "Honors First Year Seminar",
+   "prefix": "HONR",
+   "number": "192",
+   "credit_hours": 3.0
+  },
+  "HONR193": {
+   "name": "Honors Seminar",
+   "prefix": "HONR",
+   "number": "193",
+   "credit_hours": 3.0
+  },
+  "HONR292A": {
+   "name": "Honors Seminar: Knowing in the Sciences",
+   "prefix": "HONR",
+   "number": "292A",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "and": [
+     "HONR192",
+     "HONR193"
+    ]
+   }
+  },
+  "IDEA210": {
+   "name": "Introduction to Design Thinking (GT-AH1)",
+   "prefix": "IDEA",
+   "number": "210",
+   "credit_hours": 3.0
+  },
+  "IDEA310B": {
+   "name": "Design Thinking Toolbox: 3D Modeling",
+   "prefix": "IDEA",
+   "number": "310B",
+   "credit_hours": 3.0,
+   "corequisites": [
+    "IDEA210"
+   ]
+  },
+  "IDEA310H": {
+   "name": "Design Thinking Toolbox: Mixed Reality Design",
+   "prefix": "IDEA",
+   "number": "310H",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "or": [
+     "CS214",
+     "CS253",
+     "IDEA210"
+    ]
+   }
+  },
+  "IDEA310L": {
+   "name": "Design Thinking Toolbox : Creating Things That Think",
+   "prefix": "IDEA",
+   "number": "310L",
+   "credit_hours": 2.0,
+   "corequisites": [
+    "IDEA210"
+   ]
+  },
+  "IDEA310O": {
+   "name": "Design Thinking Toolbox: Digital Interaction and Game Design",
+   "prefix": "IDEA",
+   "number": "310O",
+   "credit_hours": 3.0,
+   "corequisites": [
+    "IDEA210"
+   ]
+  },
+  "IDEA310Q": {
+   "name": "Design Thinking Toolbox: 3D Animation and Storytelling",
+   "prefix": "IDEA",
+   "number": "310Q",
+   "credit_hours": 3.0,
+   "corequisites": [
+    "IDEA210"
+   ]
+  },
+  "IDEA450": {
+   "name": "Design Thinking Collaborative",
+   "prefix": "IDEA",
+   "number": "450",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "or": [
+     "IDEA310B",
+     "IDEA310H",
+     "IDEA310L",
+     "IDEA310O",
+     "IDEA310Q"
+    ]
+   }
+  },
+  "IDEA455": {
+   "name": "Designing for Defense",
+   "prefix": "IDEA",
+   "number": "455",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "or": [
+     "IDEA310B",
+     "IDEA310H",
+     "IDEA310L",
+     "IDEA310O",
+     "IDEA310Q"
+    ]
+   }
+  },
+  "LIFE102": {
+   "name": "Attributes of Living Systems (GT-SC1)",
+   "prefix": "LIFE",
+   "number": "102",
+   "credit_hours": 4.0
+  },
+  "LIFE103": {
+   "name": "Biology of Organisms-Animals and Plants",
+   "prefix": "LIFE",
+   "number": "103",
+   "credit_hours": 4.0
+  },
+  "LIFE201A": {
+   "name": "Introductory Genetics: Applied/Population/Conservation/Ecological (GT-SC2)",
+   "prefix": "LIFE",
+   "number": "201A",
+   "credit_hours": 3.0,
+   "prerequisites": "LIFE102"
+  },
+  "LIFE201B": {
+   "name": "Introductory Genetics: Molecular/Immunological/Developmental (GT-SC2)",
+   "prefix": "LIFE",
+   "number": "201B",
+   "credit_hours": 3.0,
+   "prerequisites": "LIFE102"
+  },
+  "LIFE220": {
+   "name": "Fundamentals of Ecology",
+   "prefix": "LIFE",
+   "number": "220",
+   "credit_hours": 3.0
+  },
+  "MATH117": {
+   "name": "College Algebra in Context I (GT-MA1)",
+   "prefix": "MATH",
+   "number": "117",
+   "credit_hours": 1.0
+  },
+  "MATH118": {
+   "name": "College Algebra in Context II (GT-MA1)",
+   "prefix": "MATH",
+   "number": "118",
+   "credit_hours": 1.0,
+   "corequisites": []
+  },
+  "MATH120": {
+   "name": "College Algebra (GT-MA1)",
+   "prefix": "MATH",
+   "number": "120",
+   "credit_hours": 3.0
+  },
+  "MATH124": {
+   "name": "Logarithmic and Exponential Functions (GT-MA1)",
+   "prefix": "MATH",
+   "number": "124",
+   "credit_hours": 1.0,
+   "corequisites": []
+  },
+  "MATH125": {
+   "name": "Numerical Trigonometry (GT-MA1)",
+   "prefix": "MATH",
+   "number": "125",
+   "credit_hours": 1.0,
+   "prerequisites": null
+  },
+  "MATH126": {
+   "name": "Analytic Trigonometry (GT-MA1)",
+   "prefix": "MATH",
+   "number": "126",
+   "credit_hours": 1.0,
+   "corequisites": []
+  },
+  "MATH156": {
+   "name": "Mathematics for Computational Science I (GT-MA1)",
+   "prefix": "MATH",
+   "number": "156",
+   "credit_hours": 4.0,
+   "prerequisites": null
+  },
+  "MATH160": {
+   "name": "Calculus for Physical Scientists I (GT-MA1)",
+   "prefix": "MATH",
+   "number": "160",
+   "credit_hours": 4.0,
+   "prerequisites": null
+  },
+  "MATH161": {
+   "name": "Calculus for Physical Scientists II (GT-MA1)",
+   "prefix": "MATH",
+   "number": "161",
+   "credit_hours": 4.0,
+   "prerequisites": "MATH160"
+  },
+  "MATH269": {
+   "name": "Geometric Introduction to Linear Algebra",
+   "prefix": "MATH",
+   "number": "269",
+   "credit_hours": 2.0,
+   "prerequisites": null
+  },
+  "MATH369": {
+   "name": "Linear Algebra I",
+   "prefix": "MATH",
+   "number": "369",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "or": [
+     "MATH156",
+     "MATH161"
+    ]
+   }
+  },
+  "NR150": {
+   "name": "Oceanography (GT-SC2)",
+   "prefix": "NR",
+   "number": "150",
+   "credit_hours": 3.0
+  },
+  "PH121": {
+   "name": "General Physics I (GT-SC1)",
+   "prefix": "PH",
+   "number": "121",
+   "credit_hours": 5.0,
+   "prerequisites": null
+  },
+  "PH122": {
+   "name": "General Physics II (GT-SC1)",
+   "prefix": "PH",
+   "number": "122",
+   "credit_hours": 5.0,
+   "prerequisites": {
+    "or": [
+     "PH121",
+     "PH141"
+    ]
+   }
+  },
+  "PH141": {
+   "name": "Physics for Scientists and Engineers I (GT-SC1)",
+   "prefix": "PH",
+   "number": "141",
+   "credit_hours": 5.0
+  },
+  "PH142": {
+   "name": "Physics for Scientists and Engineers II (GT-SC1)",
+   "prefix": "PH",
+   "number": "142",
+   "credit_hours": 5.0,
+   "prerequisites": {
+    "and": [
+     "PH141",
+     "MATH161"
+    ]
+   }
+  },
+  "STAT201": {
+   "name": "General Statistics (GT-MA1)",
+   "prefix": "STAT",
+   "number": "201",
+   "credit_hours": 3.0
+  },
+  "STAT301": {
+   "name": "Introduction to Applied Statistical Methods",
+   "prefix": "STAT",
+   "number": "301",
+   "credit_hours": 3.0,
+   "prerequisites": null
+  },
+  "STAT302A": {
+   "name": "Statistics Supplement: General Applications",
+   "prefix": "STAT",
+   "number": "302A",
+   "credit_hours": 1.0,
+   "prerequisites": "STAT201"
+  },
+  "STAT307": {
+   "name": "Introduction to Biostatistics",
+   "prefix": "STAT",
+   "number": "307",
+   "credit_hours": 3.0,
+   "prerequisites": null
+  },
+  "STAT315": {
+   "name": "Intro to Theory and Practice of Statistics",
+   "prefix": "STAT",
+   "number": "315",
+   "credit_hours": 3.0,
+   "prerequisites": {
+    "or": [
+     "MATH156",
+     "MATH160"
+    ]
+   }
+  }
+ }
+}
