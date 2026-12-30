@@ -2285,9 +2285,17 @@ fn document_summary(
             document.open_credits
         ),
         format!(
-            "Elective: {:.1}% of {} credits",
+            "Elective: {:.1}% of {} credits, {}",
             elective * 100.0,
-            document.degree_credits()
+            document.degree_credits(),
+            document.major_elective_share.map_or_else(
+                || "with none tagged for the major".to_string(),
+                |share| format!(
+                    "{:.1}% of the major's {}",
+                    share * 100.0,
+                    document.major_credits
+                )
+            )
         ),
     ]
 }
@@ -2779,6 +2787,9 @@ courses:
         use nu_analytics::core::degree::document_metrics::DocumentMetrics;
         let document = DocumentMetrics {
             elective_share: Some(73.0 / 120.0),
+            major_elective_share: Some(33.0 / 77.0),
+            major_elective_credits: 33.0,
+            major_credits: 77.0,
             fixed_credits: 23.0,
             either_or_credits: 23.5,
             pool_credits: 31.0,
@@ -2791,8 +2802,16 @@ courses:
             document_summary(&document),
             [
                 "Credits: 23 fixed, 23.5 either/or, 31 from pools, 42 open",
-                "Elective: 60.8% of 120 credits",
+                "Elective: 60.8% of 120 credits, 42.9% of the major's 77",
             ]
+        );
+        let untagged = DocumentMetrics {
+            major_elective_share: None,
+            ..document
+        };
+        assert_eq!(
+            document_summary(&untagged)[1],
+            "Elective: 60.8% of 120 credits, with none tagged for the major"
         );
         let nothing = DocumentMetrics {
             elective_share: None,

@@ -22,6 +22,7 @@ mod pool;
 
 use serde::Serialize;
 
+use crate::core::models::degree::Requirement;
 use crate::core::models::DegreeProgram;
 use credits::Credits;
 use pool::PoolReader;
@@ -37,6 +38,13 @@ pub struct DocumentMetrics {
     /// slot: `pool_credits` and `open_credits` over the larger of `stated_credits` and
     /// `laid_out_credits`. `None` when both are 0.
     pub elective_share: Option<f64>,
+    /// The same share within the major: `major_elective_credits` over `major_credits`. `None`
+    /// when the major has no credits, as when no requirement is tagged for it.
+    pub major_elective_share: Option<f64>,
+    /// Credits of the major chosen from a pool or an open slot.
+    pub major_elective_credits: f64,
+    /// Credits of the requirements whose category is `major` or `supporting`.
+    pub major_credits: f64,
     /// Credits with nothing to choose: named courses, and lists with no more options than are
     /// taken.
     pub fixed_credits: f64,
@@ -71,11 +79,19 @@ impl DocumentMetrics {
             elective_min_options,
         );
         let whole: Credits = parts.iter().map(|part| part.credits).sum();
+        let major: Credits = parts
+            .iter()
+            .filter(|part| is_major(part.req))
+            .map(|part| part.credits)
+            .sum();
         let degree = degree_credits(stated_credits, whole.total());
         // The classes as given, so that they add up to the total as given.
-        let shown = whole.rounded();
+        let (shown, shown_major) = (whole.rounded(), major.rounded());
         Self {
             elective_share: share(whole.elective(), degree),
+            major_elective_share: share(major.elective(), major.total()),
+            major_elective_credits: rounded(shown_major.elective()),
+            major_credits: rounded(shown_major.total()),
             fixed_credits: shown.fixed,
             either_or_credits: shown.either_or,
             pool_credits: shown.pool,
@@ -92,6 +108,16 @@ impl DocumentMetrics {
     pub fn degree_credits(&self) -> f64 {
         degree_credits(self.stated_credits, self.laid_out_credits)
     }
+}
+
+/// Whether a requirement belongs to the major, with the courses that support it. What is nested
+/// in a requirement belongs where it does.
+fn is_major(req: &Requirement) -> bool {
+    req.category.as_deref().is_some_and(|category| {
+        ["major", "supporting"]
+            .iter()
+            .any(|major| category.eq_ignore_ascii_case(major))
+    })
 }
 
 fn degree_credits(stated: Option<u32>, laid_out: f64) -> f64 {

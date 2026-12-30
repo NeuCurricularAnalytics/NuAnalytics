@@ -51,3 +51,29 @@ fn the_credits_and_the_elective_share_match_the_values_worked_out_separately() {
         assert_close(share, (pool + open) / 120.0, name);
     }
 }
+
+/// Name, then the credits of the major that are elective, and all of the major's.
+const MAJOR_ELECTIVES: [(&str, f64, f64); 8] = [
+    ("computer science", 33.0, 77.0),
+    ("artificial intelligence", 17.0, 80.0),
+    ("computing for creatives", 21.0, 71.5),
+    ("computer science education", 15.0, 89.0),
+    ("human-centered computing", 20.0, 79.0),
+    ("networks and security", 17.0, 76.0),
+    ("software engineering", 15.0, 76.0),
+    ("computing systems", 29.0, 77.0),
+];
+
+#[test]
+fn the_majors_own_electives_match_the_values_worked_out_separately() {
+    for (name, elective, major) in MAJOR_ELECTIVES {
+        let metrics = metrics_of(name);
+        assert_close(metrics.major_elective_credits, elective, name);
+        assert_close(metrics.major_credits, major, name);
+        assert_close(
+            metrics.major_elective_share.expect(name),
+            elective / major,
+            name,
+        );
+    }
+}

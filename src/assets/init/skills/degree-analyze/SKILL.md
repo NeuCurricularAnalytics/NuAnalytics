@@ -41,8 +41,10 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   changes them. `elective_share` is the part of the degree's credits a student chooses from
   a list of at least five options (`pool_credits`) or an open slot (`open_credits`). The
   other credits laid out are `either_or_credits`, a smaller choice such as "MATH 156 or 160"
-  or one of a few paths, and `fixed_credits`, no choice at all. The values depend on how the degree was written down,
-  so compare degrees that were written the same way.
+  or one of a few paths, and `fixed_credits`, no choice at all. `major_elective_share` is
+  the elective share within the major; give both, since general education is often alike
+  across a school's programs. The values depend on how the degree was written down, so
+  compare degrees that were written the same way.
 - **Placeholders:** `FE01`, `ELEC001` and similar courses stand in for electives no
   specific course was chosen for. They are not real courses; say so when one shows up
   in a schedule.

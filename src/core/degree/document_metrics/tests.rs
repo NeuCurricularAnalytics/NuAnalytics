@@ -597,3 +597,51 @@ fn a_degree_that_lays_out_nothing_has_no_share() {
     );
     assert_eq!(m.elective_share, Some(0.0));
 }
+
+/// The 60-credit major of issue 28: 48 credits required, 3 from a choice of 1 of 3, and 9 from
+/// a pool of 20.
+#[test]
+fn a_major_is_measured_apart_from_the_rest_of_the_degree() {
+    let m = metrics(
+        TOTAL_120,
+        &format!(
+            "  core: {{ type: all, category: major, courses: {} }}
+  small: {{ type: select, category: supporting, count: 1, from: {{ courses: {} }} }}
+  large: {{ type: select, category: Major, count: 3, from: {{ courses: {} }} }}
+  gen_ed: {{ type: select, category: gen_ed, credits: 30, from: {{ include: ['*:*'] }} }}
+  untagged: {{ type: select, count: 2, from: {{ courses: {} }} }}
+",
+            courses(1, 16),
+            courses(17, 19),
+            courses(20, 39),
+            courses(1, 10),
+        ),
+    );
+    assert_eq!((m.major_elective_credits, m.major_credits), (9.0, 60.0));
+    assert_eq!(m.major_elective_share, Some(0.15));
+    assert_eq!(m.elective_share, Some(45.0 / 120.0));
+}
+
+#[test]
+fn an_open_slot_of_the_major_is_elective_and_its_options_take_its_category() {
+    let m = metrics(
+        TOTAL_120,
+        "  open: { type: select, category: major, credits: 6, from: { include: ['*:*'] } }
+  paths:
+    type: one_of
+    category: supporting
+    options:
+      - { id: a, name: A, requirements: [{ type: all, category: gen_ed, courses: [X1, X2] }] }
+",
+    );
+    assert_eq!((m.major_elective_credits, m.major_credits), (6.0, 12.0));
+}
+
+#[test]
+fn a_degree_with_no_major_requirement_has_no_major_share() {
+    let m = metrics(
+        TOTAL_120,
+        "  r: { type: all, category: gen_ed, courses: [X1] }\n",
+    );
+    assert_eq!((m.major_credits, m.major_elective_share), (0.0, None));
+}
