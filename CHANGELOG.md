@@ -4,6 +4,11 @@ All notable changes to NuAnalytics are recorded here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project uses semantic versioning.
 
+## [Unreleased]
+
+### Fixed
+- `get_course_detail` lists the courses that depend on a course in the same order every time.
+
 ## [0.8.0] — 2026-12-30
 
 **Before upgrading, if you run a database:**
