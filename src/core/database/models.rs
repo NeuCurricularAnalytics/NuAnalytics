@@ -209,11 +209,15 @@ pub struct DemographicRepresentation {
     /// Representation ratio: `completion_pct` / `baseline_pct` (1.0 = proportional). A pooled
     /// row takes it from the counts instead, which is a little more exact.
     pub representation_ratio: Option<f64>,
+    /// Uptake: `completions` as a percentage of `baseline_completions`, the part of the
+    /// group's graduates who took this field. `None` without a baseline, or when the baseline
+    /// has none of the group.
+    pub uptake_pct: Option<f64>,
     /// Women and men rows only: 50 times the group's share of the field over its share of the
     /// baseline, from the counts. 50 means the two shares are equal, less means the group is
     /// underrepresented in the field. Left out without a baseline, when the field has no
     /// graduates, and when the baseline has none of the group.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub normalized_pct: Option<f64>,
     /// Whether the row adds up others (the URM row), so that a caller who sums the rows can
     /// leave it out. Only written when true.
@@ -222,7 +226,7 @@ pub struct DemographicRepresentation {
     /// Pooled rows only: whether the field is too small for its ratio to mean much, because
     /// it would have few graduates of these groups even at the school's rate. Left out
     /// without a baseline.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub small_n: Option<bool>,
 }
 

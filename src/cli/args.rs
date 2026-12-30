@@ -1082,8 +1082,8 @@ pub struct DemographicsArgs {
     /// Shape of the result: grouped by demographic only, by school, or by CIP code.
     #[arg(long = "group-by", value_enum, default_value = "total")]
     pub group_by: DemographicsGrouping,
-    /// Counts only — skips the baseline query, so the ratio fields come back null
-    /// (rendered blank by `--format table`).
+    /// Counts and shares only, with nothing compared to the baseline: no ratios,
+    /// `normalized_pct` or uptake.
     #[arg(long)]
     pub raw: bool,
     /// Maximum schools returned by `--group-by school` (default 50, max 200).
@@ -1199,7 +1199,7 @@ pub enum QuerySubcommand {
     /// IPEDS completion demographics: who earns degrees, by race and gender.
     ///
     /// Reports raw counts and a representation ratio, where 1.0 is parity. `--raw` drops
-    /// the ratio and leaves the counts.
+    /// every comparison and leaves the counts and shares.
     ///
     /// The ratio's baseline is the group's share of every completion at the matched
     /// schools in the same year, award level and majors, across all CIPs — the
@@ -1211,6 +1211,10 @@ pub enum QuerySubcommand {
     /// Women and men rows also have `normalized_pct`: 50 times the ratio, worked out from
     /// the counts and so more exact than the rounded ratio beside it. 50 means the group's
     /// share here equals its share of all graduates. The two need not add to 100.
+    ///
+    /// `uptake_pct` is the percentage of the group's graduates who took this field, which
+    /// shows growth that shares hide. `uptake_ratio_men_women` is men's over women's: 6.7
+    /// means men take the field at 6.7 times women's rate.
     ///
     /// Each list of groups ends with a `URM` row. It adds up the underrepresented minority
     /// groups (`--urm-groups`) and compares them as one, which averaging their ratios would

@@ -145,9 +145,9 @@ pub struct CompletionDemographicsRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_i32")]
     pub major_num: Option<i32>,
-    /// Include representation ratios (default true).
+    /// Include the comparisons with the baseline (default true).
     #[schemars(
-        description = "Include representation ratios against the graduates of every field, at the same award level and majors — pooled over the matched schools for total, each school's own otherwise (default true)"
+        description = "Compare each group with the graduates of every field at the same award level and majors, pooled over the matched schools for total and each school's own otherwise (default true). false gives counts and shares only: no representation ratios, normalized_pct, uptake_pct or uptake_ratio_men_women (men's uptake over women's)"
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_representation: Option<bool>,
@@ -435,6 +435,8 @@ struct DemographicsResponse {
     urm_groups: Vec<&'static str>,
     small_n_cutoff: i64,
     total_completions: i64,
+    /// See [`uptake_ratio_men_women`].
+    uptake_ratio_men_women: Option<f64>,
     demographics: Vec<DemographicRepresentation>,
     /// Race × gender cross-tabulation — gender parity within each racial group
     /// and representation ratios for each gender-race combination.
@@ -468,6 +470,7 @@ struct RowDemographic {
     baseline_completions: Option<i64>,
     baseline_pct: Option<f64>,
     representation_ratio: Option<f64>,
+    uptake_pct: Option<f64>,
     // The rest as in [`DemographicRepresentation`].
     #[serde(skip_serializing_if = "Option::is_none")]
     normalized_pct: Option<f64>,
@@ -486,6 +489,8 @@ struct CompletionRow {
     award_level: Option<i32>,
     major_num: Option<i32>,
     total: i64,
+    /// See [`uptake_ratio_men_women`].
+    uptake_ratio_men_women: Option<f64>,
     demographics: Vec<RowDemographic>,
 }
 
@@ -518,6 +523,8 @@ struct SchoolDemographicsResult {
     carnegie_class: Option<i32>,
     year: Option<i32>,
     total_completions: i64,
+    /// See [`uptake_ratio_men_women`].
+    uptake_ratio_men_women: Option<f64>,
     demographics: Vec<DemographicRepresentation>,
     /// Race × gender cross-tabulation for this school's selected completions.
     cross_tab: Vec<CrossTabRow>,
@@ -815,6 +822,7 @@ fn total_response(
         urm_groups: pooling.labels(),
         small_n_cutoff: pooling.small_n_cutoff,
         total_completions: env.counts.total,
+        uptake_ratio_men_women: uptake_ratio_men_women(&env.counts, baseline.as_ref()),
         demographics: build_demographics(&env.counts, baseline.as_ref(), pooling),
         cross_tab: build_cross_tab(&env.counts, baseline.as_ref()),
     })
@@ -851,6 +859,7 @@ fn schools_response(
                 carnegie_class: s.carnegie_class,
                 year,
                 total_completions: s.counts.total,
+                uptake_ratio_men_women: uptake_ratio_men_women(&s.counts, baseline.as_ref()),
                 demographics: build_demographics(&s.counts, baseline.as_ref(), pooling),
                 cross_tab: build_cross_tab(&s.counts, baseline.as_ref()),
             }
@@ -932,9 +941,9 @@ fn cip_response(
 /// request that leaves either open gets a baseline wider than its rows.
 const fn cip_note(req: &CompletionDemographicsRequest) -> &'static str {
     if req.award_level.is_some() && req.major_num.is_some() {
-        "baseline_pct, representation_ratio and normalized_pct compare this CIP row to the school's completions across all CIPs"
+        "baseline_pct, the ratios, normalized_pct and uptake compare each CIP row with the school's completions across all CIPs"
     } else {
-        "baseline_pct, representation_ratio and normalized_pct compare this CIP row to the school's completions across all CIPs. A row is one award level and one major number, and the baseline covers every one not filtered: pass award_level and major_num to compare like with like"
+        "baseline_pct, the ratios, normalized_pct and uptake compare each CIP row with the school's completions across all CIPs. A row is one award level and one major number, and the baseline covers every one not filtered: pass award_level and major_num to compare like with like"
     }
 }
 
@@ -946,6 +955,7 @@ fn build_completion_row(
 ) -> CompletionRow {
     CompletionRow {
         year: row.year,
+        uptake_ratio_men_women: uptake_ratio_men_women(&row.counts, school),
         demographics: build_row_demographics(&row.counts, school, pooling),
         cip_code: row.cip_code,
         cip_title: row.cip_title,
@@ -970,6 +980,7 @@ fn build_row_demographics(
             baseline_completions: g.baseline_count,
             baseline_pct: g.baseline_pct,
             representation_ratio: g.ratio,
+            uptake_pct: g.uptake_pct,
             normalized_pct: g.normalized_pct,
             pooled: g.pooled,
             small_n: g.small_n,
@@ -1053,6 +1064,7 @@ struct GroupComparison {
     baseline_count: Option<i64>,
     baseline_pct: Option<f64>,
     ratio: Option<f64>,
+    uptake_pct: Option<f64>,
     normalized_pct: Option<f64>,
     pooled: bool,
     small_n: Option<bool>,
@@ -1086,6 +1098,7 @@ fn compare_groups(
                 baseline_count: raw.map(|r| r.group_in_school),
                 baseline_pct,
                 ratio: baseline_pct.and_then(|bp| representation_ratio(share, bp)),
+                uptake_pct: raw.and_then(GroupCounts::uptake_pct),
                 normalized_pct: None,
                 pooled: kind == GroupKind::Pooled,
                 small_n: None,
@@ -1103,6 +1116,23 @@ fn compare_groups(
             row
         })
         .collect()
+}
+
+/// Men's uptake of the field over women's: 2.0 means men take it at twice women's rate.
+/// `None` without a baseline, when no women took the field, and when the baseline has no men.
+fn uptake_ratio_men_women(
+    counts: &DemographicCounts,
+    baseline: Option<&DemographicCounts>,
+) -> Option<f64> {
+    let baseline = baseline?;
+    let group = |group_in_field, group_in_school| GroupCounts {
+        group_in_field,
+        field: counts.total,
+        group_in_school,
+        school: baseline.total,
+    };
+    let men = group(counts.total_men, baseline.total_men);
+    men.uptake_over(group(counts.total_women, baseline.total_women))
 }
 
 /// Build the race × gender cross-tabulation from aggregated demographic counts.
@@ -1167,6 +1197,7 @@ fn build_demographics(
             baseline_total: baseline.map(|b| b.total),
             baseline_pct: g.baseline_pct,
             representation_ratio: g.ratio,
+            uptake_pct: g.uptake_pct,
             normalized_pct: g.normalized_pct,
             pooled: g.pooled,
             small_n: g.small_n,
@@ -1689,6 +1720,66 @@ mod tests {
                 let pooled = answer["urm_groups"].as_array().unwrap();
                 assert_eq!(pooled.last().unwrap(), last, "{answer}");
             }
+        }
+    }
+
+    /// The ratio of men's uptake to women's, read from the object that holds the list of
+    /// groups: the first school, the first CIP row, or the answer itself.
+    fn uptake_ratio(answer: &serde_json::Value) -> Option<&serde_json::Value> {
+        [&answer["schools"][0], &answer["rows"][0], answer]
+            .into_iter()
+            .find(|holder| holder.is_object())?
+            .get("uptake_ratio_men_women")
+    }
+
+    #[tokio::test]
+    async fn every_row_has_its_uptake_and_every_list_of_groups_one_ratio() {
+        for (_, answer) in ask_every_grouping(&CompletionDemographicsRequest::default()).await {
+            let given: Vec<_> = group_rows(&answer)
+                .iter()
+                .map(|row| (row["group"].as_str().unwrap(), row["uptake_pct"].as_f64()))
+                .collect();
+            assert_eq!(
+                given,
+                [
+                    ("Women", Some(1.43)),
+                    ("Men", Some(9.57)),
+                    ("Hispanic/Latino", Some(4.46)),
+                    ("Black or African American", Some(4.26)),
+                    // Nobody at the school in this stub, so there is nothing to divide by.
+                    ("Asian", None),
+                    ("White", None),
+                    ("American Indian/Alaska Native", Some(0.0)),
+                    ("Native Hawaiian/Pacific Islander", Some(0.0)),
+                    ("Two or More Races", Some(3.88)),
+                    ("Nonresident Alien", None),
+                    ("Unknown Race/Ethnicity", None),
+                    ("URM", Some(4.29)),
+                ]
+            );
+            assert_eq!(uptake_ratio(&answer), Some(&6.68.into()), "{answer}");
+        }
+    }
+
+    #[tokio::test]
+    async fn uptake_is_null_without_a_baseline() {
+        let req = CompletionDemographicsRequest {
+            include_representation: Some(false),
+            ..Default::default()
+        };
+        for (_, answer) in ask_every_grouping(&req).await {
+            for row in group_rows(&answer) {
+                assert_eq!(
+                    row.get("uptake_pct"),
+                    Some(&serde_json::Value::Null),
+                    "{row}"
+                );
+            }
+            assert_eq!(
+                uptake_ratio(&answer),
+                Some(&serde_json::Value::Null),
+                "{answer}"
+            );
         }
     }
 
@@ -2329,6 +2420,7 @@ mod tests {
                 "normalized_pct",
                 "representation_ratio",
                 "total_completions",
+                "uptake_pct",
             ]
             .into_iter()
             .collect()
@@ -2349,7 +2441,8 @@ mod tests {
                 "count",
                 "group",
                 "normalized_pct",
-                "representation_ratio"
+                "representation_ratio",
+                "uptake_pct"
             ]
             .into_iter()
             .collect()

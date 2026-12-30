@@ -28,6 +28,11 @@ project uses semantic versioning.
   `urm_groups` and `small_n_cutoff` (`--urm-groups`, `--small-n-cutoff`) change the groups,
   which definitions disagree on, and the cutoff. Code that adds up every row must skip this
   one.
+- **Uptake** in completion demographics: `uptake_pct` on every row is the percentage of the
+  group's graduates who took the field, and `uptake_ratio_men_women` compares men's with
+  women's. Shares can hide growth: from 2022 to 2025, women's share of US computer science
+  bachelor's degrees rose from 21% to 23%, while the part of women graduates who took one
+  rose by 39%.
 - `group_by=cip` rows have `baseline_completions`, the count behind `baseline_pct`.
 - `db query demographics --major-num <1|2>` counts first or second majors only, as
   `major_num` does over MCP.
