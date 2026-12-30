@@ -194,7 +194,9 @@ fn columns(rows: &[serde_json::Value]) -> Vec<String> {
 fn scalar(v: &serde_json::Value) -> String {
     let raw = match v {
         serde_json::Value::Null => String::new(),
-        serde_json::Value::String(s) => s.clone(),
+        // Text from the database, which any member can write: a control character in it could
+        // move the cursor or recolour the terminal.
+        serde_json::Value::String(s) => s.replace(char::is_control, "\u{fffd}"),
         other => other.to_string(),
     };
     if raw.chars().count() > MAX_CELL {
@@ -314,6 +316,16 @@ mod tests {
             !out.contains("nothing"),
             "an empty list says nothing: {out}"
         );
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        let hostile = "A\u{1b}[31mB\u{7}\nC\u{9b}2J";
+        let text = json!({"rows": [{"name": hostile}], "note": hostile, "list": [hostile]});
+        let out = render(&text.to_string(), OutputFormat::Table);
+        assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+        // Header, rule, one row, a blank line and the footer: the name added no line.
+        assert_eq!(out.lines().count(), 5, "{out:?}");
     }
 
     #[test]

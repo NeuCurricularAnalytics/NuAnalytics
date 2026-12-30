@@ -3,6 +3,9 @@
 //! The demographics answers round their percentages to two decimals and their ratios are
 //! built on those. A figure that multiplies such a ratio multiplies its rounding too: 0.29
 //! times 50 is 14.5, where the counts give 14.26. So these start from the counts.
+//!
+//! They also stay in whole numbers until the last step. In floating point an exact tie such
+//! as 14.375 can come out just below itself and round down.
 
 /// The four counts behind every comparison of one group with its school.
 #[derive(Debug, Clone, Copy)]
@@ -18,68 +21,65 @@ pub(super) struct GroupCounts {
 }
 
 impl GroupCounts {
-    /// The group's share of the field over its share of the school, not rounded. `None`
-    /// when the field has no graduates or the school graduated none of the group.
-    fn parity(self) -> Option<f64> {
-        if self.field == 0 || self.group_in_school == 0 {
-            return None;
-        }
-        // One division of whole numbers: dividing twice can put an exact tie, like 4.125,
-        // just below it, and the tie then rounds down.
-        Some(share(
-            self.group_in_field * self.school,
-            self.field * self.group_in_school,
-        ))
+    /// `scale` times the parity: the group's share of the field over its share of the
+    /// school. `None` when the field has no graduates or the school graduated none of the
+    /// group.
+    fn scaled_parity(self, scale: i128) -> Option<f64> {
+        rounded(
+            scale * times(self.group_in_field, self.school),
+            times(self.field, self.group_in_school),
+        )
     }
 
     /// Normalized percentage: 50 times the parity, so 50 means the two shares are equal. An
     /// index, not a share: it passes 100 when the parity passes 2, and the values for women
     /// and men need not add to 100.
     pub(super) fn normalized_pct(self) -> Option<f64> {
-        self.parity().map(|parity| round2(50.0 * parity))
+        self.scaled_parity(50)
     }
 
     /// The parity as a representation ratio, 1.0 when the two shares are equal.
     pub(super) fn representation_ratio(self) -> Option<f64> {
-        self.parity().map(round2)
+        self.scaled_parity(1)
     }
 
     /// Uptake: the percentage of the group's graduates who took the field. `None` when the
     /// school graduated none of the group.
     pub(super) fn uptake_pct(self) -> Option<f64> {
-        (self.group_in_school != 0)
-            .then(|| round2(100.0 * share(self.group_in_field, self.group_in_school)))
+        rounded(times(100, self.group_in_field), self.group_in_school.into())
     }
 
-    /// This group's uptake over `other`'s, from the counts. `None` when the school graduated
-    /// none of this group, or nobody of `other` took the field.
+    /// This group's uptake over `other`'s. `None` when the school graduated none of this
+    /// group, or nobody of `other` took the field.
     pub(super) fn uptake_over(self, other: Self) -> Option<f64> {
-        if self.group_in_school == 0 || other.group_in_field == 0 {
-            return None;
-        }
-        Some(round2(share(
-            self.group_in_field * other.group_in_school,
-            self.group_in_school * other.group_in_field,
-        )))
+        rounded(
+            times(self.group_in_field, other.group_in_school),
+            times(self.group_in_school, other.group_in_field),
+        )
     }
 
     /// Whether the field would have fewer than `cutoff` of the group's graduates if it had
-    /// the school's share of them. Compared in whole numbers, so the cutoff itself is exact.
-    pub(super) const fn expects_fewer_than(self, cutoff: i64) -> bool {
-        self.field * self.group_in_school < cutoff * self.school
+    /// the school's share of them.
+    pub(super) fn expects_fewer_than(self, cutoff: i64) -> bool {
+        times(self.field, self.group_in_school) < times(cutoff, self.school)
     }
 }
 
-/// `part` of `whole`, for counts of graduates and products of two of them, which stay below
-/// the 2^53 an `f64` holds exactly: IPEDS counts about 6 million awards a year.
-#[allow(clippy::cast_precision_loss)]
-pub(super) fn share(part: i64, whole: i64) -> f64 {
-    part as f64 / whole as f64
+/// `a * b` in 128 bits: counts come from the database, and no two of them can overflow it.
+fn times(a: i64, b: i64) -> i128 {
+    i128::from(a) * i128::from(b)
 }
 
-/// Two decimals, as every percentage and ratio of these answers is given.
-pub(super) fn round2(value: f64) -> f64 {
-    (value * 100.0).round() / 100.0
+/// `numerator / denominator` to two decimals, a tie rounding up, as every percentage and
+/// ratio of these answers is given. `None` when the denominator is 0.
+fn rounded(numerator: i128, denominator: i128) -> Option<f64> {
+    if denominator == 0 {
+        return None;
+    }
+    let hundredths = (200 * numerator + denominator).div_euclid(2 * denominator);
+    // Exact far beyond any real count: an `f64` holds every whole number up to 2^53.
+    #[allow(clippy::cast_precision_loss)]
+    Some(hundredths as f64 / 100.0)
 }
 
 #[cfg(test)]
@@ -158,7 +158,7 @@ mod tests {
                 Some(0.85),
             ),
             ("Duke 2025, URM", counts(45, 238, 437, 2258), Some(0.98)),
-            ("a tie, 4.125, rounds up", counts(2, 3, 80, 495), Some(4.13)),
+            ("a tie, 4.125", counts(2, 3, 80, 495), Some(4.13)),
             (
                 "none of the group at the school",
                 counts(0, 6, 0, 100),
@@ -230,6 +230,27 @@ mod tests {
         ] {
             assert_eq!(men.uptake_over(women), None, "{name}");
         }
+    }
+
+    #[test]
+    fn exact_ties_round_up_in_every_figure() {
+        // 14.375, 25.625 and 1.375.
+        assert_eq!(counts(23, 30, 160, 200).uptake_pct(), Some(14.38));
+        assert_eq!(counts(1, 2, 160, 164).normalized_pct(), Some(25.63));
+        let twice = counts(11, 20, 100, 200).uptake_over(counts(8, 20, 100, 200));
+        assert_eq!(twice, Some(1.38));
+    }
+
+    #[test]
+    fn counts_no_school_has_do_not_overflow() {
+        // Any member can write counts, and a sum of them can pass what 64 bits hold when
+        // multiplied. The same share in both is still a parity of 1.
+        let huge = 4_000_000_000;
+        let group = counts(huge / 2, huge, huge, 2 * huge);
+        assert_eq!(group.representation_ratio(), Some(1.0));
+        assert_eq!(group.normalized_pct(), Some(50.0));
+        assert_eq!(group.uptake_over(group), Some(1.0));
+        assert!(!group.expects_fewer_than(i64::from(i32::MAX) / 2));
     }
 
     #[test]
