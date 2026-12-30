@@ -25,6 +25,8 @@ project uses semantic versioning.
   `major_num` does over MCP.
 
 ### Fixed
+- Analyzing several degrees at once could join two rows of `index.csv` into one broken line.
+  It was rare, and only with more than one job.
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
 
 ## [0.8.0] — 2026-12-30

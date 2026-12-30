@@ -697,13 +697,20 @@ pub fn append_degree_summary_jsonl(
     let summary = DegreeSummary::from_analysis(school, degree, stats, selected);
     let json_line = summary.to_json_line()?;
 
-    let mut file = std::fs::OpenOptions::new()
+    append_line(output_path, &json_line)?;
+    Ok(())
+}
+
+/// Add `line` and its line break to the end of a file, creating it if need be.
+///
+/// Both go in one write. `writeln!` on a file makes two, and another process appending to the
+/// same file (`degree analyze` with several jobs) could write its row between them.
+fn append_line(path: &Path, line: &str) -> std::io::Result<()> {
+    std::fs::OpenOptions::new()
         .create(true)
         .append(true)
-        .open(output_path)?;
-
-    writeln!(file, "{json_line}")?;
-    Ok(())
+        .open(path)?
+        .write_all(format!("{line}\n").as_bytes())
 }
 
 /// Index CSV header for multi-degree analysis
@@ -743,17 +750,12 @@ pub fn export_index_csv(
     // Check if file exists to determine if we need header
     let needs_header = !output_path.exists();
 
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&output_path)?;
-
     if needs_header {
-        writeln!(file, "{INDEX_CSV_HEADER}")?;
+        append_line(&output_path, INDEX_CSV_HEADER)?;
     }
 
     let row = format_index_csv_row(school, degree, stats, selected);
-    writeln!(file, "{row}")?;
+    append_line(&output_path, &row)?;
 
     Ok(output_path)
 }
@@ -1189,6 +1191,33 @@ mod tests {
             1,
             "Header should appear exactly once"
         );
+    }
+
+    #[test]
+    fn test_export_index_csv_keeps_rows_whole_when_workers_share_the_file() {
+        const WORKERS: usize = 8;
+        const ROWS_EACH: usize = 200;
+        let tmp = TempDir::new().unwrap();
+        write_index_csv_header(tmp.path()).unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..WORKERS {
+                scope.spawn(|| {
+                    let (school, degree) = (create_test_school(), create_test_degree());
+                    let (stats, selected) = (create_test_stats(), create_test_selected());
+                    for _ in 0..ROWS_EACH {
+                        export_index_csv(&school, &degree, &stats, &selected, tmp.path()).unwrap();
+                    }
+                });
+            }
+        });
+        let contents = fs::read_to_string(tmp.path().join("index.csv")).unwrap();
+        let columns = INDEX_CSV_HEADER.split(',').count();
+        let broken = contents
+            .lines()
+            .filter(|line| line.split(',').count() != columns)
+            .count();
+        assert_eq!(broken, 0, "rows run together or are blank");
+        assert_eq!(contents.lines().count(), 1 + WORKERS * ROWS_EACH);
     }
 
     #[test]
