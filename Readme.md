@@ -42,7 +42,8 @@ changes.
   degrees) and a store of degree programs with their analysis. `db import` stores analyzed
   degrees, and `db query`, `db report`, `degree analyze --from-db` and the MCP tools read
   them back. `db cip` records the CIP codes (federal codes for fields of study) that
-  schools confirm for their programs. Every read and write needs a signed-in session. See
+  schools confirm for their programs. `db doctor` checks a whole database setup and names
+  what to fix. Every read and write needs a signed-in session. See
   [Database setup](docs/database/setup.md).
 - **MCP server** (optional): tools that let a model author, validate, analyze and render
   degrees, read stored programs and their analysis, and query completion demographics or
@@ -70,6 +71,18 @@ From a checkout:
 ```bash
 cargo build --release      # the binary is target/release/nuanalytics
 ```
+
+### Upgrading to 0.8.0
+
+- **Degree results change.** Several fixes make plans hold what a degree asks for, required
+  general-education courses among them. Analyze a degree again before comparing it with an
+  older result.
+- **If you run a database:** apply `docs/database/programs-schema.sql` again, which closes a
+  security hole; sign in once with `nuanalytics db login`; then run `nuanalytics db doctor`.
+  [Databases set up before 0.8.0](docs/database/setup.md#databases-set-up-before-080) has
+  the steps.
+
+[CHANGELOG.md](./CHANGELOG.md) has the full list.
 
 ## Quick start
 
