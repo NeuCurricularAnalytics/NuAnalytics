@@ -19,6 +19,7 @@ pub mod lookup;
 pub mod metrics;
 pub mod program_demographics;
 pub mod report_source;
+mod representation;
 pub mod schema_doc;
 pub mod sql;
 

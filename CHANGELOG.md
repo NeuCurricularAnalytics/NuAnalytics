@@ -16,6 +16,11 @@ project uses semantic versioning.
   `second` or `both`, or null when no baseline was asked for.
 
 ### Added
+- **Normalized percentage of women** (and men) in completion demographics:
+  `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
+  equals their share of all graduates and less means underrepresented, so schools with
+  different gender mixes can be compared. At a school where women earn 56% of all degrees and 16% of those in computer
+  science, it is 14.
 - `db query demographics --major-num <1|2>` counts first or second majors only, as
   `major_num` does over MCP.
 
