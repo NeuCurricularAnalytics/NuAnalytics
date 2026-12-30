@@ -1199,6 +1199,10 @@ pub enum QuerySubcommand {
     /// there"; this database holds no enrolment data. `total` pools that denominator
     /// across every matched institution, while `school` and `cip` use each school's own.
     ///
+    /// Women and men rows also have `normalized_pct`, 50 times the ratio read as a
+    /// percentage: 50 means the field matches its school. It is an index, so the two do not
+    /// add to 100.
+    ///
     /// `--group-by` picks what a row is: `total` gives one row per race/gender group
     /// aggregated over everything matched, `school` one row per institution, and `cip`
     /// one row per CIP code at a single school. A filter the chosen grouping cannot apply

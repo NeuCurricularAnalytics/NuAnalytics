@@ -36,8 +36,9 @@ use std::ops::AddAssign;
 use std::sync::Arc;
 
 use super::catalog;
+use super::representation::GroupCounts;
 use super::sql::SqlError;
-use crate::core::database::models::DemographicRepresentation;
+use crate::core::database::models::{DemographicRepresentation, GenderIndex};
 use crate::core::database::DbClient;
 use crate::core::json::{error_code, parse_comma_list, to_json_pretty};
 use serde::{Deserialize, Serialize};
@@ -442,6 +443,9 @@ struct RowDemographic {
     cip_pct: f64,
     baseline_pct: Option<f64>,
     representation_ratio: Option<f64>,
+    /// Set on the women and men rows only.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    gender: Option<GenderIndex>,
 }
 
 #[derive(Debug, Serialize)]
@@ -908,6 +912,7 @@ fn build_row_demographics(
             cip_pct: g.pct,
             baseline_pct: g.baseline_pct,
             representation_ratio: g.ratio,
+            gender: g.gender,
         })
         .collect()
 }
@@ -915,6 +920,20 @@ fn build_row_demographics(
 // ============================================================================
 // Shared presentation math
 // ============================================================================
+
+/// One row of a demographics answer: a group and its graduates.
+struct Group {
+    label: &'static str,
+    count: i64,
+    kind: GroupKind,
+}
+
+/// What a group is a part of, which decides the fields its row has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum GroupKind {
+    Gender,
+    Race,
+}
 
 /// One racial/ethnic group's completions.
 struct RaceCounts {
@@ -965,10 +984,19 @@ impl DemographicCounts {
     }
 
     /// Women, men, then each racial/ethnic group: the rows of a demographics answer.
-    fn groups(&self) -> Vec<(&'static str, i64)> {
+    fn groups(&self) -> Vec<Group> {
         [("Women", self.total_women), ("Men", self.total_men)]
             .into_iter()
-            .chain(self.races().map(|r| (r.label, r.men + r.women)))
+            .map(|(label, count)| Group {
+                label,
+                count,
+                kind: GroupKind::Gender,
+            })
+            .chain(self.races().into_iter().map(|r| Group {
+                label: r.label,
+                count: r.men + r.women,
+                kind: GroupKind::Race,
+            }))
             .collect()
     }
 }
@@ -981,6 +1009,7 @@ struct GroupComparison {
     baseline_count: Option<i64>,
     baseline_pct: Option<f64>,
     ratio: Option<f64>,
+    gender: Option<GenderIndex>,
 }
 
 /// Every group of `counts` ([`DemographicCounts::groups`]) compared with `baseline`.
@@ -993,10 +1022,16 @@ fn compare_groups(
         .groups()
         .into_iter()
         .enumerate()
-        .map(|(i, (label, count))| {
-            let baseline_count = baseline_groups.as_ref().map(|groups| groups[i].1);
+        .map(|(i, Group { label, count, kind })| {
+            let baseline_count = baseline_groups.as_ref().map(|groups| groups[i].count);
             let share = pct(count, counts.total);
             let baseline_pct = baseline.zip(baseline_count).map(|(b, n)| pct(n, b.total));
+            let raw = baseline.zip(baseline_count).map(|(b, n)| GroupCounts {
+                group_in_field: count,
+                field: counts.total,
+                group_in_school: n,
+                school: b.total,
+            });
             GroupComparison {
                 label,
                 count,
@@ -1004,6 +1039,9 @@ fn compare_groups(
                 baseline_count,
                 baseline_pct,
                 ratio: baseline_pct.and_then(|bp| representation_ratio(share, bp)),
+                gender: (kind == GroupKind::Gender).then(|| GenderIndex {
+                    normalized_pct: raw.and_then(GroupCounts::normalized_pct),
+                }),
             }
         })
         .collect()
@@ -1072,6 +1110,7 @@ fn build_demographics(
             baseline_total: baseline.map(|b| b.total),
             baseline_pct: g.baseline_pct,
             representation_ratio: g.ratio,
+            gender: g.gender,
         })
         .collect()
 }
@@ -1404,7 +1443,9 @@ mod tests {
         req: &CompletionDemographicsRequest,
     ) -> Vec<(serde_json::Value, serde_json::Value)> {
         let field = serde_json::to_value(counts(100, 60, 40)).unwrap();
-        let school = serde_json::to_value(counts(1000, 600, 400)).unwrap();
+        // The queries return a null baseline unless asked for one.
+        let school = wants_baseline(req).then(|| counts(1000, 600, 400));
+        let school = serde_json::to_value(school).unwrap();
         let mut row = field.clone();
         row["cip_code"] = "11.0701".into();
         let envelope = serde_json::json!([{
@@ -1446,6 +1487,42 @@ mod tests {
                 assert_eq!(sent["major_num"], serde_json::json!(major_num), "{sent}");
                 assert_eq!(sent["with_baseline"], true, "{sent}");
                 assert_eq!(answer["baseline_majors"], named, "{answer}");
+            }
+        }
+    }
+
+    /// The rows that list one entry per group, whatever the grouping calls their parent.
+    fn group_rows(answer: &serde_json::Value) -> &Vec<serde_json::Value> {
+        [
+            &answer["demographics"],
+            &answer["schools"][0]["demographics"],
+            &answer["rows"][0]["demographics"],
+        ]
+        .into_iter()
+        .find_map(serde_json::Value::as_array)
+        .expect("an answer lists its groups")
+    }
+
+    #[tokio::test]
+    async fn women_and_men_rows_carry_a_normalized_percentage_at_every_grouping() {
+        // The stub's field and school are both 40% women, so each index is 50.
+        for (_, answer) in ask_every_grouping(&CompletionDemographicsRequest::default()).await {
+            let rows = group_rows(&answer);
+            for row in &rows[..2] {
+                assert_eq!(row["normalized_pct"], 50.0, "{row}");
+            }
+            for row in &rows[2..] {
+                assert_eq!(row.get("normalized_pct"), None, "{row}");
+            }
+        }
+        let raw = CompletionDemographicsRequest {
+            include_representation: Some(false),
+            ..Default::default()
+        };
+        for (_, answer) in ask_every_grouping(&raw).await {
+            for row in &group_rows(&answer)[..2] {
+                let index = row.get("normalized_pct");
+                assert_eq!(index, Some(&serde_json::Value::Null), "{row}");
             }
         }
     }
@@ -2049,6 +2126,7 @@ mod tests {
                 "completion_pct",
                 "completions",
                 "group",
+                "normalized_pct",
                 "representation_ratio",
                 "total_completions",
             ]
@@ -2069,6 +2147,7 @@ mod tests {
                 "cip_pct",
                 "count",
                 "group",
+                "normalized_pct",
                 "representation_ratio"
             ]
             .into_iter()

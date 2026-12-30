@@ -208,6 +208,20 @@ pub struct DemographicRepresentation {
     pub baseline_pct: Option<f64>,
     /// Representation ratio: `completion_pct` / `baseline_pct` (1.0 = proportional)
     pub representation_ratio: Option<f64>,
+    /// Set on the women and men rows only.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub gender: Option<GenderIndex>,
+}
+
+/// What the women and men rows of a demographics answer have and the others do not.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct GenderIndex {
+    /// The group's share of the field, relative to its share of the school, as a
+    /// percentage: 50 means the field matches the school, less means the group is
+    /// underrepresented in it. It is 50 times the representation ratio, taken from the
+    /// counts and not from the rounded ratio. `None` without a baseline, or when the school
+    /// graduated none of the group.
+    pub normalized_pct: Option<f64>,
 }
 
 // =============================================================================
