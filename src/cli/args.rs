@@ -1051,6 +1051,10 @@ pub struct DemographicsArgs {
     /// professional, other). Omit for all.
     #[arg(long = "award-level", value_name = "N")]
     pub award_level: Option<i32>,
+    /// Count first majors only (1) or second majors only (2), in the baseline too. Omit to
+    /// count both, where a double major counts under each of its CIPs.
+    #[arg(long = "major-num", value_name = "N", value_parser = clap::value_parser!(i32).range(1..=2))]
+    pub major_num: Option<i32>,
     /// Two-letter state code. Refused with `--group-by cip`, which is one school.
     #[arg(long, value_name = "CODE")]
     pub state: Option<String>,
@@ -1189,7 +1193,7 @@ pub enum QuerySubcommand {
     /// the ratio and leaves the counts.
     ///
     /// The ratio's baseline is the group's share of every completion at the matched
-    /// schools in the same year and award level, across all CIPs and both majors — the
+    /// schools in the same year, award level and majors, across all CIPs — the
     /// `baseline_completions`, `baseline_total` and `baseline_pct` columns. A ratio below
     /// 1.0 means "under-represented among these graduates relative to all graduates
     /// there"; this database holds no enrolment data. `total` pools that denominator

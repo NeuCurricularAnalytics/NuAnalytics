@@ -123,6 +123,7 @@ base AS (
     WHERE arg.with_baseline
       AND c.cip_code <> '99'
       AND (arg.award_level IS NULL OR c.award_level = arg.award_level)
+      AND (arg.major_num IS NULL OR c.major_num = arg.major_num)
     GROUP BY c.unitid
 )
 SELECT (SELECT year FROM yr)          AS year,

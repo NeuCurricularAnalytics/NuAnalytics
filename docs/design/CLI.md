@@ -68,9 +68,9 @@ exits 1.
 * `db query metrics`      — analysis runs for one program: `--degree` (program key or
   degree id), `--variant`, `--all`
 * `db query demographics` — IPEDS completions by race and gender: `--school`, `--cip`,
-  `--cip-codes`, `--year`, `--award-level`, `--group-by`, `--raw`. `--degree
-  <DEGREE_ID>` (with `--school`) answers for one program instead: each IPEDS year under
-  the CIP it was filed under that year, marked `confirmed` or `guessed`
+  `--cip-codes`, `--year`, `--award-level`, `--major-num`, `--group-by`, `--raw`.
+  `--degree <DEGREE_ID>` (with `--school`) answers for one program instead: each IPEDS year
+  under the CIP it was filed under that year, marked `confirmed` or `guessed`
 * `db query cip`          — the CIP catalogue: `--search`, `--prefix`, `--limit`
 * `db query lookup`       — an IPEDS lookup table, i.e. what the numeric codes mean
 * `db query --sql <FILE>` — one read-only SELECT from a file, plus `--max-rows`
@@ -185,8 +185,8 @@ program again adds a row rather than replacing one — so a program accumulates 
 analyzer versions. `--all` shows the history.
 
 **`db query demographics` ratios are never about enrolment.** The baseline is always the
-group's share of *all completions* in the same year and award level — every CIP, both
-majors — summed from `completions` with the CIP 99 grand-total rows left out; this
+group's share of *all completions* in the same year, award level and majors (`--major-num`,
+both when left out), across every CIP — summed from `completions` with the CIP 99 grand-total rows left out; this
 database holds no enrolment data. The output names it `baseline_completions`,
 `baseline_total` and `baseline_pct` (`baseline_pct` alone in the `cip` rows).
 `--group-by` picks what a row is — one aggregate (`total`), one institution (`school`), or

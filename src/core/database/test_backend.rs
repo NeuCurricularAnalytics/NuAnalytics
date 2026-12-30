@@ -1,5 +1,5 @@
-//! A stub `PostgREST` for tests: answers each request from a route table, and counts
-//! the writes.
+//! A stub `PostgREST` for tests: answers each request from a route table, counts the
+//! writes, and keeps what each function call sent.
 //!
 //! Reads every request in full — headers, then `Content-Length` bytes of body — before
 //! answering. A stub that answered after one read and closed would reset the connection
@@ -11,14 +11,16 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::DbClient;
 
-/// A stub backend. `GET`s answer with the body of the first route whose text appears in
-/// the request line (else `[]`); every other method is a write, answered with an empty
-/// body and `Content-Range: */1`.
+/// A stub backend. `GET`s and function calls (`/rpc/`) answer with the body of the first
+/// route whose text appears in the request line (else `[]`); every other request is a
+/// write, answered with an empty body and `Content-Range: */1`.
 pub struct Backend {
     /// The client pointed at it.
     pub client: DbClient,
     /// The request lines of the writes so far.
     writes: Arc<Mutex<Vec<String>>>,
+    /// The JSON body of each function call so far.
+    calls: Arc<Mutex<Vec<serde_json::Value>>>,
 }
 
 impl Backend {
@@ -30,6 +32,12 @@ impl Backend {
     /// The request line of each write, in order.
     pub fn requests(&self) -> Vec<String> {
         self.writes.lock().expect("no panic while held").clone()
+    }
+
+    /// The `params` each function call bound, in order.
+    pub fn params_sent(&self) -> Vec<serde_json::Value> {
+        let calls = self.calls.lock().expect("no panic while held");
+        calls.iter().map(|body| body["params"].clone()).collect()
     }
 }
 
@@ -59,15 +67,24 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
-/// The extra headers and body for one request: a `GET` answered from the first route in
-/// its request line (else `[]`), anything else recorded as a write.
+/// The extra headers and body for one request: a `GET` or a function call answered from the
+/// first route in its request line (else `[]`), anything else recorded as a write.
 fn respond(
     request: &str,
     routes: &[(&'static str, String)],
     writes: &Mutex<Vec<String>>,
+    calls: &Mutex<Vec<serde_json::Value>>,
 ) -> (&'static str, String) {
     let line = request.lines().next().unwrap_or("");
-    if line.starts_with("GET ") {
+    let is_call = line.contains("/rpc/");
+    if is_call {
+        let body = request.split_once("\r\n\r\n").map_or("", |(_, body)| body);
+        calls
+            .lock()
+            .expect("no panic while held")
+            .push(serde_json::from_str(body).expect("a function call sends JSON"));
+    }
+    if is_call || line.starts_with("GET ") {
         let body = routes
             .iter()
             .find(|(path, _)| line.contains(path))
@@ -90,13 +107,15 @@ pub async fn routed(routes: Vec<(&'static str, String)>) -> Backend {
     let url = format!("http://{}", listener.local_addr().expect("local addr"));
     let writes = Arc::new(Mutex::new(Vec::new()));
     let counter = writes.clone();
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let recorder = calls.clone();
     tokio::spawn(async move {
         loop {
             let Ok((mut stream, _)) = listener.accept().await else {
                 return;
             };
             let request = read_request(&mut stream).await;
-            let (extra, body) = respond(&request, &routes, &counter);
+            let (extra, body) = respond(&request, &routes, &counter, &recorder);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{extra}\
                  Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
@@ -108,6 +127,7 @@ pub async fn routed(routes: Vec<(&'static str, String)>) -> Backend {
     Backend {
         client: DbClient::new(&url, "anon", "jwt".to_string()).expect("stub client"),
         writes,
+        calls,
     }
 }
 

@@ -469,7 +469,7 @@ impl NuAnalyticsMcpServer {
 
     /// Completion demographics at the grouping the caller names
     #[tool(
-        description = "IPEDS completion demographics (race and gender of graduates) with representation ratios, 1.0 = parity, against the whole graduating population — pooled for total, each school's own otherwise. group_by: total aggregates the matched schools, school ranks them, cip lists one school's CIP codes (needs unitid). cip_prefix=\"11.\" is computing; the year defaults to the latest with data.",
+        description = "IPEDS completion demographics (race and gender of graduates) with representation ratios, 1.0 = parity, against the graduates of every field — pooled for total, each school's own otherwise. group_by: total aggregates the matched schools, school ranks them, cip lists one school's CIP codes (needs unitid). cip_prefix=\"11.\" is computing; the year defaults to the latest with data.",
         annotations(read_only_hint = true)
     )]
     fn get_completion_demographics(

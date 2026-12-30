@@ -19,8 +19,13 @@
 //! ## Representation ratio
 //!
 //! `(group_completions / total_completions) / (group_baseline / total_baseline)`, where the
-//! baseline is every completion in the same year and award level, across all CIPs and both
-//! majors — pooled over the matched institutions for `total`, each school's own otherwise.
+//! baseline is every completion in the same year and award level, across all CIPs — pooled
+//! over the matched institutions for `total`, each school's own otherwise. It counts the
+//! majors the request counts: first, second, or both when `major_num` is left out. The
+//! response says which in `baseline_majors`.
+//!
+//! In `cip` answers a row is one CIP code, award level *and* major number. Leave out
+//! `award_level` or `major_num`, and each row is set against a baseline of all of them.
 //!
 //! A ratio of 1.0 means the group is proportionally represented relative to the
 //! institution's overall completion profile. Values <1 indicate underrepresentation, >1
@@ -131,13 +136,16 @@ pub struct CompletionDemographicsRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_i32")]
     pub year: Option<i32>,
-    /// Major number: 1 first major, 2 second major. Omit to count both.
-    #[schemars(description = "Major number: 1=first major, 2=second major. Omit to count both.")]
+    /// Major number: 1 first major, 2 second major. Omit to count both. The baseline
+    /// counts the same majors.
+    #[schemars(
+        description = "Major number: 1=first major, 2=second major. Omit to count both. The representation baseline counts the same majors, named in baseline_majors."
+    )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_i32")]
     pub major_num: Option<i32>,
     /// Include representation ratios (default true).
     #[schemars(
-        description = "Include representation ratios against the whole graduating population — pooled over the matched schools for total, each school's own otherwise (default true)"
+        description = "Include representation ratios against the graduates of every field, at the same award level and majors — pooled over the matched schools for total, each school's own otherwise (default true)"
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_representation: Option<bool>,
@@ -329,6 +337,34 @@ impl AddAssign<&Self> for DemographicCounts {
     }
 }
 
+/// The majors the baseline counts, reported as `baseline_majors`. Before 0.9.0 every
+/// baseline counted both, so a saved answer has to say.
+///
+/// `None` when the request asks for no baseline, and for a `major_num` IPEDS does not have,
+/// which matches no completions.
+fn baseline_majors(req: &CompletionDemographicsRequest) -> Option<&'static str> {
+    if !wants_baseline(req) {
+        return None;
+    }
+    match req.major_num {
+        None => Some("both"),
+        Some(1) => Some("first"),
+        Some(2) => Some("second"),
+        Some(_) => None,
+    }
+}
+
+/// Whether the request asks for representation ratios, and so for a baseline.
+fn wants_baseline(req: &CompletionDemographicsRequest) -> bool {
+    req.include_representation.unwrap_or(true)
+}
+
+/// Counts of nobody, for a test elsewhere to build an answer from.
+#[cfg(test)]
+pub(super) fn empty_counts() -> impl Serialize {
+    DemographicCounts::default()
+}
+
 /// A baseline worth dividing by: one with any completions in it.
 fn usable(baseline: Option<DemographicCounts>) -> Option<DemographicCounts> {
     baseline.filter(|b| b.total > 0)
@@ -371,6 +407,8 @@ struct DemographicsResponse {
     group_by: &'static str,
     filters: FilterSummary,
     institutions_matched: usize,
+    /// See [`baseline_majors`].
+    baseline_majors: Option<&'static str>,
     total_completions: i64,
     demographics: Vec<DemographicRepresentation>,
     /// Race × gender cross-tabulation — gender parity within each racial group
@@ -426,6 +464,8 @@ struct InstitutionCompletionsResponse {
     year: Option<i32>,
     award_level: Option<i32>,
     cip_prefix: String,
+    /// See [`baseline_majors`].
+    baseline_majors: Option<&'static str>,
     total_rows: usize,
     note: &'static str,
     rows: Vec<CompletionRow>,
@@ -492,7 +532,7 @@ impl<'a> TotalParams<'a> {
             award_level: req.award_level,
             major_num: req.major_num,
             year: req.year,
-            with_baseline: req.include_representation.unwrap_or(true),
+            with_baseline: wants_baseline(req),
         }
     }
 }
@@ -651,7 +691,7 @@ pub async fn execute(
                 award_level: req.award_level,
                 major_num: req.major_num,
                 year: req.year,
-                with_baseline: req.include_representation.unwrap_or(true),
+                with_baseline: wants_baseline(req),
             };
             let env = catalog::run_one(client, &catalog::COMPLETIONS_BY_CIP, &params).await?;
             Ok(Demographics(cip_response(env, req, cip.label)))
@@ -723,6 +763,7 @@ fn total_response(
             year: env.year,
         },
         institutions_matched: env.institutions_matched,
+        baseline_majors: baseline_majors(req),
         total_completions: env.counts.total,
         demographics: build_demographics(&env.counts, baseline.as_ref()),
         cross_tab: build_cross_tab(&env.counts, baseline.as_ref()),
@@ -768,6 +809,7 @@ fn schools_response(
         "group_by": DemographicsGroupBy::School.as_str(),
         "count": schools.len(),
         "institutions_matched": env.institutions_matched,
+        "baseline_majors": baseline_majors(req),
         "filters": {
             "unitid": req.unitid,
             "carnegie_class": req.carnegie_class,
@@ -822,11 +864,22 @@ fn cip_response(
         year: env.year,
         award_level: req.award_level,
         cip_prefix: cip_label,
+        baseline_majors: baseline_majors(req),
         total_rows: rows.len(),
-        note: "baseline_pct and representation_ratio compare this CIP row to the school's completions across all CIPs",
+        note: cip_note(req),
         rows,
         cross_tab: build_cross_tab(&selected, baseline.as_ref()),
     })
+}
+
+/// What a `cip` row is compared with. A row is one award level and one major number, so a
+/// request that leaves either open gets a baseline wider than its rows.
+const fn cip_note(req: &CompletionDemographicsRequest) -> &'static str {
+    if req.award_level.is_some() && req.major_num.is_some() {
+        "baseline_pct and representation_ratio compare this CIP row to the school's completions across all CIPs"
+    } else {
+        "baseline_pct and representation_ratio compare this CIP row to the school's completions across all CIPs. A row is one award level and one major number, and the baseline covers every one not filtered: pass award_level and major_num to compare like with like"
+    }
 }
 
 /// One CIP row with its demographic breakdown against the school baseline.
@@ -1083,6 +1136,12 @@ mod tests {
 
     // ── catalog agreement ────────────────────────────────────────────────────
 
+    const COMPLETIONS_QUERIES: [&catalog::NamedQuery; 3] = [
+        &catalog::COMPLETIONS_TOTAL,
+        &catalog::COMPLETIONS_BY_SCHOOL,
+        &catalog::COMPLETIONS_BY_CIP,
+    ];
+
     #[test]
     fn each_params_struct_sends_exactly_the_keys_its_query_reads() {
         catalog::assert_params_match(&catalog::COMPLETIONS_TOTAL, &TotalParams::default());
@@ -1095,11 +1154,7 @@ mod tests {
         // A column a query forgets to emit is a decode failure at run time, since
         // `DemographicCounts` has no defaults; this catches it before then.
         let fields = serde_json::to_value(DemographicCounts::default()).expect("encode");
-        for query in [
-            &catalog::COMPLETIONS_TOTAL,
-            &catalog::COMPLETIONS_BY_SCHOOL,
-            &catalog::COMPLETIONS_BY_CIP,
-        ] {
+        for query in COMPLETIONS_QUERIES {
             for field in fields.as_object().expect("object").keys() {
                 assert!(
                     query.sql.contains(&format!(" AS {field}")),
@@ -1112,6 +1167,23 @@ mod tests {
                 query.sql.matches("FROM completions c").count(),
                 query.sql.matches(excluded.as_str()).count(),
                 "{}: every scan of completions must leave out the CIP 99 grand totals",
+                query.name
+            );
+        }
+    }
+
+    #[test]
+    fn every_scan_of_completions_applies_the_major_filter() {
+        // A baseline that ignores it compares first majors with first and second majors
+        // together, so its ratios describe two different populations.
+        for query in COMPLETIONS_QUERIES {
+            assert_eq!(
+                query.sql.matches("FROM completions c").count(),
+                query
+                    .sql
+                    .matches("(arg.major_num IS NULL OR c.major_num = arg.major_num)")
+                    .count(),
+                "{}: a scan of completions leaves out the major_num filter",
                 query.name
             );
         }
@@ -1324,6 +1396,96 @@ mod tests {
         let women = &out["demographics"][0];
         assert_eq!(women["group"], "Women");
         assert_eq!(women["representation_ratio"], 1.0);
+    }
+
+    /// Answer `req` at every grouping from a stub that has one school, and return what each
+    /// query was sent beside what the caller gets.
+    async fn ask_every_grouping(
+        req: &CompletionDemographicsRequest,
+    ) -> Vec<(serde_json::Value, serde_json::Value)> {
+        let field = serde_json::to_value(counts(100, 60, 40)).unwrap();
+        let school = serde_json::to_value(counts(1000, 600, 400)).unwrap();
+        let mut row = field.clone();
+        row["cip_code"] = "11.0701".into();
+        let envelope = serde_json::json!([{
+            "year": 2024, "unitid": 1, "institutions_matched": 1,
+            "counts": field, "baseline": school, "rows": [row],
+            "schools": [{ "unitid": 1, "name": "Example", "counts": field, "baseline": school }],
+        }]);
+        let backend =
+            crate::core::database::test_backend::routed(vec![("/rpc/", envelope.to_string())])
+                .await;
+        let mut asked = Vec::new();
+        for group_by in [
+            DemographicsGroupBy::Total,
+            DemographicsGroupBy::School,
+            DemographicsGroupBy::Cip,
+        ] {
+            let req = CompletionDemographicsRequest {
+                group_by: Some(group_by),
+                unitid: Some(1),
+                major_num: req.major_num,
+                include_representation: req.include_representation,
+                ..Default::default()
+            };
+            let answer = execute(&backend.client, &req).await.expect("answered");
+            let sent = backend.params_sent().pop().expect("one query a grouping");
+            asked.push((sent, to_json(answer)));
+        }
+        asked
+    }
+
+    #[tokio::test]
+    async fn the_major_filter_reaches_the_query_and_the_answer_names_it() {
+        for (major_num, named) in [(None, "both"), (Some(1), "first"), (Some(2), "second")] {
+            let req = CompletionDemographicsRequest {
+                major_num,
+                ..Default::default()
+            };
+            for (sent, answer) in ask_every_grouping(&req).await {
+                assert_eq!(sent["major_num"], serde_json::json!(major_num), "{sent}");
+                assert_eq!(sent["with_baseline"], true, "{sent}");
+                assert_eq!(answer["baseline_majors"], named, "{answer}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn counts_without_a_baseline_name_no_baseline_majors() {
+        let req = CompletionDemographicsRequest {
+            major_num: Some(1),
+            include_representation: Some(false),
+            ..Default::default()
+        };
+        for (sent, answer) in ask_every_grouping(&req).await {
+            assert_eq!(sent["with_baseline"], false, "{sent}");
+            let field = answer.get("baseline_majors");
+            assert_eq!(field, Some(&serde_json::Value::Null), "{answer}");
+        }
+    }
+
+    #[test]
+    fn a_major_number_ipeds_does_not_have_names_no_majors() {
+        let req = CompletionDemographicsRequest {
+            major_num: Some(3),
+            ..Default::default()
+        };
+        assert_eq!(baseline_majors(&req), None);
+    }
+
+    #[test]
+    fn a_cip_answer_says_when_its_rows_are_narrower_than_the_baseline() {
+        let note = |award_level, major_num| {
+            cip_note(&CompletionDemographicsRequest {
+                award_level,
+                major_num,
+                ..Default::default()
+            })
+        };
+        assert!(!note(Some(5), Some(1)).contains("pass"));
+        for (award_level, major_num) in [(None, None), (Some(5), None), (None, Some(1))] {
+            assert!(note(award_level, major_num).contains("pass award_level and major_num"));
+        }
     }
 
     #[test]

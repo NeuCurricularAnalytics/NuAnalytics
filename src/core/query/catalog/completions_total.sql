@@ -7,8 +7,9 @@
 --
 -- Returns one row: `year`, `institutions_matched`, `counts` (the 21 demographic sums
 -- over the selected completions) and `baseline` (the same sums over every CIP at the
--- matched institutions — their whole graduating population — or null unless asked for).
--- The baseline keeps the award-level filter and drops the CIP and major filters.
+-- matched institutions, or null unless asked for).
+-- The baseline keeps the award-level and major filters and drops only the CIP filter, so
+-- both sides of a ratio count the same majors.
 WITH arg AS (
     SELECT ($1->>'unitid')::int            AS unitid,
            ($1->>'carnegie_class')::int    AS carnegie_class,
@@ -111,6 +112,7 @@ baseline AS (
     JOIN yr ON c.year = yr.year
     WHERE c.cip_code <> '99'
       AND (arg.award_level IS NULL OR c.award_level = arg.award_level)
+      AND (arg.major_num IS NULL OR c.major_num = arg.major_num)
 )
 SELECT (SELECT year FROM yr)                     AS year,
        (SELECT count(*) FROM matched)            AS institutions_matched,

@@ -7,10 +7,10 @@
 --
 -- Returns one row: `unitid`, `name`, `year`, `rows` (one per CIP code, award level and
 -- major number, by CIP code in byte order), `baseline` (the school's completions over
--- every CIP, or null unless asked for) and — only when no row matched —
--- `nearby_cips_with_data`: the school's ten largest other CIPs in `nearby_year`, the
--- requested year or the school's latest, because filing a program under an unexpected
--- CIP is the commonest reason a query comes back empty.
+-- every CIP, under the same award-level and major filters, or null unless asked for) and
+-- — only when no row matched — `nearby_cips_with_data`: the school's ten largest other
+-- CIPs in `nearby_year`, the requested year or the school's latest, because filing a
+-- program under an unexpected CIP is the commonest reason a query comes back empty.
 WITH arg AS (
     SELECT ($1->>'unitid')::int            AS unitid,
            $1->>'cip_prefix'               AS cip_prefix,
@@ -96,6 +96,7 @@ baseline AS (
     WHERE c.unitid = arg.unitid
       AND c.cip_code <> '99'
       AND (arg.award_level IS NULL OR c.award_level = arg.award_level)
+      AND (arg.major_num IS NULL OR c.major_num = arg.major_num)
 ),
 nearby_year AS (
     SELECT coalesce(arg.year, (

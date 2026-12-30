@@ -199,8 +199,8 @@ pub struct DemographicRepresentation {
     pub total_completions: i64,
     /// Percentage of completions for this group
     pub completion_pct: f64,
-    /// This group's completions in the baseline: every field at the same schools, year and
-    /// award level. `None` when no baseline was computed.
+    /// This group's completions in the baseline: every field at the same schools, year,
+    /// award level and majors. `None` when no baseline was computed.
     pub baseline_completions: Option<i64>,
     /// All completions in the baseline.
     pub baseline_total: Option<i64>,

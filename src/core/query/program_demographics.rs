@@ -613,6 +613,51 @@ mod tests {
         crate::test_util::assert_empty(v["shared_cip"].as_array().unwrap());
     }
 
+    #[tokio::test]
+    async fn test_a_program_compares_the_majors_asked_for_in_every_year() {
+        let counts = |total: i64| -> serde_json::Value {
+            let mut c = serde_json::to_value(completions::empty_counts()).unwrap();
+            (c["total"], c["total_women"]) = (total.into(), (total / 2).into());
+            c
+        };
+        let mut row = counts(10);
+        row["cip_code"] = "11.0102".into();
+        let envelope = serde_json::json!([{
+            "unitid": 1, "year": 2025, "rows": [row], "baseline": counts(100),
+        }]);
+        let backend = crate::core::database::test_backend::routed(vec![
+            (
+                "/rest/v1/program_cips",
+                serde_json::to_string(&[registered(None, "11.0102")]).unwrap(),
+            ),
+            (
+                "/rest/v1/institution_completion_totals",
+                r#"[{"year":2024},{"year":2025}]"#.to_string(),
+            ),
+            ("/rpc/", envelope.to_string()),
+        ])
+        .await;
+        let req = CompletionDemographicsRequest {
+            degree_id: Some("cs".into()),
+            unitid: Some(1),
+            major_num: Some(1),
+            ..Default::default()
+        };
+        let v: serde_json::Value =
+            serde_json::from_str(&execute_json(&backend.client, &req).await).unwrap();
+        let years = v["years"].as_array().unwrap();
+        assert_eq!(years.len(), 2, "{v}");
+        for year in years {
+            assert_eq!(year["demographics"]["baseline_majors"], "first", "{year}");
+        }
+        let sent: Vec<_> = backend
+            .params_sent()
+            .iter()
+            .map(|p| p["major_num"].clone())
+            .collect();
+        assert_eq!(sent, [1, 1], "one query a year, each for first majors");
+    }
+
     #[test]
     fn test_a_guess_skips_programs_without_a_cip_and_falls_back_to_an_undated_one() {
         let mut no_cip = stored("2024-2025", "x");
