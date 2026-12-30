@@ -2269,15 +2269,12 @@ fn print_analysis_summary(
     }
 }
 
-/// What the requirements leave open, a line for each figure.
+/// What the requirements leave open: the credits by class, then the elective share.
 fn document_summary(
     document: &nu_analytics::core::degree::document_metrics::DocumentMetrics,
 ) -> Vec<String> {
-    let percent = |share: Option<f64>| {
-        share.map_or_else(
-            || "not available".to_string(),
-            |share| format!("{:.1}%", share * 100.0),
-        )
+    let Some(elective) = document.elective_share else {
+        return vec!["No credits are laid out".to_string()];
     };
     vec![
         format!(
@@ -2288,8 +2285,8 @@ fn document_summary(
             document.open_credits
         ),
         format!(
-            "Elective: {} of {} credits",
-            percent(document.elective_share),
+            "Elective: {:.1}% of {} credits",
+            elective * 100.0,
             document.degree_credits()
         ),
     ]
@@ -2801,7 +2798,7 @@ courses:
             elective_share: None,
             ..document
         };
-        assert!(document_summary(&nothing)[1].starts_with("Elective: not available"));
+        assert_eq!(document_summary(&nothing), ["No credits are laid out"]);
     }
 
     #[test]

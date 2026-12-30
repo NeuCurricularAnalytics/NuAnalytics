@@ -40,8 +40,9 @@ pub struct DocumentMetrics {
     /// Credits with nothing to choose: named courses, and lists with no more options than are
     /// taken.
     pub fixed_credits: f64,
-    /// Credits chosen from fewer than `elective_min_options` options, such as "MATH 156 or
-    /// 160", and the courses each option of a `one_of` fixes.
+    /// Credits of a small choice: a `select` from fewer than `elective_min_options` options, a
+    /// `{A, B}` in a list however many it names, and the courses each option of a `one_of`
+    /// fixes.
     pub either_or_credits: f64,
     /// Credits chosen from pools of at least `elective_min_options` options.
     pub pool_credits: f64,
@@ -71,13 +72,15 @@ impl DocumentMetrics {
         );
         let whole: Credits = parts.iter().map(|part| part.credits).sum();
         let degree = degree_credits(stated_credits, whole.total());
+        // The classes as given, so that they add up to the total as given.
+        let shown = whole.rounded();
         Self {
             elective_share: share(whole.elective(), degree),
-            fixed_credits: rounded(whole.fixed),
-            either_or_credits: rounded(whole.either_or),
-            pool_credits: rounded(whole.pool),
-            open_credits: rounded(whole.open),
-            laid_out_credits: rounded(whole.total()),
+            fixed_credits: shown.fixed,
+            either_or_credits: shown.either_or,
+            pool_credits: shown.pool,
+            open_credits: shown.open,
+            laid_out_credits: rounded(shown.total()),
             stated_credits,
             elective_min_options,
         }

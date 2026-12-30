@@ -24,7 +24,8 @@ project uses semantic versioning.
   the five: an argument over MCP, and `--elective-min-options` or the setting
   `degree_analysis.elective_min_options` for `degree analyze`.
 - **Either/or and fixed credits** beside it: `either_or_credits` come from a choice of fewer
-  than five options, such as "MATH 156 or MATH 160", and `fixed_credits` leave no choice.
+  than five options, such as "MATH 156 or MATH 160", or of one path among several, and
+  `fixed_credits` leave no choice.
   With `pool_credits` and `open_credits` they add up to `laid_out_credits`.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field

@@ -27,6 +27,16 @@ impl Credits {
         self.fixed + self.either_or + self.pool + self.open
     }
 
+    /// Each class to two decimals.
+    pub(super) fn rounded(self) -> Self {
+        Self {
+            fixed: super::rounded(self.fixed),
+            either_or: super::rounded(self.either_or),
+            pool: super::rounded(self.pool),
+            open: super::rounded(self.open),
+        }
+    }
+
     /// The same mix, scaled down to `limit` credits when there are more.
     fn at_most(self, limit: f64) -> Self {
         let total = self.total();

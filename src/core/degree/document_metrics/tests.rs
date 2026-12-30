@@ -466,6 +466,60 @@ fn what_a_one_of_option_fixes_is_either_or() {
 }
 
 #[test]
+fn a_pair_in_a_list_is_either_or_wherever_the_line_is_drawn() {
+    let m = metrics_with(
+        TOTAL_120,
+        "  r: { type: all, category: major, courses: ['{L1, L2, L3}'] }\n",
+        2,
+    );
+    assert_eq!((m.either_or_credits, m.pool_credits), (4.0, 0.0));
+}
+
+#[test]
+fn a_one_of_inside_a_one_of_takes_the_median_of_medians() {
+    // Inside: 3, 4 and 7 either/or credits, so 4. Outside: that 4 and 3 more, against 12.
+    let m = metrics(
+        TOTAL_120,
+        "  r:
+    type: one_of
+    category: major
+    options:
+      - id: a
+        name: A
+        requirements:
+          - { type: all, courses: [X1] }
+          - type: one_of
+            options:
+              - { id: x, name: X, requirements: [{ type: all, courses: [X2] }] }
+              - { id: y, name: Y, requirements: [{ type: all, courses: [L1] }] }
+              - { id: z, name: Z, requirements: [{ type: all, courses: [X3, L2] }] }
+      - { id: b, name: B, requirements: [{ type: all, courses: [L1, L2, L3] }] }
+",
+    );
+    assert_eq!((m.either_or_credits, m.laid_out_credits), (9.5, 9.5));
+}
+
+#[test]
+fn the_classes_add_up_to_the_total_as_they_are_given() {
+    // Two classes of 3.375 each: 3.38 and 3.38, and so 6.76 laid out.
+    let text = "degree: { name: T, degree_type: BS, system_type: semester, total_credits: 120 }
+requirements:
+  a: { type: select, category: major, count: 1, from: { courses: [A1, A2] } }
+  b: { type: select, category: major, count: 1, from: { courses: [A1, A2, A3, A4, A5] } }
+courses:
+  A1: { name: A, prefix: A, number: '1', credit_hours: 3.375 }
+  A2: { name: A, prefix: A, number: '2', credit_hours: 3.375 }
+  A3: { name: A, prefix: A, number: '3', credit_hours: 3.375 }
+  A4: { name: A, prefix: A, number: '4', credit_hours: 3.375 }
+  A5: { name: A, prefix: A, number: '5', credit_hours: 3.375 }
+";
+    let (program, _) = parse_degree_auto(text).expect("parses");
+    let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    assert_eq!((m.either_or_credits, m.pool_credits), (3.38, 3.38));
+    assert_eq!(m.laid_out_credits, 6.76);
+}
+
+#[test]
 fn free_elective_blocks_share_what_the_rest_leaves_in_order() {
     let degree = |a: u32, b: u32| {
         format!(
