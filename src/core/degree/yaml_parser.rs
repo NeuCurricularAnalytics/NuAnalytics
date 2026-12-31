@@ -3,6 +3,7 @@
 //! Handles parsing degree program definitions from YAML strings or files.
 //! Supports both file-based loading and string parsing for network sources.
 
+use crate::core::models::degree::Requirement;
 use crate::core::models::DegreeProgram;
 use std::path::Path;
 
@@ -98,7 +99,7 @@ impl std::error::Error for DegreeParseError {}
 /// assert_eq!(program.degree.id.unwrap(), "test-degree");
 /// ```
 pub fn parse_degree_yaml(yaml_content: &str) -> Result<DegreeProgram, DegreeParseError> {
-    let mut program = serde_yaml::from_str::<DegreeProgram>(yaml_content).map_err(|e| {
+    let program = serde_yaml::from_str::<DegreeProgram>(yaml_content).map_err(|e| {
         let location = e.location();
         DegreeParseError::YamlError {
             message: format!("Failed to parse YAML: {e}"),
@@ -109,27 +110,57 @@ pub fn parse_degree_yaml(yaml_content: &str) -> Result<DegreeProgram, DegreePars
         }
     })?;
 
+    ready_to_use(program).map_err(DegreeParseError::yaml_message)
+}
+
+/// What a degree still needs once it is read, whatever its format was.
+///
+/// # Errors
+/// The degree states more credits than [`MAX_STATED_CREDITS`].
+pub(super) fn ready_to_use(mut program: DegreeProgram) -> Result<DegreeProgram, String> {
+    check_stated_credits(&program)?;
     resolve_prerequisites(&mut program);
     settle_course_credits(&mut program);
     super::group_choice::expand_group_choices(&mut program);
-
     Ok(program)
+}
+
+/// The most credits a degree may state, its total and all its requirements added up.
+///
+/// Every three credits that no course is named for are a placeholder course in every plan, so
+/// a short file that states four billion of them fills the machine's memory. A real degree
+/// states some hundreds, or some thousands where one course counts as 100.
+const MAX_STATED_CREDITS: u64 = 50_000;
+
+fn check_stated_credits(program: &DegreeProgram) -> Result<(), String> {
+    fn of(req: &Requirement) -> u64 {
+        let own = req.stated_credits().unwrap_or(0);
+        let nested = req.options.iter().flatten().flat_map(|o| &o.requirements);
+        nested.map(of).sum::<u64>() + u64::from(own)
+    }
+    let total = u64::from(program.degree.total_credits.unwrap_or(0));
+    let stated = program.requirements.values().map(of).sum::<u64>() + total;
+    if stated > MAX_STATED_CREDITS {
+        return Err(format!(
+            "the degree states {stated} credits, its total and all its requirements added up, \
+             and {MAX_STATED_CREDITS} is the most that can be read. Check `total_credits` and \
+             the `credits` of each requirement"
+        ));
+    }
+    Ok(())
 }
 
 /// Give every course the credits it counts for.
 ///
 /// Everything downstream reads `credit_hours`, so a course stated only as a range (1 to 3
 /// credits) counted as 0: its plans were filled up to the total with electives instead.
-pub(crate) fn settle_course_credits(program: &mut DegreeProgram) {
+fn settle_course_credits(program: &mut DegreeProgram) {
     for course in program.courses.values_mut() {
         course.credit_hours = course.actual_credits();
     }
 }
 
 /// Helper to populate `prerequisites` vector from `prerequisites_raw` string.
-///
-/// Shared by the JSON parser so YAML and JSON inputs run the same
-/// preprocessing stage.
 pub(crate) fn resolve_prerequisites(program: &mut DegreeProgram) {
     for course in program.courses.values_mut() {
         if let Some(raw) = &course.prerequisites_raw {
@@ -217,6 +248,8 @@ pub fn save_degree_to_yaml<P: AsRef<Path>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
+    use tempfile::TempDir;
 
     #[test]
     fn a_course_with_only_a_credit_range_counts_its_least() {
@@ -242,8 +275,55 @@ mod tests {
         let again = crate::core::degree::parse_degree_json(&json).expect("json");
         assert_eq!(again.courses["CS1"], program.courses["CS1"]);
     }
-    use std::fs;
-    use tempfile::TempDir;
+    /// A degree of `total` credits with one requirement, `rest`.
+    fn stating(total: u32, rest: &str) -> String {
+        format!(
+            "degree: {{ id: t, name: T, total_credits: {total} }}\nrequirements:\n  \
+             free: {{ type: select, from: {{ include: ['*:*'] }} }}\n  a: {{ {rest} }}\ncourses: {{}}\n"
+        )
+    }
+
+    #[test]
+    fn a_degree_that_states_impossible_credits_is_refused() {
+        let nested = |credits: u32| {
+            format!(
+                "type: one_of, options: [{{ id: a, name: A, requirements: [{{ type: select, credits: 20000 }}] }}, \
+                 {{ id: b, name: B, requirements: [{{ type: select, credits: {credits} }}] }}]"
+            )
+        };
+        let each = |amount: u32| {
+            [
+                stating(amount, "type: select, count: 1"),
+                stating(0, &format!("type: select, credits: {amount}")),
+                stating(
+                    0,
+                    &format!("type: select, credit_range: {{ min: {amount}, max: {amount} }}"),
+                ),
+                stating(120, &format!("type: select, credits: {}", amount - 120)),
+                stating(0, &nested(amount - 20_000)),
+            ]
+        };
+        for text in each(50_000) {
+            parse_degree_yaml(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        }
+        for text in each(50_001) {
+            let refused = parse_degree_yaml(&text).expect_err(&text).to_string();
+            assert!(refused.contains("states 50001 credits"), "{refused}");
+        }
+        for text in [
+            stating(u32::MAX, &format!("type: select, credits: {}", u32::MAX)),
+            stating(0, &nested(u32::MAX)),
+        ] {
+            assert!(parse_degree_yaml(&text).is_err(), "{text}");
+            let value: serde_yaml::Value = serde_yaml::from_str(&text).expect("yaml");
+            let json = serde_json::to_string(&value).expect("json");
+            let refused = crate::core::degree::parse_degree_json(&json).expect_err(&json);
+            assert!(
+                refused.to_string().contains("50000 is the most"),
+                "{refused}"
+            );
+        }
+    }
 
     #[test]
     fn test_parse_degree_yaml_valid() {

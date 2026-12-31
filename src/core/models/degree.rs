@@ -330,6 +330,13 @@ impl Requirement {
     pub fn is_fill(&self) -> bool {
         self.fills_to_total == Some(true)
     }
+
+    /// The credits it asks for: `credits`, or the least of its `credit_range`.
+    #[must_use]
+    pub fn stated_credits(&self) -> Option<u32> {
+        let least = self.credit_range.as_ref().map(|range| range.min);
+        self.credits.or(least)
+    }
 }
 
 impl Degree {

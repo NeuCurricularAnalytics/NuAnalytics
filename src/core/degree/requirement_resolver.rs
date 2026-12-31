@@ -416,12 +416,7 @@ impl<'a> RequirementResolver<'a> {
     /// that doesn't match any defined courses, we create placeholder courses to
     /// represent those credits in the plan.
     fn generate_placeholder_courses(&mut self, req_id: &str, req: &Requirement) -> Vec<String> {
-        // Determine how many credits are needed
-        let credits_needed = req
-            .credits
-            .or_else(|| req.credit_range.as_ref().map(|r| r.min));
-
-        let Some(credits) = credits_needed else {
+        let Some(credits) = req.stated_credits() else {
             return Vec::new();
         };
 
@@ -735,12 +730,10 @@ impl<'a> RequirementResolver<'a> {
     }
 }
 
-/// The credits a requirement asks for: `credits`, or the least of its `credit_range`.
+/// [`Requirement::stated_credits`], to compare with the credits of courses.
 #[allow(clippy::cast_precision_loss)] // Credits are small integers
 pub(super) fn stated_credits(req: &Requirement) -> Option<f32> {
-    req.credits
-        .or_else(|| req.credit_range.as_ref().map(|range| range.min))
-        .map(|credits| credits as f32)
+    req.stated_credits().map(|credits| credits as f32)
 }
 
 /// Sanitize a requirement ID to create a placeholder course prefix
