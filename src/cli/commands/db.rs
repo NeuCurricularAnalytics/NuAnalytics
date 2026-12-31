@@ -3432,7 +3432,8 @@ fn run_report(
         Ok(p) => p,
         Err(e) => fail(&e),
     };
-    let html = match stored.render_html() {
+    let elective_min_options = config.degree_analysis.elective_min_options;
+    let html = match stored.render_html(elective_min_options) {
         Ok(h) => h,
         Err(e) => fail(&e),
     };

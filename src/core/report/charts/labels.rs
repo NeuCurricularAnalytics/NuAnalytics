@@ -1,0 +1,127 @@
+//! What to call the requirements of a degree in a chart.
+
+use std::collections::HashMap;
+
+use crate::core::degree::course_reference::CourseReference;
+use crate::core::models::degree::{Requirement, RequirementType};
+
+/// The most characters a label made of options has.
+const MOST_LETTERS: usize = 48;
+
+/// A label for each requirement of a degree: its name, or what it offers where the name does
+/// not tell it from others.
+#[derive(Debug, Clone, Default)]
+pub struct RequirementLabels(HashMap<String, String>);
+
+impl RequirementLabels {
+    /// The labels of a degree's `requirements`.
+    #[must_use]
+    pub fn of<S: std::hash::BuildHasher>(requirements: &HashMap<String, Requirement, S>) -> Self {
+        let mut times: HashMap<String, usize> = HashMap::new();
+        for name in requirements.values().filter_map(name_of) {
+            *times.entry(name.to_lowercase()).or_default() += 1;
+        }
+        let labels = requirements.iter().map(|(id, req)| {
+            let name = name_of(req).filter(|name| times[&name.to_lowercase()] == 1);
+            let label = name.map(str::to_string).or_else(|| offered(req));
+            (id.clone(), label.unwrap_or_else(|| id.replace('_', " ")))
+        });
+        Self(labels.collect())
+    }
+
+    /// What to call the requirement with this `id`.
+    #[must_use]
+    pub fn label<'a>(&'a self, id: &'a str) -> &'a str {
+        self.0.get(id).map_or(id, String::as_str)
+    }
+}
+
+/// The part of a requirement's name that says what it is for. "Select one course from the
+/// following" only points at a list the chart does not show, and "Laboratory Science (Complete
+/// 8 hours of the following)" says it before that.
+fn name_of(req: &Requirement) -> Option<&str> {
+    let name = req.name.as_deref()?.trim();
+    let points = |part: &str| {
+        let part = part.to_lowercase();
+        let mut words = part.split(|c: char| !c.is_alphanumeric());
+        words.any(|word| word == "following")
+    };
+    let (before, inside) = match name.split_once('(') {
+        Some((before, rest)) => (before.trim(), rest.trim_end_matches(')').trim()),
+        None => (name, ""),
+    };
+    let name = match (points(before), points(inside)) {
+        (false, false) => name,
+        (false, true) => before,
+        (true, false) => inside,
+        (true, true) => "",
+    };
+    (!name.is_empty()).then_some(name)
+}
+
+/// What a requirement offers: `CS250 or CS270`, `CS414 and 17 others`. `None` when it names no
+/// courses.
+fn offered(req: &Requirement) -> Option<String> {
+    let entries: Vec<&String> = match req.req_type {
+        RequirementType::All => req.courses.iter().flatten().collect(),
+        RequirementType::Select => {
+            let from = req.from.as_ref()?;
+            let groups = from
+                .groups
+                .iter()
+                .flatten()
+                .flat_map(|group| &group.courses);
+            from.courses.iter().flatten().chain(groups).collect()
+        }
+        RequirementType::OneOf => return paths(req),
+    };
+    let names: Vec<String> = entries.into_iter().map(|entry| written(entry)).collect();
+    let last = if req.req_type == RequirementType::All {
+        "and"
+    } else {
+        "or"
+    };
+    listed(&names, last)
+}
+
+/// The paths of a `one_of`, by their names or by what they start with.
+fn paths(req: &Requirement) -> Option<String> {
+    let options = req.options.iter().flatten();
+    let names = options.map(|option| {
+        let named = option.requirements.iter().filter_map(|nested| {
+            let first = nested.courses.iter().flatten().next();
+            first.map(|entry| written(entry))
+        });
+        named
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| option.name.trim().to_string())
+    });
+    listed(&names.collect::<Vec<_>>(), "or")
+}
+
+/// An entry of a list, as a reader would write it: `[A, B]` is `A + B`, `{A, B}` is `A/B`.
+fn written(entry: &str) -> String {
+    CourseReference::parse(entry).map_or_else(
+        |_| entry.trim().to_string(),
+        |entry| {
+            let between = if entry.is_equivalent() { "/" } else { " + " };
+            entry.courses().join(between)
+        },
+    )
+}
+
+/// `names` as a list, or the first of them and how many others there are.
+fn listed(names: &[String], last: &str) -> Option<String> {
+    let all = match names {
+        [] => return None,
+        [only] => only.clone(),
+        [others @ .., end] => format!("{} {last} {end}", others.join(", ")),
+    };
+    if names.len() <= 3 && all.chars().count() <= MOST_LETTERS || names.len() == 1 {
+        return Some(all);
+    }
+    let others = names.len() - 1;
+    let unit = if others == 1 { "other" } else { "others" };
+    Some(format!("{} and {others} {unit}", names[0]))
+}

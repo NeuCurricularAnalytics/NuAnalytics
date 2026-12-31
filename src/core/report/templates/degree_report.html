@@ -241,6 +241,76 @@
             margin-right: 4px;
         }
 
+        /* Charts: a title that states the result, the drawing, what the colors
+           mean, and the numbers in a table that opens on demand. */
+        .charts {
+            display: grid;
+            gap: 1.5rem;
+            margin: 1rem 0 2rem 0;
+        }
+
+        .chart {
+            background: white;
+            border: 1px solid var(--border-color);
+            border-radius: 6px;
+            padding: 1rem 1.25rem;
+            break-inside: avoid;
+        }
+
+        .chart svg {
+            display: block;
+            width: 100%;
+            max-width: 860px;
+            height: auto;
+            margin: 0.75rem 0 0.25rem 0;
+            font-family: inherit;
+        }
+
+        .chart-note,
+        .chart-empty {
+            font-size: 0.85rem;
+            color: #666;
+        }
+
+        .chart-empty {
+            margin-top: 0.5rem;
+        }
+
+        .chart-legend {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 0.25rem 1.25rem;
+            list-style: none;
+            margin-top: 0.5rem;
+            font-size: 0.8rem;
+            color: #333;
+        }
+
+        .chart-legend .swatch {
+            display: inline-block;
+            width: 14px;
+            height: 12px;
+            border-radius: 2px;
+            vertical-align: -1px;
+            margin-right: 6px;
+            print-color-adjust: exact;
+            -webkit-print-color-adjust: exact;
+        }
+
+        .chart-numbers {
+            margin-top: 0.75rem;
+            font-size: 0.85rem;
+        }
+
+        .chart-numbers > summary {
+            cursor: pointer;
+            color: #666;
+        }
+
+        .chart-numbers .metrics-table {
+            margin: 0.5rem 0 0 0;
+        }
+
         /* Course stats table */
         .metrics-table {
             width: 100%;
@@ -590,6 +660,7 @@
             </div>
         </details>
 
+        {{choice_section}}
         <details class="report-section" open>
             <summary><h2>Metric Distributions</h2></summary>
             <div class="box-plots-grid">
@@ -702,7 +773,7 @@
         // section before printing would otherwise miss it in the output.
         // Save+restore the original state around beforeprint/afterprint.
         (function () {
-            const sections = document.querySelectorAll('details.report-section');
+            const sections = document.querySelectorAll('details.report-section, details.chart-numbers');
             let savedState = null;
             window.addEventListener('beforeprint', function () {
                 savedState = Array.from(sections).map(function (d) { return d.open; });

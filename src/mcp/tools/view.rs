@@ -212,6 +212,7 @@ fn cap_covers_every_plan(report: &StoredReport) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS;
     use crate::mcp::tools::{analyze, course_detail, plan_graph, report};
     use std::fmt::Write;
 
@@ -274,7 +275,9 @@ mod tests {
             );
             assert_eq!(
                 page,
-                stored_copy(&fresh).render_html().ok(),
+                stored_copy(&fresh)
+                    .render_html(DEFAULT_ELECTIVE_MIN_OPTIONS)
+                    .ok(),
                 "{name}: the page `db report` renders"
             );
 

@@ -2309,7 +2309,8 @@ fn generate_html_report(
 
     let report_ctx = DegreeReportContext::new(
         ctx.school,
-        &ctx.program.degree,
+        ctx.program,
+        &ctx.document,
         ctx.report_stats,
         selected,
         ctx.equivalences,

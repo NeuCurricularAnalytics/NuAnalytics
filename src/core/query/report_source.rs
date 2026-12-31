@@ -25,6 +25,7 @@ use serde::Deserialize;
 
 use super::degrees::resolve_program_key;
 use crate::core::database::{tables, DatabaseError, DbClient, QueryFilters};
+use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{from_unified_value, PlanScore, PlanVariant, ScoredPlan, SelectedPlans};
 use crate::core::json::{error_code, parse_json_array};
@@ -89,13 +90,17 @@ impl StoredReport {
     /// The one rendering both `db report` and the MCP `render_stored_report` use, so the
     /// two cannot produce different pages for the same stored run.
     ///
+    /// A choice from fewer than `elective_min_options` options does not count as elective.
+    ///
     /// # Errors
     /// Returns the renderer's message when the report template cannot be filled.
-    pub fn render_html(&self) -> Result<String, String> {
+    pub fn render_html(&self, elective_min_options: usize) -> Result<String, String> {
         let (school, equivalences) = build_report_inputs(&self.program);
+        let document = DocumentMetrics::of(&self.program, elective_min_options);
         let ctx = DegreeReportContext::new(
             &school,
-            &self.program.degree,
+            &self.program,
+            &document,
             &self.stats,
             &self.selected,
             &equivalences,
@@ -497,7 +502,8 @@ pub async fn render_reference(
     let (program_key, stored) = load_reference(client, degree, variant)
         .await
         .map_err(ReferenceError::into_payload)?;
-    let html = stored.render_html().map_err(|message| {
+    let html = stored.render_html(DEFAULT_ELECTIVE_MIN_OPTIONS);
+    let html = html.map_err(|message| {
         serde_json::json!({ "error": message, "program_key": program_key }).to_string()
     })?;
     Ok(RenderedReport {
