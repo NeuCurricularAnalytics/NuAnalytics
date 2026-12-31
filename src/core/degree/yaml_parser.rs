@@ -116,13 +116,33 @@ pub fn parse_degree_yaml(yaml_content: &str) -> Result<DegreeProgram, DegreePars
 /// What a degree still needs once it is read, whatever its format was.
 ///
 /// # Errors
-/// The degree states more credits than [`MAX_STATED_CREDITS`].
+/// The degree states credits no degree has: see [`check_course_credits`] and
+/// [`check_stated_credits`].
 pub(super) fn ready_to_use(mut program: DegreeProgram) -> Result<DegreeProgram, String> {
-    check_stated_credits(&program)?;
     resolve_prerequisites(&mut program);
     settle_course_credits(&mut program);
     super::group_choice::expand_group_choices(&mut program);
+    check_course_credits(&program)?;
+    // After the choices are written out, as the degree is saved: what is read can be read
+    // again.
+    check_stated_credits(&program)?;
     Ok(program)
+}
+
+/// Refuse a course whose credits are negative or no number. A plan is filled up to the
+/// degree's total, so a course of minus three billion credits asks for as many placeholders.
+fn check_course_credits(program: &DegreeProgram) -> Result<(), String> {
+    let impossible = |credits: f32| !credits.is_finite() || credits < 0.0;
+    let courses = program.courses.iter();
+    let wrong = courses
+        .filter(|(_, course)| impossible(course.credit_hours))
+        .min_by_key(|(key, _)| *key);
+    wrong.map_or(Ok(()), |(key, course)| {
+        Err(format!(
+            "course `{key}` has {} credits; credits are zero or more",
+            course.credit_hours
+        ))
+    })
 }
 
 /// The most credits a degree may state, its total and all its requirements added up.
@@ -142,9 +162,9 @@ fn check_stated_credits(program: &DegreeProgram) -> Result<(), String> {
     let stated = program.requirements.values().map(of).sum::<u64>() + total;
     if stated > MAX_STATED_CREDITS {
         return Err(format!(
-            "the degree states {stated} credits, its total and all its requirements added up, \
-             and {MAX_STATED_CREDITS} is the most that can be read. Check `total_credits` and \
-             the `credits` of each requirement"
+            "the degree states {stated} credits, its total and all its requirements added up with \
+             every option of each, and {MAX_STATED_CREDITS} is the most that can be read. Check \
+             `total_credits` and the `credits` of each requirement"
         ));
     }
     Ok(())
@@ -275,6 +295,47 @@ mod tests {
         let again = crate::core::degree::parse_degree_json(&json).expect("json");
         assert_eq!(again.courses["CS1"], program.courses["CS1"]);
     }
+    #[test]
+    fn a_course_with_impossible_credits_is_refused_by_name() {
+        let degree = |credits: &str| {
+            parse_degree_yaml(&format!(
+                "degree: {{ id: t, name: T }}\nrequirements: {{}}\ncourses:\n  \
+                 CS2: {{ title: B, prefix: CS, number: '2', credits: {credits} }}\n  \
+                 CS1: {{ title: A, prefix: CS, number: '1', credits: {credits} }}\n"
+            ))
+        };
+        for credits in ["-0.5", "-3000000000", ".nan", ".inf", "-.inf"] {
+            let refused = degree(credits).expect_err(credits).to_string();
+            assert!(refused.contains("course `CS1` has"), "{refused}");
+        }
+        for credits in ["0", "0.5", "-0.0", "400"] {
+            assert!(degree(credits).is_ok(), "{credits}");
+        }
+    }
+
+    #[test]
+    fn what_can_be_read_can_be_saved_and_read_again() {
+        // Five choices of two are 32 options, each with the 1,700 credits: 1,820 as written,
+        // 54,520 as saved.
+        let choices: Vec<String> = (1..=5)
+            .map(|i| format!("'{{[A{i}, B{i}], C{i}}}'"))
+            .collect();
+        let degree = |credits: u32| {
+            parse_degree_yaml(&format!(
+                "degree: {{ id: t, name: T, total_credits: 120 }}\nrequirements:\n  m:\n    \
+                 type: one_of\n    options:\n      - {{ id: a, name: A, requirements: [\
+                 {{ type: all, courses: [{}] }}, {{ type: select, credits: {credits} }}] }}\n\
+                 courses: {{}}\n",
+                choices.join(", ")
+            ))
+        };
+        let refused = degree(1_700).expect_err("too many").to_string();
+        assert!(refused.contains("states 54520 credits"), "{refused}");
+        let saved = serialize_degree_yaml(&degree(1_500).expect("reads")).expect("saves");
+        assert!(saved.matches("credits: 1500").count() == 32, "{saved}");
+        parse_degree_yaml(&saved).expect("reads again");
+    }
+
     /// A degree of `total` credits with one requirement, `rest`.
     fn stating(total: u32, rest: &str) -> String {
         format!(

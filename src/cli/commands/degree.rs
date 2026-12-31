@@ -61,10 +61,7 @@ pub fn validate_degree(
 
     if verbose {
         eprintln!("✓ Successfully loaded degree program");
-        eprintln!(
-            "  Degree: {} {}",
-            program.degree.degree_type, program.degree.name
-        );
+        eprintln!("  Degree: {}", degree_title(&program.degree));
         eprintln!("  System: {}", program.degree.system_type);
         if let Some(credits) = program.degree.total_credits {
             eprintln!("  Total Credits: {credits}");
@@ -146,10 +143,7 @@ fn load_and_build_graph(
 
     if verbose {
         eprintln!("✓ Successfully loaded degree program");
-        eprintln!(
-            "  Degree: {} {}",
-            program.degree.degree_type, program.degree.name
-        );
+        eprintln!("  Degree: {}", degree_title(&program.degree));
         eprintln!("  Courses: {}", program.courses.len());
         eprintln!();
         eprintln!("Building course graph...");
@@ -166,12 +160,9 @@ fn print_graph_header(
 ) {
     println!("Course Prerequisite Graph");
     println!("=========================");
-    println!(
-        "Degree: {} {}",
-        program.degree.degree_type, program.degree.name
-    );
+    println!("Degree: {}", degree_title(&program.degree));
     if let Some(institution) = &program.degree.institution {
-        println!("Institution: {institution}");
+        println!("Institution: {}", super::one_line(institution));
     }
     println!("Total Courses: {}", result.graph.len());
     println!();
@@ -280,10 +271,7 @@ pub fn audit_degree(degree_path: &Path, config: &Config, verbose: bool) -> Resul
 
     if verbose {
         eprintln!("✓ Successfully loaded degree program");
-        eprintln!(
-            "  Degree: {} {}",
-            program.degree.degree_type, program.degree.name
-        );
+        eprintln!("  Degree: {}", degree_title(&program.degree));
         eprintln!("  Courses: {}", program.courses.len());
         eprintln!();
     }
@@ -328,12 +316,9 @@ pub fn audit_degree(degree_path: &Path, config: &Config, verbose: bool) -> Resul
 fn print_audit_header(program: &nu_analytics::core::DegreeProgram) {
     println!("Degree Audit Report");
     println!("===================");
-    println!(
-        "Degree: {} {}",
-        program.degree.degree_type, program.degree.name
-    );
+    println!("Degree: {}", degree_title(&program.degree));
     if let Some(institution) = &program.degree.institution {
-        println!("Institution: {institution}");
+        println!("Institution: {}", super::one_line(institution));
     }
     println!("Total Courses: {}", program.courses.len());
     println!();
@@ -2034,7 +2019,7 @@ fn load_degree_program(
 
     if verbose {
         let degree = &program.degree;
-        eprintln!("✓ Loaded degree: {} {}", degree.degree_type, degree.name);
+        eprintln!("✓ Loaded degree: {}", degree_title(degree));
         eprintln!("  Courses: {}", program.courses.len());
         eprintln!("  Requirements: {}", program.requirements.len());
     }
@@ -2241,11 +2226,7 @@ fn print_analysis_summary(
     println!();
     println!("Degree Analysis Complete");
     println!("========================");
-    println!(
-        "Degree: {} {}",
-        super::printable(&ctx.program.degree.degree_type),
-        super::printable(&ctx.program.degree.name)
-    );
+    println!("Degree: {}", degree_title(&ctx.program.degree));
     println!("Plans analyzed: {plans_processed}");
 
     let degree_stats = aggregator.degree_stats();
@@ -2268,6 +2249,11 @@ fn print_analysis_summary(
     for line in document_summary(&ctx.document) {
         println!("  {line}");
     }
+}
+
+/// A degree's type and name, on one line.
+fn degree_title(degree: &nu_analytics::core::models::Degree) -> String {
+    super::one_line(&format!("{} {}", degree.degree_type, degree.name))
 }
 
 /// What the requirements leave open: the credits by class, then the elective shares.
@@ -2310,7 +2296,7 @@ fn document_summary(
     if !document.undecided_elective_blocks.is_empty() {
         lines.push(format!(
             "  As stated, since fills_to_total is not set: {}",
-            super::printable(&document.undecided_elective_blocks.join(", "))
+            super::one_line(&document.undecided_elective_blocks.join(", "))
         ));
     }
     if let Some(parts) = &document.credit_composition {
@@ -2823,6 +2809,20 @@ courses:
     }
 
     #[test]
+    fn test_a_degree_cannot_write_lines_of_its_own_into_the_output() {
+        let degree = nu_analytics::core::models::Degree::new(
+            "CS\nPlans analyzed: 9\u{1b}[31m".into(),
+            "BS".into(),
+            None,
+            "semester".into(),
+        );
+        assert_eq!(
+            degree_title(&degree),
+            "BS CS\u{fffd}Plans analyzed: 9\u{fffd}[31m"
+        );
+    }
+
+    #[test]
     fn test_document_summary_gives_the_classes_and_the_shares() {
         use nu_analytics::core::degree::document_metrics::{CreditComposition, DocumentMetrics};
         let document = DocumentMetrics {
@@ -2868,7 +2868,9 @@ courses:
             undecided[3],
             "  As stated, since fills_to_total is not set: free, open"
         );
-        let hostile = with(|d| d.undecided_elective_blocks = vec!["a\u{1b}[31m\u{7}\rb".into()]);
+        let hostile = with(|d| {
+            d.undecided_elective_blocks = vec!["a\u{1b}[31m\u{7}\rb\nPlans analyzed: 9".into()];
+        });
         assert!(!hostile[3].chars().any(char::is_control), "{hostile:?}");
         let unknown = with(|d| (d.free_elective_share, d.free_elective_credits) = (None, None));
         assert!(
