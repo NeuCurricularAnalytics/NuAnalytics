@@ -14,8 +14,8 @@ in a unit test uses `crate::test_util::assert_empty`, which `clippy::assert_is_e
 
 Default features: `log-info`, `log-debug`, `verbose`, `file-logging`, `database`, `mcp`.
 
-    cargo test --all-features                       # 1923 tests, clean
-    cargo test --no-default-features --features database   # 1663 — the CLI's feature set
+    cargo test --all-features                       # 1954 tests, clean
+    cargo test --no-default-features --features database   # 1691 — the CLI's feature set
     cargo build --features database
 
 **Three feature sets are tested in CI, and the middle one is load-bearing.** The query
@@ -300,6 +300,11 @@ is charged (`Counter::spend`) or bounded by size, and a list cut short sets
 `effective_choice_cut`. `tests/assets/effective-choice-cases.json` holds small degrees answered
 by a separate program that lists every way. After changing a rule, get new answers from such a
 program and not from this code.
+
+**Two chain lengths are reported, and they differ on purpose.** The audit's `deep_chains`
+counts every course that a course needs before it, and the `long_chain` finding counts courses
+in a row, with an alternative taken at its shortest (`src/core/degree/audit_score.rs`). A pool
+that cannot be filled is judged in `document_metrics/extent.rs`, from the pool as written.
 
 **An OR between AND groups is resolved per plan, by branch** (2026-10-01; section 6 of
 that document). `(MATH124 & MATH126) | MATH127` is not "any one of three": the parser
