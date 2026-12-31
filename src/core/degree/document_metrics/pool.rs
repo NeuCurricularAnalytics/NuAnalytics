@@ -38,6 +38,15 @@ pub(super) struct Groups {
     pub per_group: usize,
 }
 
+impl Groups {
+    /// Whether `picks` options can be taken with enough from enough groups.
+    pub(super) fn can_be_filled(&self, picks: usize) -> bool {
+        let sizes = || self.options.iter().map(Vec::len);
+        let large = sizes().filter(|&size| size >= self.per_group).count();
+        large >= self.required && picks <= sizes().sum::<usize>() + self.others.len()
+    }
+}
+
 /// Reads requirements against one degree's courses.
 pub(super) struct PoolReader<'a> {
     courses: &'a HashMap<String, Course>,
@@ -79,6 +88,11 @@ impl<'a> PoolReader<'a> {
             stated,
             unknown_credits: if counts_courses { 1.0 } else { USUAL_CREDITS },
         }
+    }
+
+    /// The courses every student takes: those the degree's `all` requirements name.
+    pub(super) const fn required(&self) -> &HashSet<String> {
+        &self.required
     }
 
     /// Credits of `count` courses the document does not name.
