@@ -581,3 +581,141 @@ fn an_option_says_what_the_courses_it_needs_need_from_outside_the_degree() {
         expected.map(|(option, outside)| (option, outside.to_string()))
     );
 }
+
+#[test]
+fn groups_are_counted_with_the_needs_of_their_options() {
+    let courses = [
+        ("A1", ""),
+        ("A2", ""),
+        ("A3", ""),
+        ("B1", "A1"),
+        ("B2", ""),
+        ("C1", ""),
+    ];
+    let groups = |rest: &str, c: &str| {
+        let group = |id: &str, courses: &str| format!("{{ id: {id}, courses: [{courses}] }}");
+        let groups = [group("a", "A1, A2"), group("b", "B1, B2"), group("c", c)].join(", ");
+        metrics(
+            &format!("  g: {{ type: select, category: major, {rest} }} }}\n")
+                .replace("GROUPS", &format!("groups: [{groups}]")),
+            &courses,
+        )
+    };
+    // One from each of two groups. B1 needs A1, which two groups have: 3 of the 4 ways with a
+    // and b, all 4 with a and c, and 3 of 4 with b and c.
+    let two = groups("from: { GROUPS, groups_required: 2", "A1, C1");
+    assert_eq!(
+        (two.nominal_choice_ways, two.effective_choice_ways),
+        (Some(12.0), Some(10.0))
+    );
+    assert_eq!(usable(&two), [("g", 4, 1, 0)]);
+    // Any three of the six entries. Without A1 in either group, B1 has 3 pairs beside it.
+    let three = groups("count: 3, from: { GROUPS, groups_required: 1", "A1, C1");
+    assert_eq!(
+        (three.nominal_choice_ways, three.effective_choice_ways),
+        (Some(20.0), Some(17.0))
+    );
+
+    // Two from the same group: C1 is alone in its group, so it is never taken.
+    let alone = groups("from: { GROUPS, groups_required: 1, per_group: 2", "C1");
+    assert_eq!(
+        (alone.nominal_choice_ways, alone.effective_choice_ways),
+        (Some(2.0), Some(1.0))
+    );
+    assert_eq!(usable(&alone), [("g", 2, 0, 3)]);
+}
+
+#[test]
+fn a_list_with_nothing_to_choose_is_taken_by_every_student() {
+    // G1 needs A1, so a student who picks A2 lacks something for it.
+    let gen_ed = "  g: { type: select, category: gen_ed, count: 1, from: { courses: [G1] } }\n";
+    let m = metrics(
+        &format!("{}{gen_ed}", pool("a", 1, "A1, A2")),
+        &[("A1", ""), ("A2", ""), ("G1", "A1")],
+    );
+    assert_eq!(m.effective_choice_ways, Some(1.0));
+}
+
+#[test]
+fn a_general_education_option_is_of_use_whatever_the_others_in_its_list_lack() {
+    // Two of three, of which only G1 has what it needs.
+    let gen_ed =
+        "  g: { type: select, category: gen_ed, count: 2, from: { courses: [G1, G2, G3] } }\n";
+    let m = metrics(
+        &format!("{}{gen_ed}", pool("a", 1, "A1, A2")),
+        &[
+            ("A1", ""),
+            ("A2", "G1"),
+            ("G1", ""),
+            ("G2", "X1"),
+            ("G3", "X1"),
+            ("X1", ""),
+        ],
+    );
+    assert_eq!(m.effective_choice_ways, Some(2.0));
+}
+
+#[test]
+fn as_few_needs_as_possible_are_set_aside() {
+    // R1 needs both options of one pick, which nobody has. R2 needs one of them, so that is
+    // still the only choice.
+    let required = "  r: { type: all, category: major, courses: [R1, R2] }\n";
+    let m = metrics(
+        &format!("{required}{}", pool("a", 1, "A1, A2")),
+        &[("R1", "A1 & A2"), ("R2", "A1"), ("A1", ""), ("A2", "")],
+    );
+    let aside: Vec<&str> = m
+        .needs_set_aside
+        .iter()
+        .map(|aside| aside.of.as_str())
+        .collect();
+    assert_eq!((m.effective_choice_ways, aside), (Some(1.0), vec!["R1"]));
+}
+
+#[test]
+fn an_option_with_two_forms_that_need_the_same_course_needs_it() {
+    // Without M1 a student has N1, and one of N1 and N2 in any case.
+    let m = metrics(
+        &[
+            pool("m", 1, "M1, N1"),
+            pool("n", 1, "N1, N2"),
+            pool("p", 1, "'{P1, P2}', P3"),
+        ]
+        .concat(),
+        &[
+            ("M1", ""),
+            ("N1", ""),
+            ("N2", ""),
+            ("P1", "M1 & N1"),
+            ("P2", "M1 & N2"),
+            ("P3", ""),
+        ],
+    );
+    assert_eq!(
+        (m.nominal_choice_ways, m.effective_choice_ways),
+        (Some(8.0), Some(6.0))
+    );
+    assert_eq!(usable(&m)[2], ("p", 1, 1, 0));
+}
+
+#[test]
+fn a_pool_with_more_sets_than_a_number_holds_is_drawn_from() {
+    // 100 of 200 is 195.8 bits. Of the other pick, one option of two needs a course from
+    // outside, so half of the ways are left, whichever are drawn.
+    let names: Vec<String> = (0..200).map(|i| format!("B{i}")).collect();
+    let mut courses: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "")).collect();
+    courses.extend([("A1", ""), ("A2", "X1"), ("X1", "")]);
+    let m = metrics(
+        &format!(
+            "{}{}",
+            pool("a", 1, "A1, A2"),
+            pool("b", 100, &names.join(", "))
+        ),
+        &courses,
+    );
+    assert_eq!(m.effective_choice_method, Some(ChoiceMethod::Sampled));
+    assert_eq!(m.effective_choice_error_bits, Some(0.0));
+    let share = m.usable_choice_share.expect("share");
+    assert!((share - 0.5).abs() < 1e-9, "{share}");
+    assert_eq!(usable(&m), [("a", 1, 0, 1), ("b", 200, 0, 0)]);
+}
