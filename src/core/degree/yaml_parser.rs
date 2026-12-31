@@ -8,7 +8,7 @@ use crate::core::models::DegreeProgram;
 use crate::core::prerequisite_parser::with_bundles_written_out;
 use std::path::Path;
 
-use super::prerequisite_depth::{check_prerequisite_depth, names_in};
+use super::prerequisite_depth::check_prerequisite_depth;
 
 /// Error type for degree YAML parsing.
 #[derive(Debug)]
@@ -182,6 +182,14 @@ fn settle_course_credits(program: &mut DegreeProgram) {
     for course in program.courses.values_mut() {
         course.credit_hours = course.actual_credits();
     }
+}
+
+/// The names in a prerequisite, whatever joins them, without their minimum grades.
+fn names_in(prerequisites: &str) -> impl Iterator<Item = &str> {
+    let words = prerequisites.split(|c: char| c.is_whitespace() || "()&|".contains(c));
+    words
+        .map(|word| word.split('[').next().unwrap_or(word))
+        .filter(|name| !name.is_empty())
 }
 
 /// Write out the bundles in every course's prerequisites, then populate its `prerequisites`
