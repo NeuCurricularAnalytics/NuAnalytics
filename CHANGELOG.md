@@ -72,7 +72,7 @@ project uses semantic versioning.
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
 - **A bundle in a prerequisite is all of its courses.** `[CHEM111, CHEM111L]` was taken for a
   minimum grade and removed, so the course had no prerequisite and `validate` said nothing.
-  Two courses in the corpus are written so. Import a program with one again.
+  Four courses of three corpus degrees are written so. Import a program with one again.
 - **A prerequisite item that is an expression keeps its meaning.** A document that writes
   `{"and": ["A", "B | C"]}` was read as "A and B, or C", so a plan could take a course with
   only C. 0.6.0 had fixed the same for `{"or": ["B", "C"]}` as an item. 44 courses of 10 of
