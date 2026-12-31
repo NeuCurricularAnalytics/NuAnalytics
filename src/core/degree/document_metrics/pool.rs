@@ -256,7 +256,7 @@ impl<'a> PoolReader<'a> {
 /// How many of a pool's groups are taken from, all unless it says, and how many options each,
 /// 1 unless it says. `None` for a pool without groups.
 fn groups_asked(from: &FromClause) -> Option<(usize, usize)> {
-    let groups = from.groups.as_ref().filter(|groups| !groups.is_empty())?;
+    let groups = from.groups.as_ref()?;
     let required = from.groups_required.map_or(groups.len(), |n| n as usize);
     Some((required, from.per_group.unwrap_or(1) as usize))
 }

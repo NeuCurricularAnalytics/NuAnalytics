@@ -2306,7 +2306,7 @@ fn document_summary(
     if !document.short_pools.is_empty() {
         lines.push(format!(
             "  Counted as one way, since they list fewer options than they ask for: {}",
-            super::printable(&document.short_pools.join(", "))
+            super::one_line(&document.short_pools.join(", "))
         ));
     }
     lines

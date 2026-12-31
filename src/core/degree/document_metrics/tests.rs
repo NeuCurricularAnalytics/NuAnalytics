@@ -1163,6 +1163,12 @@ fn each_kind_of_requirement_has_its_number_of_ways() {
             9.0,
         ),
         (
+            // Any two of the six: one group is enough, and two may have some.
+            "more groups than are asked for",
+            "type: select, count: 2, from: { groups: [{ id: a, courses: [X1, X2] }, { id: b, courses: [X3, X4] }, { id: c, courses: [X5, X6] }], groups_required: 1 }".to_string(),
+            15.0,
+        ),
+        (
             "no groups at all",
             "type: select, count: 2, from: { groups: [], courses: [X1, X2, X3, X4, X5] }".to_string(),
             10.0,
@@ -1195,6 +1201,8 @@ fn a_pool_with_too_few_options_counts_as_one_way_and_is_named() {
         "type: one_of, options: [{ id: a, name: A, requirements: [{ type: select, count: 2, from: { courses: [X1] } }] }]",
         "type: select, count: 4000000000, from: { courses: [X1, X2] }",
         "type: select, count: 4, from: { groups: [{ id: a, courses: [X1] }, { id: b, courses: [X2] }] }",
+        "type: select, count: 4000000000, from: { groups: [{ id: a, courses: [X1] }] }",
+        "type: select, from: { groups: [{ id: a, courses: [X1, X2] }], groups_required: 4000000000, per_group: 0 }",
     ] {
         let (ways, bits, named) = choice(&format!("{two}  r: {{ category: major, {short} }}\n"));
         assert_eq!((ways, bits), (2.0, 1.0), "{short}");
