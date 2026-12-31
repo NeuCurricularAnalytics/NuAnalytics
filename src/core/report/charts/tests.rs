@@ -556,6 +556,12 @@ fn a_requirement_is_called_by_its_name_or_by_what_it_offers() {
     // A pattern beside the courses means that there are more.
     let found = labels("  a: { type: select, count: 1, from: { courses: [CS1], include: ['CS:300+'] } }\n  b: { type: select, count: 2, from: { courses: [CS1], include: ['CS:300+'] } }\n  c: { type: select, count: 1, from: { include: ['CS:300+'] } }\n");
     assert_eq!(found, ["CS1 or others", "2 of CS1 and others", "c"]);
+    // Three are written out while they are short.
+    let long = "'[MATH156, MATH256]', '[MATH160, MATH161]', '[MATH155, MATH255]'";
+    let found = labels(&format!(
+        "  a: {{ type: select, count: 1, from: {{ courses: [{long}] }} }}\n"
+    ));
+    assert_eq!(found, ["MATH156 + MATH256 or 2 others"]);
     // The same options twice, and paths that start alike.
     let found = labels("  a: { type: select, count: 1, from: { courses: [CS1, CS2] } }\n  b_2: { type: select, count: 1, from: { courses: [CS1, CS2] } }\n  c: { type: one_of, options: [{ id: x, name: Long, requirements: [{ type: all, courses: [CS1, CS3] }] }, { id: y, name: Short, requirements: [{ type: all, courses: [CS1] }] }] }\n");
     assert_eq!(
