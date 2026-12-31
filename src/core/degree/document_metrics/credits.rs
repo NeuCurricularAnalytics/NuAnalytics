@@ -140,6 +140,9 @@ pub struct RequirementCredits {
     pub is_major: bool,
     /// Whether any course can fill it, outside general education and the major.
     pub is_free_elective: bool,
+    /// Whether it is a list to choose from that has no more options than are to be taken, so
+    /// that nothing is left to choose. Often the document leaves options out.
+    pub is_used_up: bool,
     /// Nothing to choose.
     pub fixed: f64,
     /// A choice from a few alternatives.
@@ -176,6 +179,7 @@ impl RequirementCredits {
                     requirement: part.id.to_string(),
                     is_major: super::in_category(part.req, &super::MAJOR),
                     is_free_elective: super::is_free_elective(part.req),
+                    is_used_up: part.req.req_type == RequirementType::Select && shown.fixed > 0.0,
                     fixed: shown.fixed,
                     either_or: shown.either_or,
                     pool: shown.pool,

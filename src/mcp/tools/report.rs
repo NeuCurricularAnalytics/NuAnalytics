@@ -361,8 +361,8 @@ struct WrittenPaths {
     index_csv: Option<String>,
 }
 
-/// The report page. For a stored run this is the page `db report` renders: the same
-/// template, fed the same school and equivalences (`build_report_inputs`).
+/// The report page. For a stored run this is the page `db report` renders with its usual
+/// settings: the same template, fed the same school and equivalences (`build_report_inputs`).
 fn render_html(view: &AnalysisView<'_>) -> Result<String, Box<dyn std::error::Error>> {
     let document = DocumentMetrics::of(view.program, DEFAULT_ELECTIVE_MIN_OPTIONS);
     let mut ctx = DegreeReportContext::new(

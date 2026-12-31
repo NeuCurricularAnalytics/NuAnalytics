@@ -129,7 +129,7 @@ impl LedgerRow {
             let _ = write!(amounts, "<td class=\"amount\">{}</td>", escape_html(amount));
         }
         format!(
-            "<tr><td>{}{remark}</td>{amounts}<td>{drawing}</td></tr>\n",
+            "<tr><th scope=\"row\">{}{remark}</th>{amounts}<td>{drawing}</td></tr>\n",
             named(&self.name)
         )
     }

@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::colors::Color;
 use super::plot::{
-    at, missing, row_end, row_label, width_of, Axis, Reference, ENDS, LABELS, LINE, TEXT, WIDTH,
+    at, height_of, rows, width_of, Axis, Beside, Reference, ENDS, LABELS, LINE, TEXT, WIDTH,
 };
 use super::{Body, Drawing};
 use crate::core::report::markup::escape_html;
@@ -96,39 +96,31 @@ impl SegmentedBars {
         // The steps of the axis and the name of the reference each take a line above the bars.
         let above = u8::from(self.axis.has_ticks()) + u8::from(self.reference.is_some());
         let top = f64::from(above).mul_add(LINE, 4.0);
-        let mut bottom = top;
-        for _ in &self.rows {
-            bottom += ROW;
-        }
-        let mut marks = self.axis.draw(left, right, top, bottom);
-        let mut said = Vec::new();
-        for (row, place) in self.rows.iter().zip(0_u32..) {
-            let y = f64::from(place).mul_add(ROW, top + ROW / 2.0);
-            if !row.name.is_empty() {
-                marks += &row_label(y, &row.name);
-            }
-            match &row.parts {
-                Ok(parts) => {
-                    let line = self.reference.as_ref();
-                    let line = line.map(|line| self.axis.place(line.value, left, right));
-                    marks += &bar(parts, &self.axis, (left, right), (y, BAR), line);
-                    let parts = parts.iter().filter(|part| part.value > 0.0);
-                    let parts: Vec<&str> = parts.map(|part| part.says.as_str()).collect();
-                    said.push(described(&row.name, &parts.join(", ")));
-                }
-                Err(why) => {
-                    marks += &missing(y, why);
-                    said.push(described(&row.name, &format!("not available, {why}")));
-                }
-            }
-            if !row.end.is_empty() {
-                marks += &row_end(y, &row.end);
-            }
-        }
+        let bottom = top + height_of(self.rows.len(), ROW);
+        let line = self.reference.as_ref();
+        let line = line.map(|line| self.axis.place(line.value, left, right));
+        let (bars, mut said) = rows(
+            &self.rows,
+            (top, ROW),
+            |row| Beside {
+                name: &row.name,
+                set_in: 0.0,
+                end: &row.end,
+            },
+            |row, y| {
+                let parts = row.parts.as_ref().map_err(String::as_str)?;
+                let says = parts.iter().filter(|part| part.value > 0.0);
+                let says: Vec<&str> = says.map(|part| part.says.as_str()).collect();
+                let marks = bar(parts, &self.axis, (left, right), (y, BAR), line);
+                Ok((marks, says.join(", ")))
+            },
+        );
+        let mut marks = self.axis.draw(left, right, top, bottom) + &bars;
         if let Some(reference) = &self.reference {
             let x = self.axis.place(reference.value, left, right);
             marks += &reference.draw((x, top - 2.0), (x, bottom));
             marks += &reference.name_at(x, TEXT * 0.8, left, right);
+            said.push(format!("A line marks {}", reference.says));
         }
         Body::Drawing(Drawing {
             height: bottom + 2.0,
@@ -197,13 +189,4 @@ fn label_place((from, to): (f64, f64), room: f64, line: Option<f64>) -> Option<f
         _ => (from, to),
     };
     (room <= to - from).then(|| f64::midpoint(from, to))
-}
-
-/// What a row shows, in words.
-pub(super) fn described(name: &str, says: &str) -> String {
-    if name.is_empty() {
-        says.to_string()
-    } else {
-        format!("{name}: {says}")
-    }
 }

@@ -15,8 +15,9 @@ pub const ENDS: f64 = 150.0;
 pub const TEXT: f64 = 13.0;
 pub const LINE: f64 = 18.0;
 
-const INK: &str = "#333333";
-const MUTED: &str = "#666666";
+/// The color of text that says a name or a value, and of what explains.
+pub const INK: &str = "#333333";
+pub const MUTED: &str = "#666666";
 const GRID: &str = "#e3e6ea";
 
 /// A coordinate, with as many digits as can be seen.
@@ -111,10 +112,11 @@ pub fn text(x: f64, y: f64, anchor: Anchor, color: &str, text: &str) -> String {
     )
 }
 
-/// The name of a row, cut where the column ends. All of it shows on hover.
-pub fn row_label(y: f64, name: &str) -> String {
-    let short = fitted(name, LABELS - 12.0);
-    let line = text(0.0, y, Anchor::Start, INK, &short);
+/// The name of a row, `set_in` from the left and cut where the column ends. All of it shows on
+/// hover.
+fn row_label(y: f64, set_in: f64, name: &str) -> String {
+    let short = fitted(name, LABELS - 12.0 - set_in);
+    let line = text(set_in, y, Anchor::Start, INK, &short);
     if short == name {
         line
     } else {
@@ -122,13 +124,68 @@ pub fn row_label(y: f64, name: &str) -> String {
     }
 }
 
+/// What is beside the plot of a row.
+pub(super) struct Beside<'a> {
+    /// Its name.
+    pub name: &'a str,
+    /// How far that is set in.
+    pub set_in: f64,
+    /// What is written after the plot.
+    pub end: &'a str,
+}
+
+/// Rows from `top` on, `height` each, and what each shows in words. `draw` gives the marks of a
+/// row, with its middle at a height, and the words for them, or why there is nothing to draw.
+pub(super) fn rows<'r, R>(
+    rows: &'r [R],
+    (top, height): (f64, f64),
+    beside: impl Fn(&'r R) -> Beside<'r>,
+    draw: impl Fn(&'r R, f64) -> Result<(String, String), &'r str>,
+) -> (String, Vec<String>) {
+    let mut marks = String::new();
+    let mut said = Vec::new();
+    for (row, place) in rows.iter().zip(0_u32..) {
+        let y = f64::from(place).mul_add(height, top + height / 2.0);
+        let Beside { name, set_in, end } = beside(row);
+        if !name.is_empty() {
+            marks += &row_label(y, set_in, name);
+        }
+        let says = match draw(row, y) {
+            Ok((drawn, says)) => {
+                marks += &drawn;
+                says
+            }
+            Err(why) => {
+                marks += &missing(y, why);
+                format!("not available, {why}")
+            }
+        };
+        if !end.is_empty() {
+            marks += &row_end(y, end);
+        }
+        let parts = [&says, end].into_iter().filter(|part| !part.is_empty());
+        let says = parts.collect::<Vec<_>>().join(", ");
+        said.push(if name.is_empty() {
+            says
+        } else {
+            format!("{name}: {says}")
+        });
+    }
+    (marks, said)
+}
+
+/// How high `count` rows are together.
+pub fn height_of(count: usize, row: f64) -> f64 {
+    f64::from(u32::try_from(count).unwrap_or(u32::MAX)) * row
+}
+
 /// The value of a row, after its plot.
-pub fn row_end(y: f64, value: &str) -> String {
+fn row_end(y: f64, value: &str) -> String {
     text(WIDTH, y, Anchor::End, INK, value)
 }
 
 /// What to say in the plot of a row that has no value.
-pub fn missing(y: f64, why: &str) -> String {
+fn missing(y: f64, why: &str) -> String {
     let why = format!("not available: {why}");
     let why = fitted(&why, WIDTH - LABELS);
     text(LABELS, y, Anchor::Start, MUTED, &why)
@@ -174,12 +231,29 @@ impl Axis {
         let far = if far > 0.0 { far } else { 1.0 };
         let step = round_step(far / 2.0);
         let count = (far / step - 1e-9).ceil();
-        // There are no more than two on a side.
-        let numbers = (0..5).map(|number| f64::from(number) - count);
+        // Two on a side, or three where the last step is a little short.
+        let numbers = (0..9).map(|number| f64::from(number) - count);
         let values = numbers.take_while(|number| *number < count + 0.5);
         let values = values.map(|number| number * step);
         Self {
             low: -count * step,
+            high: count * step,
+            ticks: values.map(|value| (value, write(value))).collect(),
+        }
+    }
+
+    /// From `low`, which is below 0, to at least `far`, with round steps from 0 on.
+    #[must_use]
+    pub fn from_least(low: f64, far: f64, write: impl Fn(f64) -> String) -> Self {
+        let step = round_step(far.max(f64::EPSILON) / 3.0);
+        let count = (far / step - 1e-9).ceil();
+        // There are no more than eight.
+        let numbers = (0..9)
+            .map(f64::from)
+            .take_while(|number| *number < count + 0.5);
+        let values = std::iter::once(low).chain(numbers.map(|number| number * step));
+        Self {
+            low,
             high: count * step,
             ticks: values.map(|value| (value, write(value))).collect(),
         }
@@ -215,6 +289,11 @@ impl Axis {
             0.0
         };
         share.mul_add(right - left, left)
+    }
+
+    /// Whether `value` is on it.
+    pub(super) fn holds(&self, value: f64) -> bool {
+        (self.low..=self.high).contains(&value)
     }
 
     /// Whether it has steps to write.
@@ -305,16 +384,6 @@ impl Reference {
     }
 }
 
-/// The color of text that says a name or a value, for the drawings.
-pub const fn ink() -> &'static str {
-    INK
-}
-
-/// The color of text that explains, for the drawings.
-pub const fn muted() -> &'static str {
-    MUTED
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -374,8 +443,18 @@ mod tests {
             steps(&Axis::around_zero(0.0, amount)),
             [-1.0, -0.5, 0.0, 0.5, 1.0]
         );
+        // A step can be a little short of half, and then there are three.
+        assert_eq!(steps(&Axis::around_zero(40.03, amount)).len(), 7);
         // Nothing to show is an axis all the same.
         assert_eq!(steps(&Axis::from_zero(0.0, amount)), [0.0, 0.5, 1.0]);
+        assert_eq!(
+            steps(&Axis::from_least(-1.0, 1.9, amount)),
+            [-1.0, 0.0, 1.0, 2.0]
+        );
+        assert_eq!(
+            steps(&Axis::from_least(-1.0, 31.0, amount)),
+            [-1.0, 0.0, 20.0, 40.0]
+        );
         let axis = Axis::percent(80.0);
         assert_eq!(axis.place(20.0, 100.0, 500.0), 200.0);
         assert_eq!(axis.place(900.0, 100.0, 500.0), 500.0, "at the end");
@@ -385,10 +464,10 @@ mod tests {
     #[test]
     fn a_long_name_is_cut_and_said_in_full_on_hover() {
         let long = "A requirement with a name that goes on & on and says very little";
-        let label = row_label(10.0, long);
+        let label = row_label(10.0, 0.0, long);
         assert!(label.contains("<title>A requirement with a name that goes on &amp; on"));
         assert!(label.contains("…</text>"));
-        assert!(!row_label(10.0, "Capstone").contains("<title>"));
+        assert!(!row_label(10.0, 0.0, "Capstone").contains("<title>"));
         assert!(width_of(&fitted(long, 100.0)) <= 100.0);
     }
 }

@@ -35,20 +35,7 @@ pub fn chart(stats: &AggregatedDegreeStats) -> Chart {
         };
         return Chart::new(title, Body::Sentence(none.to_string()));
     }
-    let widest = metrics
-        .iter()
-        .filter_map(|(name, metric, _)| Some((name, metric.cv(plans)?)))
-        .fold(None, |most: Option<(&&str, f64)>, one| {
-            most.filter(|most| most.1 >= one.1).or(Some(one))
-        });
-    let title = match widest {
-        Some((name, cv)) if cv >= 0.0005 => format!(
-            "A student's choices change {} most (coefficient of variation {})",
-            name.to_lowercase(),
-            percent(cv)
-        ),
-        _ => "Every plan has the same complexity, longest delay and credits".to_string(),
-    };
+    let title = title(metrics.map(|(name, metric, _)| (name, metric)), plans);
     let rows = metrics
         .iter()
         .map(|(name, metric, has_quartiles)| row(name, metric, *has_quartiles, plans));
@@ -60,7 +47,8 @@ pub fn chart(stats: &AggregatedDegreeStats) -> Chart {
     #[allow(clippy::cast_precision_loss)] // No run has so many plans.
     let plans = amount(plans as f64);
     chart.notes = vec![format!(
-        "Each row shows the {plans} plans by their difference from the mean. The box is the middle \
+        "Each row shows the {plans} plans that were analyzed, a sample where the degree has more, \
+         by their difference from the mean. Plans do not vary every choice there is. The box is the middle \
          half of them, the thick line the median, and the thin line runs from the least to the \
          most. For credits the thick line is the mean, as only that and the range are known. CV is \
          the standard deviation as a part of the mean."
@@ -102,6 +90,27 @@ pub fn chart(stats: &AggregatedDegreeStats) -> Chart {
         })
         .collect();
     chart
+}
+
+/// The metrics that vary most, or that none does.
+fn title(metrics: [(&str, &MetricStats); 3], plans: usize) -> String {
+    let varied = metrics.iter().filter(|(_, metric)| metric.max > metric.min);
+    let varied = varied.filter_map(|(name, metric)| Some((name.to_lowercase(), metric.cv(plans)?)));
+    let varied: Vec<(String, f64)> = varied.collect();
+    let most = varied.iter().map(|(_, cv)| *cv).fold(0.0, f64::max);
+    // Those that read the same are the same to who reads them.
+    let same = varied
+        .iter()
+        .filter(|(_, cv)| percent(*cv) == percent(most));
+    let same: Vec<&str> = same.map(|(name, _)| name.as_str()).collect();
+    if same.is_empty() {
+        return "Every plan has the same complexity, longest delay and credits".to_string();
+    }
+    format!(
+        "A student's choices change {} most (coefficient of variation {})",
+        same.join(" and "),
+        percent(most)
+    )
 }
 
 fn row(name: &str, metric: &MetricStats, has_quartiles: bool, plans: usize) -> SpreadRow {
@@ -240,6 +249,28 @@ mod tests {
         assert_eq!(page.matches("stroke-width=\"2.5\"").count(), 3);
         assert!(!page.contains("rx=\"3\"") && !page.contains("stroke-width=\"1.5\""));
         assert!(!page.contains("NaN") && !page.contains("inf"));
+    }
+
+    #[test]
+    fn a_small_difference_is_one_and_a_tie_names_both() {
+        let mut close = stats(1_000, fixed(120.0));
+        close.longest_delay = fixed(5.0);
+        close.total_complexity = metric((140.0, 141.0), (140.0, 140.0, 140.0), 140.002, 0.04);
+        assert_eq!(
+            chart(&close).title,
+            "A student's choices change complexity most (coefficient of variation under 0.1%)"
+        );
+        close.total_complexity = metric((80.0, 120.0), (90.0, 100.0, 110.0), 100.0, 10.0);
+        close.longest_delay = metric((4.0, 6.0), (5.0, 5.0, 5.0), 5.0, 0.5001);
+        assert_eq!(
+            chart(&close).title,
+            "A student's choices change complexity and longest delay most (coefficient of \
+             variation 10.0%)"
+        );
+        // Nothing is more than 100% below its mean, so there the axis ends.
+        close.total_complexity = metric((0.0, 390.0), (90.0, 100.0, 110.0), 100.0, 10.0);
+        let page = chart(&close).render();
+        assert!(page.contains(">-100%<") && page.contains(">+300%<") && !page.contains(">-200%<"));
     }
 
     #[test]

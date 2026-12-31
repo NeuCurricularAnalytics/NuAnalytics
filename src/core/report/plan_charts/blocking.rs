@@ -9,6 +9,9 @@ use crate::core::report::charts::{
 };
 use crate::core::statistics::aggregator::AggregatedDegreeStats;
 
+/// What the chart is of, where there is no result to state.
+const TITLE: &str = "Delay and blocking in each selected plan";
+
 /// The first version whose fresh runs say what a plan's complexity is made of.
 const SINCE: &str = "0.9";
 
@@ -23,8 +26,9 @@ pub fn chart(
     let mean = mean.and_then(|parts| parts.blocking_share.as_ref());
     let mean = mean.map(|share| {
         format!(
-            "Over all the plans that were analyzed, blocking is {} of complexity on average.",
-            percent(share.mean)
+            "Over all the plans that were analyzed, blocking is {} of complexity on average.{}",
+            percent(share.mean),
+            highest(stats)
         )
     });
     let known: Vec<(&str, &ComplexityParts)> = plans
@@ -41,14 +45,13 @@ pub fn chart(
                 );
                 format!(
                     "Not available: a stored run does not keep the delay and the blocking of each \
-                     plan. {made} Analyze the degree again with version {SINCE} or later to see \
-                     them."
+                     plan. {made} The report of nuanalytics degree analyze, version {SINCE} or \
+                     later, has them."
                 )
             }
         };
         let why = [Some(why), mean].into_iter().flatten().collect::<Vec<_>>();
-        let title = "Delay and blocking in each selected plan";
-        return Chart::new(title, Body::Sentence(why.join(" ")));
+        return Chart::new(TITLE, Body::Sentence(why.join(" ")));
     }
     let most = known.iter().map(|(_, parts)| count(total(parts)));
     let bars = SegmentedBars {
@@ -59,7 +62,9 @@ pub fn chart(
     let mut chart = Chart::new(title(&known), bars.draw());
     chart.notes = vec![
         "A bar is the complexity of a plan. Delay is from courses on long sequences, and blocking \
-         from courses that hold up later ones. The share after it is the part that is blocking."
+         from courses that hold up later ones. The share after it is the part that is blocking. \
+         The shortest and the longest plan are those with the fewest and the most terms, not the \
+         least and the most complexity."
             .to_string(),
     ];
     chart.notes.extend(mean);
@@ -95,6 +100,22 @@ pub fn chart(
     chart
 }
 
+/// Which course most often holds up the most others, as a sentence.
+fn highest(stats: &AggregatedDegreeStats) -> String {
+    let parts = stats.parts.as_ref();
+    let course = parts.and_then(|parts| parts.highest_blocking_course.as_ref());
+    course.map_or_else(String::new, |of| {
+        format!(
+            " {} is most often the course that holds up the most others: in {} of the {} plans, {} \
+             on average.",
+            of.course,
+            amount(count(of.plans)),
+            amount(count(stats.plan_count)),
+            amount((of.blocking * 10.0).round() / 10.0)
+        )
+    })
+}
+
 const KINDS: [(&str, Color); 2] = [("Delay", Color::Delay), ("Blocking", Color::Blocking)];
 
 const fn total(parts: &ComplexityParts) -> usize {
@@ -115,21 +136,25 @@ fn share(parts: &ComplexityParts) -> String {
 
 /// The blocking share of the shortest and the longest plan, or of the first there is.
 fn title(plans: &[(&str, &ComplexityParts)]) -> String {
-    let of = |name: &str| plans.iter().find(|(own, _)| *own == name);
-    match (of("Shortest Path"), of("Longest Path"), plans) {
+    let known = plans.iter().filter(|(_, parts)| total(parts) > 0);
+    let known: Vec<_> = known.collect();
+    let of = |name: &str| known.iter().find(|(own, _)| *own == name);
+    match (of("Shortest Path"), of("Longest Path"), known.as_slice()) {
         (Some((_, short)), Some((_, long)), _) if share(short) == share(long) => format!(
-            "Blocking is {} of complexity in the shortest plan and in the longest",
+            "Blocking is {} of complexity in the plan with the fewest terms and in the one with the \
+             most",
             share(short)
         ),
         (Some((_, short)), Some((_, long)), _) => format!(
-            "Blocking is {} of complexity in the shortest plan and {} in the longest",
+            "Blocking is {} of complexity in the plan with the fewest terms and {} in the one with \
+             the most",
             share(short),
             share(long)
         ),
         (_, _, [(name, parts), ..]) => {
             format!("Blocking is {} of complexity in {name}", share(parts))
         }
-        _ => String::new(),
+        _ => TITLE.to_string(),
     }
 }
 
@@ -225,7 +250,8 @@ mod tests {
         let chart = chart(&named, &stats(Some(0.374)), RunOrigin::Fresh);
         assert_eq!(
             chart.title,
-            "Blocking is 30.7% of complexity in the shortest plan and 39.7% in the longest"
+            "Blocking is 30.7% of complexity in the plan with the fewest terms and 39.7% in the one \
+             with the most"
         );
         let rows: Vec<String> = chart
             .numbers
@@ -256,8 +282,16 @@ mod tests {
             |plans: &[(&str, &ScoredPlan)]| chart(plans, &stats(None), RunOrigin::Fresh).title;
         assert_eq!(
             title(&[("Shortest Path", &short), ("Longest Path", &long)]),
-            "Blocking is 25.0% of complexity in the shortest plan and in the longest"
+            "Blocking is 25.0% of complexity in the plan with the fewest terms and in the one with the \
+             most"
         );
+        // A plan without courses has no share to state.
+        let empty = plan(Some((0, 0)));
+        assert_eq!(
+            title(&[("Shortest Path", &empty), ("Longest Path", &long)]),
+            "Blocking is 25.0% of complexity in Longest Path"
+        );
+        assert_eq!(title(&[("Shortest Path", &empty)]), super::TITLE);
         assert_eq!(
             title(&[("Sample 1", &short)]),
             "Blocking is 25.0% of complexity in Sample 1"
@@ -276,7 +310,7 @@ mod tests {
         };
         let old = said(Some("0.8.0"), &stats(None));
         assert!(old.contains(
-            "Version 0.8.0 made this one. Analyze the degree again with version 0.9 or later"
+            "Version 0.8.0 made this one. The report of nuanalytics degree analyze, version 0.9 or"
         ));
         assert!(!old.contains("on average"));
         let new = said(None, &stats(Some(0.374)));

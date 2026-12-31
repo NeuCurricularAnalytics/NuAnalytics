@@ -1,10 +1,10 @@
 //! The credits of every requirement, by the kind of choice they leave.
 
 use std::cmp::Reverse;
+use std::fmt::Write as _;
 
-use super::MOST_ROWS;
-use crate::core::degree::document_metrics::{DocumentMetrics, RequirementCredits};
-use crate::core::models::DegreeProgram;
+use super::{verb, Facts, MOST_ROWS, OPEN};
+use crate::core::degree::document_metrics::RequirementCredits;
 use crate::core::report::charts::{
     amount, Body, Chart, Color, Fill, Ledger, LedgerGroup, LedgerRow, LegendEntry,
     RequirementLabels, Segment, Table,
@@ -19,14 +19,17 @@ const KINDS: [(&str, Color); 4] = [
 ];
 
 /// Every requirement with its credits, in the major and outside it, the largest first.
-pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Chart {
-    let mut credits = RequirementCredits::of(program, metrics.elective_min_options);
+pub(super) fn chart(facts: &Facts<'_>) -> Chart {
+    let Facts {
+        metrics, labels, ..
+    } = facts;
+    let mut credits: Vec<&RequirementCredits> = facts.credits.iter().collect();
     if credits.is_empty() {
         let title = "The credits of each requirement";
         let none = "Not available: the document has no requirements.";
         return Chart::new(title, Body::Sentence(none.to_string()));
     }
-    let labels = RequirementLabels::of(&program.requirements);
+
     // Hundredths, as credits cannot be put in order.
     #[allow(clippy::cast_possible_truncation)]
     let size = |of: &RequirementCredits| Reverse((of.total() * 100.0).round() as i64);
@@ -42,13 +45,13 @@ pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Chart {
     ];
     let groups = groups.into_iter().filter(|(_, _, rows)| !rows.is_empty());
     let ledger = Ledger {
-        columns: ["Requirement", "Credits", "By kind of choice"]
+        columns: ["Requirement", "Credits", "Kind of choice", "Size"]
             .map(str::to_string)
             .to_vec(),
         groups: groups
             .map(|(name, sum, rows)| LedgerGroup {
-                name: format!("{name}: {} credits", amount(sum)),
-                rows: rows.into_iter().map(|of| row(of, &labels)).collect(),
+                name: format!("{name}: {}", super::credits(sum)),
+                rows: rows.into_iter().map(|of| row(of, labels)).collect(),
             })
             .collect(),
         most_open: MOST_ROWS,
@@ -59,17 +62,20 @@ pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Chart {
         metrics.pool_credits,
         metrics.open_credits,
     ];
-    let title = format!(
-        "{} of {} credits leave nothing to choose, and {} a choice from a few",
+    let mut title = format!(
+        "{} of {} {} nothing to choose",
         amount(totals[0]),
-        amount(metrics.laid_out_credits),
-        amount(totals[1])
+        super::credits(metrics.laid_out_credits),
+        verb(totals[0], "leaves", "leave")
     );
+    if totals[1] > 0.0 {
+        let _ = write!(title, ", and {} a choice from a few", amount(totals[1]));
+    }
     let mut chart = Chart::new(title, ledger.draw());
     chart.notes = vec![format!(
-        "Either/or is a choice from fewer than {} options, a pool has that many or more, and open \
-         credits can be any course. All bars have one scale. Where a requirement offers whole paths, \
-         its credits are the median of the paths.",
+        "Fixed credits leave nothing to choose. Either/or is a choice from fewer than {} options, \
+         and a pool has that many or more. {OPEN} All bars have one scale. Where a requirement \
+         offers whole paths, its credits are the median of the paths.",
         metrics.elective_min_options
     )];
     chart.legend = KINDS
@@ -79,7 +85,7 @@ pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Chart {
             LegendEntry::new(Fill::Solid(*color), format!("{name}: {}", amount(sum)))
         })
         .collect();
-    chart.numbers = numbers(&credits, &labels, totals, metrics.laid_out_credits);
+    chart.numbers = numbers(&credits, labels, totals, metrics.laid_out_credits);
     chart
 }
 
@@ -97,23 +103,35 @@ fn row(of: &RequirementCredits, labels: &RequirementLabels) -> LedgerRow {
         says: format!("{name}: {}", amount(credits)),
     });
     let remark = of.reduced_from.map(|stated| {
+        let needed = match amount(of.total()).as_str() {
+            "0" => "none is".to_string(),
+            "1" => "1 is".to_string(),
+            more => format!("{more} are"),
+        };
         format!(
-            "The document states {}, and {} are needed to reach the total",
-            amount(stated),
-            amount(of.total())
+            "Stated as {}, of which {needed} needed to reach the total",
+            super::credits(stated)
         )
     });
+    let used_up = of
+        .is_used_up
+        .then(|| "It lists no more courses than are to be taken".to_string());
+    let kinds = KINDS.iter().zip(classes(of));
+    let kinds: Vec<&str> = kinds
+        .filter(|(_, credits)| *credits > 0.0)
+        .map(|((name, _), _)| *name)
+        .collect();
     LedgerRow {
         name: labels.label(&of.requirement).to_string(),
-        remark: remark.unwrap_or_default(),
-        amounts: vec![amount(of.total())],
+        remark: remark.or(used_up).unwrap_or_default(),
+        amounts: vec![amount(of.total()), kinds.join(" + ")],
         parts: parts.collect(),
     }
 }
 
 /// Every requirement again, with a column for each kind, and all of them added up.
 fn numbers(
-    credits: &[RequirementCredits],
+    credits: &[&RequirementCredits],
     labels: &RequirementLabels,
     totals: [f64; 4],
     laid_out: f64,

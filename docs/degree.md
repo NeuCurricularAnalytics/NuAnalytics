@@ -268,7 +268,7 @@ work with what else a student can choose:
 
 | Field | Options |
 |---|---|
-| `every` | that have what they need whatever else is chosen |
+| `every` | that have what they need whatever else is chosen, not counting the extra courses that [every way needs](#extra-courses-that-every-way-needs) |
 | `some` | that are in some of the ways `effective_choice_ways` counts |
 | `no` | that are in none of them |
 
@@ -290,6 +290,8 @@ nowhere in the degree: `needs` is `STAT341`, `because` is `outside_degree`, and 
 an extra course, and this is one that may be paid for.
 
 For a `one_of` the options are its paths, and `needs` is what the courses a path names need.
+Courses to choose inside a path are not judged one by one, so a path can be `every` while few ways
+through it are usable. `effective_choice_ways` does count them.
 
 #### How credits are counted
 
@@ -509,29 +511,32 @@ Files written, for a degree whose id is `csu-cs-bscs-general`:
 
 One page that needs no network, to open or to print. It has, in this order:
 
-- **Degree Statistics**: the figures of the summary above.
+- **Degree Statistics**: the plans analyzed, complexity, longest delay and credits, and from the
+  requirements the elective share and the choice in the major.
 - **Choice and Credits**: charts of [what the requirements leave
-  open](#what-the-requirements-leave-open). That is read from the degree itself, so the report of
-  a stored program has them too. Gray is what is required, and a color is a choice.
-- **Metric Distributions**: a box plot for each metric, and one chart of complexity, longest delay
-  and credits by their difference from the mean. That shows which of them a student's choices
-  change most, as their [coefficient of variation](#output) does. Another chart splits the
-  complexity of each selected plan into delay and blocking. A stored run does not keep that for
-  its plans, so its report says so in place of the chart.
+  open](#what-the-requirements-leave-open). They are made from the degree itself, so the report of
+  a stored program has them too.
+- **Metric Distributions**: charts about the plans.
 - **Per-Course Statistics**: a table to sort.
 - **Plans**: each selected plan's schedule and curriculum graph.
 
-The title of a chart states its result. Point at a part of it for the exact figure, or open
-**Numbers** below it for a table. On paper every table is open.
+The title of a chart states its result. Point at a part of it for the exact figure. Most charts
+have a table that opens below them, and on paper every table is open.
 
 | Chart | Shows |
 |---|---|
-| How the degree divides | [The composition](#the-composition): what the major requires and leaves to choose, and the same for the rest. An empty part with a dashed edge is what the document leaves out |
-| Elective share | Credits from pools, open credits, and the rest, from 0% to 100% of the degree and of the major. Each bar is divided by its own total, which is written after it. Both shares are also on a card under Degree Statistics |
-| Credits by requirement | Every requirement with its credits, by [kind](#what-the-requirements-leave-open): fixed, either/or, pool and open. It shows where the shares above come from. Free electives have the size the degree needs, with a remark where the document states more. With more than 25 requirements the table is closed at first |
-| Free electives | The credits of every other requirement, then the free electives, up to the credits to graduate, a dashed line. Where the document states more free electives than the degree needs, a second bar shows that. Requirements that pass the line on their own leave no room |
-| Choice in the major | [The number of ways](#how-many-ways-to-fill-the-major) to fill each requirement of the major that leaves a choice, the widest first. The bars are bits, which add up to the total. It is also a card under Degree Statistics |
-| Usable choice | [How many of those ways need no extra course](#how-many-of-them-need-no-extra-course), and for each requirement how many of its options always work, sometimes work and never do. Open the list below it for each option that does not always work and what it needs, which helps in advising and in a review of the catalog. The number is a card under Degree Statistics as well |
+| How the degree divides | [The composition](#the-composition): what the major requires and leaves to choose, and the same for the rest. An empty part with a dashed edge, "Not modeled", is credits the degree states and no requirement has |
+| Elective share | Credits from pools, open credits, and the rest, from 0% to 100% of the degree and of the major. Each bar is divided by its own total, which is written after it. When 5% or more of the credits are not modeled the share is called "at least" that much, since some of them could be elective |
+| Credits by requirement | Every requirement with its credits, by [kind](#what-the-requirements-leave-open): fixed, either/or, pool and open. It shows where the shares above come from. A remark says when a requirement lists no more courses than are to be taken, so that a choice counts as fixed, and when free electives are stated larger than the degree needs. With more than 25 requirements the table is closed at first |
+| Free electives | Everything else in the degree, then the free electives, up to the credits to graduate, a dashed line. Where more free electives are stated than the degree needs, a second bar shows that. When the rest passes the line there is no room for them; by one or two credits that can come from how choices are counted. Without free electives and with nothing missing it is a sentence |
+| Choice in the major | [The number of ways](#how-many-ways-to-fill-the-major) to fill each requirement of the major that leaves a choice, the widest first. The bars are bits, which add up to the total. The metric is nominal choice |
+| Usable choice | [How many of those ways need no extra course](#how-many-of-them-need-no-extra-course), and for each requirement how many of its options always work, sometimes work and never do. Open the list below it for each option that does not always work and what it needs, which helps in advising and in a review of the catalog. Where every way needs an extra course, it names them. The metric is effective choice |
+| Which figure changes most | Complexity, longest delay and credits, each by the difference of the plans from its mean, as box plots on their side. The [coefficient of variation](#output) is after each. Of credits only the range and the mean are kept, so they have no box |
+| Delay and blocking | The complexity of each selected plan in its two parts, with the blocking share. A stored run does not keep them for its plans, so its report says so in place of the chart |
+
+A row is named after its requirement. Where that name only points at a list ("Select one of the
+following") or is there twice, the row is named after the options: "CS250 or CS270", or "2 of CS441
+and 10 others".
 
 ## Validate (`validate`)
 

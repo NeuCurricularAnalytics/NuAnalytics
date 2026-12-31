@@ -3,7 +3,7 @@
 use std::fmt::Write as _;
 
 use super::colors::Color;
-use super::plot::{at, muted, text, Anchor, Axis, Reference, LINE, WIDTH};
+use super::plot::{at, text, Anchor, Axis, Reference, LINE, MUTED, WIDTH};
 use super::{Body, Drawing};
 use crate::core::report::markup::escape_html;
 
@@ -55,12 +55,12 @@ impl Lines {
         let mut marks = self.axis.draw_up(left, right, top, bottom);
         for (year, number) in self.years.iter().zip(0..) {
             let (x, y) = (place(number), LINE.mul_add(0.8, bottom));
-            marks += &text(x, y, Anchor::Middle, muted(), &year.to_string());
+            marks += &text(x, y, Anchor::Middle, MUTED, &year.to_string());
         }
         if let Some(reference) = &self.reference {
             let y = self.axis.place(reference.value, bottom, top);
             marks += &reference.draw((left, y), (right, y));
-            marks += &text(right + 8.0, y, Anchor::Start, muted(), &reference.says);
+            marks += &text(right + 8.0, y, Anchor::Start, MUTED, &reference.says);
         }
         let mut said = Vec::new();
         for line in &self.lines {

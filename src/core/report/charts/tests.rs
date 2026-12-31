@@ -134,43 +134,30 @@ fn a_row_without_a_value_says_so_and_is_not_drawn_as_0() {
     let body = bars.draw();
     assert_eq!(numbers(marks(&body), "rect", "x").len(), 1);
     assert!(marks(&body).contains("not available: no requirement is tagged for the major"));
-    assert!(description(&body)
-        .ends_with("Major: not available, no requirement is tagged for the major"));
+    assert!(description(&body).ends_with(
+        "Major: not available, no requirement is tagged for the major. A line marks half"
+    ));
     // The reference is a dashed line where its value is, with its name.
     assert!(marks(&body).contains("stroke-dasharray=\"6 4\"><title>half</title>"));
     assert!(marks(&body).contains(">half</text>") && marks(&body).contains(">50%</text>"));
 
-    let one = |value: Result<f64, String>| Bar {
+    let one = |dots: Result<Vec<Dot>, String>| DotRow {
         name: "Row".to_string(),
-        value,
-        inside: None,
-        end: "end".to_string(),
-        says: "says".to_string(),
-    };
-    let bars = Bars {
-        rows: vec![one(Ok(5.0)), one(Ok(0.0)), one(Err(why.clone()))],
-        axis: Axis::from_zero(10.0, amount),
-        color: Color::Delay,
-    };
-    let body = bars.draw();
-    assert_eq!(marks(&body).matches("<path ").count(), 1, "none for 0");
-    assert_eq!(marks(&body).matches("not available").count(), 1);
-    assert_eq!(marks(&body).matches(">end</text>").count(), 3);
-
-    let one = |value: Result<f64, String>| Dot {
-        name: "Row".to_string(),
-        value,
+        is_part: false,
+        dots,
         end: String::new(),
-        says: "says".to_string(),
     };
     let dots = Dots {
-        rows: vec![one(Ok(50.0)), one(Ok(0.0)), one(Err(why))],
+        rows: vec![
+            one(Ok(vec![dot(50.0)])),
+            one(Ok(vec![dot(0.0)])),
+            one(Err(why)),
+        ],
         axis: Axis::from_zero(100.0, amount),
         reference: Some(Reference {
             value: 50.0,
             says: "parity".to_string(),
         }),
-        color: Color::Women,
     };
     let body = dots.draw();
     let places = numbers(marks(&body), "circle", "cx");
@@ -178,31 +165,57 @@ fn a_row_without_a_value_says_so_and_is_not_drawn_as_0() {
     assert_eq!(marks(&body).matches("not available").count(), 1);
 }
 
+fn dot(value: f64) -> Dot {
+    Dot {
+        value,
+        fill: DotFill::Solid(Color::Women),
+        says: format!("{value} it is"),
+    }
+}
+
 #[test]
-fn an_amount_inside_another_is_drawn_in_it() {
-    let bars = Bars {
-        rows: vec![Bar {
-            name: "Row".to_string(),
-            value: Ok(8.0),
-            inside: Some(20.0),
-            end: String::new(),
-            says: "8, of which 20".to_string(),
-        }],
-        axis: Axis::from_zero(10.0, amount),
-        color: Color::Pool,
+fn dots_of_a_row_are_joined_and_one_beyond_the_axis_is_an_arrow() {
+    let hollow = Dot {
+        fill: DotFill::Hollow(Color::Women),
+        ..dot(20.0)
     };
-    let body = bars.draw();
-    let paths: Vec<&str> = marks(&body).split("<path ").skip(1).collect();
-    assert_eq!(paths.len(), 2);
-    assert!(paths[0].contains("fill-opacity=\"0.3\"") && paths[1].contains("fill-opacity=\"1\""));
-    // No longer than what it is in.
-    let width = |path: &str| {
-        path.split('h')
-            .nth(1)
-            .and_then(|h| h.split('q').next())
-            .map(str::to_string)
+    let dots = Dots {
+        rows: vec![
+            DotRow {
+                name: "Whole".to_string(),
+                is_part: false,
+                dots: Ok(vec![dot(5.0), hollow]),
+                end: String::new(),
+            },
+            DotRow {
+                name: "Part".to_string(),
+                is_part: true,
+                dots: Ok(vec![dot(20.5)]),
+                end: "20.5".to_string(),
+            },
+        ],
+        axis: Axis::from_zero(20.0, amount),
+        reference: None,
     };
-    assert_eq!(width(paths[0]), width(paths[1]));
+    let body = dots.draw();
+    // 480 for 20.
+    assert_eq!(numbers(marks(&body), "circle", "cx"), [350.0, 710.0]);
+    assert!(marks(&body).contains("x1=\"350\" y1=\"35\" x2=\"710\" y2=\"35\" stroke=\"#666666\""));
+    assert!(
+        marks(&body).contains("fill=\"#ffffff\" stroke=\"#6a4ce2\""),
+        "only its edge"
+    );
+    assert_eq!(
+        marks(&body).matches("<path d=\"M704 ").count(),
+        1,
+        "at the end"
+    );
+    let starts = numbers(marks(&body), "text", "x");
+    assert!(starts.contains(&0.0) && starts.contains(&16.0), "set in");
+    assert_eq!(
+        description(&body),
+        "Whole: 5 it is, 20 it is. Part: 20.5 it is, 20.5"
+    );
 }
 
 #[test]
@@ -269,7 +282,7 @@ fn a_chart_has_a_title_a_legend_and_its_numbers_in_a_table() {
         "style=\"background:#257de0\"></span>pool</li>",
         "style=\"border:1.5px dashed #7d8791\"></span>not modeled</li>",
         // Collapsed by default.
-        "<details class=\"chart-numbers\"><summary>Numbers</summary>",
+        "<details class=\"chart-numbers\"><summary aria-label=\"Numbers: 60.8% of the degree is elective\">Numbers</summary>",
         "<th>Part</th><th>Credits</th>",
         "<td>Pool</td><td>31</td>",
     ] {
@@ -293,14 +306,17 @@ fn a_drawing_says_what_it_shows_to_who_cannot_see_it() {
 }
 
 #[test]
-fn a_section_opens_as_the_others_do_and_is_not_there_without_a_chart() {
-    let chart = Chart::new("A", Body::Sentence("B".into()));
-    let html = section("Choice & Credits", &[chart]);
-    assert!(html.starts_with(
-        "<details class=\"report-section\" open>\n<summary><h2>Choice &amp; Credits</h2></summary>"
-    ));
-    assert!(html.ends_with("</details>\n"));
-    assert_eq!(section("Graduates", &[]), "");
+fn a_section_opens_as_the_others_do_and_says_what_it_is_about() {
+    let html = section(
+        "Choice",
+        &["About it".to_string()],
+        &[Chart::new("A", Body::Sentence("b".to_string()))],
+    );
+    assert!(html.starts_with("<details class=\"report-section\" open>\n<summary><h2>Choice</h2>"));
+    assert!(
+        html.contains("</summary>\n<p class=\"chart-note\">About it</p>\n<div class=\"charts\">")
+    );
+    assert!(html.contains("<p class=\"chart-empty\">b</p>") && html.ends_with("</details>\n"));
 }
 
 #[test]
@@ -345,9 +361,9 @@ fn a_row_of_a_table_is_a_name_an_amount_and_a_bar() {
     let page = Chart::new("T", ledger.draw()).render();
     // On one scale of 10, 420 wide, with 2 of each part left as a space.
     assert_eq!(numbers(&page, "rect", "width"), [334.0, 82.0, 208.0]);
-    assert!(
-        page.contains("<td>Half<span class=\"remark\">Why</span></td><td class=\"amount\">9</td>")
-    );
+    assert!(page.contains(
+        "<th scope=\"row\">Half<span class=\"remark\">Why</span></th><td class=\"amount\">9</td>"
+    ));
     assert!(page.contains(
         "name that explains itself at length, A requirement with a name that explains…</span>"
     ));
@@ -381,16 +397,28 @@ fn no_name_from_a_degree_is_read_as_markup() {
     chart.legend = vec![LegendEntry::new(Fill::Outline, HOSTILE)];
     chart.numbers = Table::new(&[HOSTILE]);
     chart.numbers.rows.push(vec![HOSTILE.into()]);
-    let bars = Bars {
-        rows: vec![Bar {
+    let dots = Dots {
+        rows: vec![DotRow {
+            name: HOSTILE.into(),
+            is_part: false,
+            dots: Ok(vec![Dot {
+                value: 1.0,
+                fill: DotFill::Hollow(Color::Pool),
+                says: HOSTILE.into(),
+            }]),
+            end: HOSTILE.into(),
+        }],
+        axis: Axis::whole(1.0),
+        reference: None,
+    };
+    let spreads = Spreads {
+        rows: vec![SpreadRow {
             name: HOSTILE.into(),
             value: Err(HOSTILE.into()),
-            inside: None,
             end: HOSTILE.into(),
             says: HOSTILE.into(),
         }],
-        axis: Axis::whole(1.0),
-        color: Color::Pool,
+        write: |_| HOSTILE.to_string(),
     };
     let lines = Lines {
         years: vec![2024],
@@ -418,8 +446,13 @@ fn no_name_from_a_degree_is_read_as_markup() {
         }],
         most_open: 0,
     };
-    let others = [bars.draw(), lines.draw(), ledger.draw()].map(|body| Chart::new("A", body));
-    let html = section(HOSTILE, &[&[chart], &others[..]].concat());
+    let others = [dots.draw(), spreads.draw(), lines.draw(), ledger.draw()]
+        .map(|body| Chart::new("A", body));
+    let html = section(
+        HOSTILE,
+        &[HOSTILE.into()],
+        &[&[chart], &others[..]].concat(),
+    );
     let card = stat_card(HOSTILE, HOSTILE, &[HOSTILE.into()]);
     for html in [html, card] {
         assert!(
@@ -484,11 +517,14 @@ fn a_requirement_is_called_by_its_name_or_by_what_it_offers() {
                 "'Select two of the following (one course must have a laboratory):'",
                 "BZ1, BZ2",
             ),
-            pool(
-                "k",
-                "'Choose Two of the Following (10 credits)'",
-                "GE1, GE2",
-            ),
+            pool("k", "'Choose Two of the Following (10 credits)'", "GE1, GE2"),
+            pool("l", "Select one", "FL1, FL2"),
+            pool("m", "'Choose One From (3 credits)'", "NF1, NF2"),
+            pool("n", "'Core: select one of the following'", "NJ1, NJ2"),
+            // It says how many, and of what.
+            pool("o", "Choose Two Science Courses", "SC1, SC2"),
+            "  p: { type: select, count: 2, name: Select two, from: { courses: [KE1, KE2, KE3, KE4] } }\n".to_string(),
+            "  q: { type: select, credits: 6, from: { courses: [KE1, KE2] } }\n".to_string(),
         ]
         .concat(),
     );
@@ -497,7 +533,7 @@ fn a_requirement_is_called_by_its_name_or_by_what_it_offers() {
         [
             "Technical Electives",
             "CS250 or CS270",
-            "CS414 and 3 others",
+            "CS414 or 3 others",
             "MATH156 + MATH256, CS1/CS2 or CS3",
             "CS401",
             "CS402 or CS403",
@@ -506,11 +542,32 @@ fn a_requirement_is_called_by_its_name_or_by_what_it_offers() {
             "Technology Focus or Minor",
             "BZ1 or BZ2",
             "GE1 or GE2",
+            "FL1 or FL2",
+            "NF1 or NF2",
+            "Core",
+            "Choose Two Science Courses",
+            "2 of KE1 and 3 others",
+            "6 credits of KE1 and KE2",
         ]
     );
     let path = |id: &str, courses: &str| {
         format!("{{ id: {id}, name: Group {id}, requirements: [{{ type: all, courses: [{courses}] }}] }}")
     };
+    // A pattern beside the courses means that there are more.
+    let found = labels("  a: { type: select, count: 1, from: { courses: [CS1], include: ['CS:300+'] } }\n  b: { type: select, count: 2, from: { courses: [CS1], include: ['CS:300+'] } }\n  c: { type: select, count: 1, from: { include: ['CS:300+'] } }\n");
+    assert_eq!(found, ["CS1 or others", "2 of CS1 and others", "c"]);
+    // The same options twice, and paths that start alike.
+    let found = labels("  a: { type: select, count: 1, from: { courses: [CS1, CS2] } }\n  b_2: { type: select, count: 1, from: { courses: [CS1, CS2] } }\n  c: { type: one_of, options: [{ id: x, name: Long, requirements: [{ type: all, courses: [CS1, CS3] }] }, { id: y, name: Short, requirements: [{ type: all, courses: [CS1] }] }] }\n");
+    assert_eq!(
+        found,
+        ["CS1 or CS2 (a)", "CS1 or CS2 (b 2)", "Long or Short"]
+    );
+    // A name can be as long as anyone likes, and is in a page several times.
+    let found = labels(&format!(
+        "  a: {{ type: all, name: {}, courses: [CS1] }}\n",
+        "é".repeat(500)
+    ));
+    assert_eq!(found, [format!("{}…", "é".repeat(400))]);
     // A path is called by the first course it names, in a list or in a pool.
     let pools = "{ id: C, name: Group C, requirements: [{ type: select, count: 1, from: { courses: [CS162, CS164] } }] }";
     let found = labels(&format!(

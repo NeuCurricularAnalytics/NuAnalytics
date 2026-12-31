@@ -16,10 +16,12 @@ impl SetAside {
         let why = match (self.outside_degree, self.outside.as_slice()) {
             (true, _) => "which no requirement offers".to_string(),
             (_, []) => "which not every one of these ways has".to_string(),
-            (_, [one]) => format!("which takes {one}, and no requirement offers that"),
+            (_, [one]) => format!("which in turn needs {one}, and no requirement offers that"),
             (_, several) => {
                 let several = shortened(&several.join(", "));
-                format!("which takes one or more of {several}, and no requirement offers those")
+                format!(
+                    "which in turn needs one or more of {several}, and no requirement offers those"
+                )
             }
         };
         format!("{} needs {needs}, {why}", self.of)

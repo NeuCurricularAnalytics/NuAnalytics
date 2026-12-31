@@ -20,6 +20,8 @@ pub enum Color {
     OtherRequired,
     /// What a student chooses outside the major. Also an option that works with some choices.
     OtherElective,
+    /// Everything beside what a chart is about, required or chosen.
+    AllElse,
     /// Delay, or the only series of a chart.
     Delay,
     /// Blocking.
@@ -31,7 +33,7 @@ pub enum Color {
 }
 
 /// Text on a light and on a dark background.
-const DARK_INK: &str = "#1f2933";
+const DARK_INK: &str = "#000000";
 const LIGHT_INK: &str = "#ffffff";
 
 impl Color {
@@ -46,6 +48,7 @@ impl Color {
             Self::MajorRequired => "#3f4a54",
             Self::MajorElective => "#1b64be",
             Self::OtherElective => "#84b9f3",
+            Self::AllElse => "#c3c9cf",
             Self::Blocking => "#f47230",
             Self::Women => "#6a4ce2",
         }

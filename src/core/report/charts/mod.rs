@@ -8,13 +8,12 @@
 //! | Drawing | For |
 //! |---|---|
 //! | [`SegmentedBars`] | one whole in parts, or several rows of them |
-//! | [`Bars`] | one amount for each row, with a second one inside it |
-//! | [`Dots`] | one value for each row on an axis that need not start at 0 |
+
+//! | [`Dots`] | a few values for each row, joined by a line |
 //! | [`Lines`] | values over years |
 //! | [`Spreads`] | how far values lie from their mean, as box plots on their side |
 //! | [`Ledger`] | many rows, each a name, an amount and a bar of parts, as a table |
 
-mod bars;
 mod colors;
 mod dots;
 mod labels;
@@ -27,9 +26,10 @@ mod spread;
 use std::fmt::Write as _;
 
 use crate::core::report::markup::escape_html;
-pub use bars::{Bar, Bars};
+
 pub use colors::Color;
-pub use dots::{Dot, Dots};
+pub use dots::{Dot, DotFill, DotRow, Dots};
+pub(super) use labels::written;
 pub use labels::RequirementLabels;
 pub use ledger::{Ledger, LedgerGroup, LedgerRow};
 pub use lines::{Line, Lines};
@@ -62,7 +62,8 @@ pub enum Body {
 /// One entry of a legend.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LegendEntry {
-    fill: Fill,
+    /// The style of its sign.
+    sign: String,
     name: String,
 }
 
@@ -71,7 +72,16 @@ impl LegendEntry {
     #[must_use]
     pub fn new(fill: Fill, name: impl Into<String>) -> Self {
         Self {
-            fill,
+            sign: fill.style(),
+            name: name.into(),
+        }
+    }
+
+    /// `name`, which is what a dot like this is.
+    #[must_use]
+    pub fn of_dot(fill: DotFill, name: impl Into<String>) -> Self {
+        Self {
+            sign: fill.style(),
             name: name.into(),
         }
     }
@@ -152,7 +162,13 @@ impl Chart {
     #[must_use]
     pub fn render(&self) -> String {
         let mut html = format!(
-            "<figure class=\"chart\">\n<figcaption><h3>{}</h3>",
+            "<figure class=\"chart{}\">\n<figcaption><h3>{}</h3>",
+            // One with many rows may break across two pages, and a drawing may not.
+            if matches!(self.body, Body::Rows(_)) {
+                " chart-long"
+            } else {
+                ""
+            },
             escape_html(&self.title)
         );
         for note in &self.notes {
@@ -167,7 +183,9 @@ impl Chart {
                     escape_html(sentence)
                 );
             }
-            Body::Rows(table) => html.push_str(table),
+            Body::Rows(table) => {
+                let _ = writeln!(html, "<div class=\"chart-drawing\">{table}</div>");
+            }
             Body::Drawing(drawing) => {
                 let _ = writeln!(
                     html,
@@ -185,7 +203,7 @@ impl Chart {
                 let _ = write!(
                     html,
                     "<li><span class=\"swatch\" style=\"{}\"></span>{}</li>",
-                    entry.fill.style(),
+                    entry.sign,
                     escape_html(&entry.name)
                 );
             }
@@ -194,8 +212,9 @@ impl Chart {
         if !self.numbers.rows.is_empty() {
             let _ = writeln!(
                 html,
-                "<details class=\"chart-numbers\"><summary>{}</summary>\n{}\n</details>",
+                "<details class=\"chart-numbers\"><summary aria-label=\"{0}: {1}\">{0}</summary>\n{2}\n</details>",
                 escape_html(&self.numbers.name),
+                escape_html(&self.title),
                 self.numbers.render()
             );
         }
@@ -204,15 +223,16 @@ impl Chart {
     }
 }
 
-/// A section of the report with these `charts`, which opens and closes as the others do.
-/// Nothing when there are none.
+/// A section of the report that says these `notes`, a paragraph each, before its `charts`. It
+/// opens and closes as the others do.
 #[must_use]
-pub fn section(title: &str, charts: &[Chart]) -> String {
-    if charts.is_empty() {
-        return String::new();
+pub fn section(title: &str, notes: &[String], charts: &[Chart]) -> String {
+    let mut about = String::new();
+    for note in notes {
+        let _ = writeln!(about, "<p class=\"chart-note\">{}</p>", escape_html(note));
     }
     format!(
-        "<details class=\"report-section\" open>\n<summary><h2>{}</h2></summary>\n{}</details>\n",
+        "<details class=\"report-section\" open>\n<summary><h2>{}</h2></summary>\n{about}{}</details>\n",
         escape_html(title),
         group(charts)
     )
