@@ -5,6 +5,7 @@
 
 mod field_and_school;
 mod numbers;
+mod women;
 
 use crate::core::report::charts::{self, Chart};
 pub use numbers::{
@@ -26,7 +27,67 @@ pub fn render(answer: &GraduatesAnswer) -> String {
 
 /// The charts of the section, in order.
 fn charts_of(graduates: &Graduates) -> Vec<Chart> {
-    field_and_school::chart(graduates).into_iter().collect()
+    let mut charts: Vec<Chart> = field_and_school::chart(graduates).into_iter().collect();
+    charts.push(women::chart(graduates));
+    charts
+}
+
+/// The name of the group that several charts are about.
+const WOMEN: &str = "Women";
+
+/// A percentage, as text.
+fn percent(share: f64) -> String {
+    format!("{share:.1}%")
+}
+
+/// A number of people.
+#[allow(clippy::cast_precision_loss)] // No school has so many graduates.
+fn people(number: i64) -> String {
+    charts::amount(number as f64)
+}
+
+impl Graduates {
+    /// Whether so few graduates of `group` are expected in a year, at the school's rate, that what
+    /// is found says little.
+    #[allow(clippy::cast_precision_loss)] // The cutoff is a small number.
+    fn is_small(&self, year: &GraduateYear, group: &GraduateGroup) -> bool {
+        let expected = year.expected(group);
+        expected.is_some_and(|expected| expected < self.small_n_cutoff as f64)
+    }
+
+    /// What a hollow point means, for a group with this name.
+    fn weak_says(&self, group: &str) -> String {
+        format!(
+            "Fewer than {} {group} expected at the school's rate",
+            self.small_n_cutoff
+        )
+    }
+
+    /// The years from which on the program has another CIP, for a chart over years.
+    fn breaks(&self) -> Vec<(i32, String)> {
+        let changes = self.cip_changes.iter();
+        changes
+            .map(|change| (change.from_year, format!("CIP {}", change.to)))
+            .collect()
+    }
+
+    /// What a change of CIP does to a chart over years.
+    fn about_breaks(&self) -> Option<String> {
+        let changes = self.cip_changes.iter().map(|change| {
+            format!(
+                "in {} from {} to {}",
+                change.from_year, change.from, change.to
+            )
+        });
+        let changes: Vec<String> = changes.collect();
+        (!changes.is_empty()).then(|| {
+            format!(
+                "The CIP code of the program changed {}. The years on both sides count different \
+                 programs, so no line joins them.",
+                changes.join(", and ")
+            )
+        })
+    }
 }
 
 /// Who is counted.

@@ -1,23 +1,12 @@
 //! Each group's share of the field's graduates beside its share of the whole school's.
 
-use super::{GraduateGroup, GraduateYear, Graduates};
+use super::{people, percent, GraduateGroup, GraduateYear, Graduates, WOMEN};
 use crate::core::report::charts::{
     amount, Axis, Chart, Color, Dot, DotFill, DotRow, Dots, LegendEntry, Table,
 };
 
 const FIELD: DotFill = DotFill::Solid(Color::Delay);
 const SCHOOL: DotFill = DotFill::Hollow(Color::Delay);
-
-/// A percentage, as text.
-fn percent(share: f64) -> String {
-    format!("{share:.1}%")
-}
-
-/// A number of people.
-#[allow(clippy::cast_precision_loss)] // No school has so many graduates.
-fn people(number: i64) -> String {
-    amount(number as f64)
-}
 
 /// One row for each group of the newest year, a dot for the field and one for the school.
 pub fn chart(graduates: &Graduates) -> Option<Chart> {
@@ -53,7 +42,7 @@ pub fn chart(graduates: &Graduates) -> Option<Chart> {
 }
 
 fn title(latest: &GraduateYear) -> String {
-    let women = latest.group("Women");
+    let women = latest.group(WOMEN);
     women
         .and_then(|women| Some((women.share, women.school_share?)))
         .map_or_else(
