@@ -83,7 +83,7 @@ pub struct Dots {
 
 const ROW: f64 = 26.0;
 /// The space a part of the row above is set in by.
-const SET_IN: f64 = 16.0;
+const SET_IN: f64 = 12.0;
 
 impl Dots {
     /// The dots as a drawing.

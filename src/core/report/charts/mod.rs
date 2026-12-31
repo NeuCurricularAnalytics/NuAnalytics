@@ -29,8 +29,8 @@ use crate::core::report::markup::escape_html;
 
 pub use colors::Color;
 pub use dots::{Dot, DotFill, DotRow, Dots};
-pub(super) use labels::written;
 pub use labels::RequirementLabels;
+pub(super) use labels::{and, written};
 pub use ledger::{Ledger, LedgerGroup, LedgerRow};
 pub use lines::{Line, Lines, Point};
 pub use plot::{amount, percent, Axis, Reference};

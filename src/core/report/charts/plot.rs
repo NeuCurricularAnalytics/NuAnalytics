@@ -117,7 +117,7 @@ pub fn text(x: f64, y: f64, anchor: Anchor, color: &str, text: &str) -> String {
 /// The name of a row, `set_in` from the left and cut where the column ends. All of it shows on
 /// hover.
 fn row_label(y: f64, set_in: f64, name: &str) -> String {
-    let short = fitted(name, LABELS - 12.0 - set_in);
+    let short = fitted(name, LABELS - 8.0 - set_in);
     let line = text(set_in, y, Anchor::Start, INK, &short);
     if short == name {
         line

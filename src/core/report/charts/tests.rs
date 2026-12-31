@@ -211,7 +211,7 @@ fn dots_of_a_row_are_joined_and_one_beyond_the_axis_is_an_arrow() {
         "at the end"
     );
     let starts = numbers(marks(&body), "text", "x");
-    assert!(starts.contains(&0.0) && starts.contains(&16.0), "set in");
+    assert!(starts.contains(&0.0) && starts.contains(&12.0), "set in");
     assert_eq!(
         description(&body),
         "Whole: 5 it is, 20 it is. Part: 20.5 it is, 20.5"

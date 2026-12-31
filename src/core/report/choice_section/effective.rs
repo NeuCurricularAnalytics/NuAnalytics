@@ -11,7 +11,7 @@ use crate::core::models::degree::RequirementType;
 
 use crate::core::prerequisite_parser::{parse_to_ast, PrereqExpr};
 use crate::core::report::charts::{
-    percent, stat_card, written, Body, Chart, Color, Fill, Ledger, LedgerGroup, LedgerRow,
+    and, percent, stat_card, written, Body, Chart, Color, Fill, Ledger, LedgerGroup, LedgerRow,
     LegendEntry, RequirementLabels, Segment, Table,
 };
 
@@ -259,14 +259,6 @@ fn lacking(metrics: &DocumentMetrics, labels: &RequirementLabels) -> String {
         parts.push("Some requirements need courses that cannot be taken together.".to_string());
     }
     parts.join(" ")
-}
-
-/// `A`, `A and B`, `A, B and C`.
-fn and(names: &[&str]) -> String {
-    match names {
-        [others @ .., last] if !others.is_empty() => format!("{} and {last}", others.join(", ")),
-        names => names.concat(),
-    }
 }
 
 /// Whether the options of a requirement are paths with something to choose inside, as there are

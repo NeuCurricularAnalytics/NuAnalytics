@@ -191,6 +191,14 @@ pub(in crate::core::report) fn written(entry: &str) -> String {
     )
 }
 
+/// `A`, `A and B`, `A, B and C`.
+pub(in crate::core::report) fn and(names: &[&str]) -> String {
+    match names {
+        [others @ .., last] if !others.is_empty() => format!("{} and {last}", others.join(", ")),
+        names => names.concat(),
+    }
+}
+
 /// `names` as a list, or the first of them and how many others there are.
 fn listed(names: &[String], last: &str) -> Option<String> {
     let all = match names {

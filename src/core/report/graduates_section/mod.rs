@@ -5,6 +5,7 @@
 
 mod field_and_school;
 mod numbers;
+mod parity;
 mod women;
 
 use crate::core::report::charts::{self, Chart};
@@ -29,11 +30,13 @@ pub fn render(answer: &GraduatesAnswer) -> String {
 fn charts_of(graduates: &Graduates) -> Vec<Chart> {
     let mut charts: Vec<Chart> = field_and_school::chart(graduates).into_iter().collect();
     charts.push(women::chart(graduates));
+    charts.extend(parity::chart(graduates));
     charts
 }
 
-/// The name of the group that several charts are about.
+/// The names of the two groups that every graduate is in one of.
 const WOMEN: &str = "Women";
+const MEN: &str = "Men";
 
 /// A percentage, as text.
 fn percent(share: f64) -> String {
