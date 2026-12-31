@@ -1155,13 +1155,23 @@ fn a_pool_with_too_few_options_counts_as_one_way_and_is_named() {
     for short in [
         "type: select, count: 3, from: { courses: [X1, X2] }",
         "type: select, count: 1, from: { courses: [NONE] }",
-        "type: select, from: { groups: [{ id: a, courses: [X1] }], groups_required: 2 }",
+        "type: select, from: { groups: [{ id: a, courses: [X1] }], groups_required: 4000000000 }",
         "type: select, from: { groups: [{ id: a, courses: [X1] }], per_group: 2 }",
         "type: one_of, options: [{ id: a, name: A, requirements: [{ type: select, count: 2, from: { courses: [X1] } }] }]",
+        "type: select, count: 4000000000, from: { courses: [X1, X2] }",
     ] {
         let (ways, bits, named) = choice(&format!("{two}  r: {{ category: major, {short} }}\n"));
         assert_eq!((ways, bits), (2.0, 1.0), "{short}");
         assert_eq!(named, ["r"], "{short}");
+    }
+    // Named whichever option it is in, and its option still counts.
+    let short = "{ type: select, count: 2, from: { courses: [X1] } }";
+    let fine = "{ type: all, courses: [X2] }";
+    for (first, second) in [(short, fine), (fine, short)] {
+        let (ways, _, named) = choice(&format!(
+            "  r: {{ category: major, type: one_of, options: [{{ id: a, name: A, requirements: [{first}] }}, {{ id: b, name: B, requirements: [{second}] }}] }}\n"
+        ));
+        assert_eq!((ways, named), (2.0, vec!["r".to_string()]), "{first}");
     }
 }
 
@@ -1222,19 +1232,15 @@ fn only_the_major_is_counted_and_its_open_credits_are_given_apart() {
 #[test]
 fn a_number_of_ways_too_large_to_write_still_has_its_bits() {
     // 200 pools of 20 from 40, each 137,846,528,820 ways or 37.0043 bits.
-    let requirements: String = (0..200)
-        .map(|i| {
-            format!(
-                "  r{i}: {{ type: select, category: major, count: 20, from: {{ courses: {} }} }}\n",
-                courses(1, 40)
-            )
-        })
+    let pool = format!("from: {{ courses: {} }}", courses(1, 40));
+    let requirements: Vec<String> = (0..200)
+        .map(|i| format!("  r{i}: {{ type: select, category: major, count: 20, {pool} }}\n"))
         .collect();
-    let m = metrics(TOTAL_120, &requirements);
+    let m = metrics(TOTAL_120, &requirements.concat());
     assert_eq!(m.nominal_choice_ways, None);
     let bits = m.nominal_choice_bits.expect("bits");
     assert!(
-        (bits - 200.0 * 137_846_528_820_f64.log2()).abs() < 1e-6,
+        (bits / 200.0 - 137_846_528_820_f64.log2()).abs() < 1e-9,
         "{bits}"
     );
     assert_eq!(

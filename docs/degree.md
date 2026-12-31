@@ -332,6 +332,7 @@ Degree Requirements:
   Free electives: 8 credits, 6.7%
     As stated, since fills_to_total is not set: free_electives
   Composition: 41.2% major required, 25.4% major elective, 22.5% other elective, 2.5% other required, 8.3% not modeled
+  Choice in the major: about 640 billion ways, 39.2 bits, not counting 13.5 open credits
 ```
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle

@@ -39,7 +39,7 @@ pub(super) struct Ways {
 
 impl Ways {
     /// `bits` for a pool, which can be minus infinity.
-    fn of_pool(bits: f64) -> Self {
+    const fn of_pool(bits: f64) -> Self {
         let is_short = !bits.is_finite();
         Self {
             bits: if is_short { 0.0 } else { bits },
@@ -111,11 +111,8 @@ fn of_paths(reader: &PoolReader<'_>, req: &Requirement) -> Ways {
 /// `per_group` from each of `required` groups: the ways of every such set of groups, added
 /// up, one group at a time.
 fn bits_of_groups(groups: &Groups) -> f64 {
-    if groups.required > groups.options.len() {
-        return f64::NEG_INFINITY;
-    }
     // Of the groups so far, the ways to have taken from `i` of them.
-    let mut taken = vec![f64::NEG_INFINITY; groups.required + 1];
+    let mut taken = vec![f64::NEG_INFINITY; groups.required.min(groups.options.len()) + 1];
     taken[0] = 0.0;
     for options in &groups.options {
         let own = bits_of_picks(options.len(), groups.per_group);
@@ -123,7 +120,9 @@ fn bits_of_groups(groups: &Groups) -> f64 {
             taken[i] = bits_of_sum(taken[i], taken[i - 1] + own);
         }
     }
-    taken[groups.required]
+    // More groups than there are cannot be taken from.
+    let all = taken.get(groups.required);
+    all.copied().unwrap_or(f64::NEG_INFINITY)
 }
 
 /// The ways to take `picks` of `options`.
