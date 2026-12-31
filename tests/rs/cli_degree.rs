@@ -1387,3 +1387,64 @@ fn a_worker_reads_the_graduates_from_its_pool() {
     assert!(page.contains("<h2>Graduates</h2>") && page.contains("There are none, for a test."));
     assert!(!run("{"), "half an answer is not taken for none");
 }
+
+/// A degree can hold any text, and a control character in it could move the cursor, recolour the
+/// terminal, or write a line that looks like the program's own.
+#[test]
+fn no_control_character_of_a_degree_reaches_the_terminal() {
+    const HOSTILE: &str = "\\u001b[2J\\u0007\\u009b31mX";
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("hostile.json");
+    let text = r#"{
+      "degree": { "id": "h", "name": "N%", "degree_type": "BS%", "system_type": "s%",
+        "institution": "I%", "total_credits": 120, "major_subjects": ["A%"] },
+      "requirements": {
+        "r%": { "name": "R%", "type": "all", "category": "major", "courses": ["A%1", "A%2", "Z%9"] },
+        "free%": { "name": "Free electives%", "type": "select", "category": "elective",
+          "credits": 60, "from": { "include": ["*:*"] } }
+      },
+      "courses": {
+        "A%1": { "name": "C%", "prefix": "A%", "number": "3001", "credit_hours": 3 },
+        "A%2": { "name": "C%", "prefix": "A%", "number": "4002", "credit_hours": 3,
+          "prerequisites": "A%1" },
+        "B%3": { "name": "C%", "prefix": "B%", "number": "3", "credit_hours": 3,
+          "prerequisites": "Q%7", "corequisites": ["B%4"] },
+        "B%4": { "name": "C%", "prefix": "B%", "number": "4", "credit_hours": 3,
+          "prerequisites": "B%3" }
+      }
+    }"#;
+    std::fs::write(&file, text.replace('%', HOSTILE)).expect("writes");
+    let out = dir.path().join("out");
+    for command in [
+        &["validate"][..],
+        &["audit"],
+        &["print-graph"],
+        &["trim", "-o"],
+        &["convert", "--format", "yaml", "-o"],
+        &[
+            "analyze",
+            "--max-plans",
+            "2",
+            "--no-metrics",
+            "--report-dir",
+        ],
+    ] {
+        let mut run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"));
+        run.args(["-v", "degree"]).args(command);
+        if command.len() > 1 {
+            run.arg(&out);
+        }
+        let output = run.arg(&file).output().expect("runs");
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        let found = said
+            .chars()
+            .find(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'));
+        assert_eq!(found, None, "{command:?}: {said:?}");
+        assert!(
+            said.contains('\u{fffd}'),
+            "{command:?} says nothing of the degree: {said}"
+        );
+        let _ = std::fs::remove_dir_all(&out).or_else(|_| std::fs::remove_file(&out));
+    }
+}
