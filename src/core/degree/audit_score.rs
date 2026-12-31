@@ -246,7 +246,7 @@ fn longest_chain<'a>(
 /// How many courses in a row are needed for `expression`.
 fn chain_before(expression: &PrereqExpr, chains: &HashMap<&str, usize>) -> usize {
     match expression {
-        // One the document does not define is at least one course.
+        // Every course has its chain by now, but for one in a loop.
         PrereqExpr::Course(course) => chains.get(course.as_str()).copied().unwrap_or(1),
         PrereqExpr::All(parts) => {
             let parts = parts.iter().map(|part| chain_before(part, chains));
