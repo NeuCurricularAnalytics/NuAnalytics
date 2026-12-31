@@ -106,6 +106,10 @@ blocking, so a script never hangs on a prompt nothing will answer.
 is a directory (created if needed) holding `<degree-id>-analysis.html`. The written path
 is echoed on stdout and the provenance line on stderr, so `REPORT=$(… db report …)` works.
 
+`--include-demographics[=UNITID]` adds [who graduates from the
+program](../degree.md#graduates). When the command has asked for anything else, it asks about this
+too, and Enter means no. A command that has all it needs asks nothing, so a script runs as before.
+
 **It loads the stored run rather than analyzing the degree again.** That is faster, and it is
 what makes the report's numbers match `db query metrics`. A fresh run can differ from the
 stored one if the settings or the analyzer version differ.

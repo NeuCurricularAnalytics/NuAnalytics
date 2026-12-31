@@ -24,11 +24,13 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use super::degrees::resolve_program_key;
+use super::graduates::{self, AtSchool};
 use crate::core::database::{tables, DatabaseError, DbClient, QueryFilters};
 use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{from_unified_value, PlanScore, PlanVariant, ScoredPlan, SelectedPlans};
 use crate::core::json::{error_code, parse_json_array};
+use crate::core::report::graduates_section::GraduatesAnswer;
 use crate::core::report::inputs::build_report_inputs;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::report::term_scheduler::{Term, TermPlan};
@@ -91,11 +93,16 @@ impl StoredReport {
     /// stored run is the same from both, unless `db report` runs with another
     /// `elective_min_options` in its configuration: the MCP report always takes 5.
     ///
-    /// A choice from fewer than `elective_min_options` options does not count as elective.
+    /// A choice from fewer than `elective_min_options` options does not count as elective. The
+    /// section about `graduates` is only there when they are given.
     ///
     /// # Errors
     /// Returns the renderer's message when the report template cannot be filled.
-    pub fn render_html(&self, elective_min_options: usize) -> Result<String, String> {
+    pub fn render_html(
+        &self,
+        elective_min_options: usize,
+        graduates: Option<&GraduatesAnswer>,
+    ) -> Result<String, String> {
         let (school, equivalences) = build_report_inputs(&self.program);
         let document = DocumentMetrics::of(&self.program, elective_min_options);
         let ctx = DegreeReportContext::new(
@@ -106,7 +113,8 @@ impl StoredReport {
             &self.selected,
             &equivalences,
         )
-        .of_stored_run(self.run.analyzer_version.as_deref());
+        .of_stored_run(self.run.analyzer_version.as_deref())
+        .with_graduates(graduates);
         DegreeReportGenerator::new()
             .render(&ctx)
             .map_err(|e| format!("could not render the report: {e}"))
@@ -160,6 +168,8 @@ pub struct RenderedReport {
     pub run: StoredRun,
     /// The HTML page.
     pub html: String,
+    /// What to know of the school whose graduates are in it.
+    pub demographics_warning: Option<String>,
 }
 
 // ============================================================================
@@ -492,6 +502,9 @@ pub async fn load_reference(
 /// Resolve `degree` — a `program_key`, or a `degree_id` naming one program — and render
 /// the report for its newest stored run, optionally pinned to one `variant`.
 ///
+/// With `demographics` it has the graduates at the school with that IPEDS code, or at the
+/// program's own.
+///
 /// # Errors
 /// A finished JSON payload, which callers return verbatim: the resolution's own when the
 /// reference names no program or several, otherwise `{"error": ...}` carrying [`load`]'s
@@ -500,11 +513,22 @@ pub async fn render_reference(
     client: &Arc<DbClient>,
     degree: &str,
     variant: Option<&str>,
+    demographics: Option<AtSchool>,
 ) -> Result<RenderedReport, String> {
     let (program_key, stored) = load_reference(client, degree, variant)
         .await
         .map_err(ReferenceError::into_payload)?;
-    let html = stored.render_html(DEFAULT_ELECTIVE_MIN_OPTIONS);
+    let asked = match demographics {
+        Some(school) => {
+            let degree = &stored.program.degree;
+            let asked = graduates::for_degree(client, degree, school, Some(&program_key)).await;
+            Some(asked.map_err(|error| error.to_json())?)
+        }
+        None => None,
+    };
+    let graduates = asked.as_ref().map(|asked| &asked.answer);
+    let html = stored.render_html(DEFAULT_ELECTIVE_MIN_OPTIONS, graduates);
+
     let html = html.map_err(|message| {
         serde_json::json!({ "error": message, "program_key": program_key }).to_string()
     })?;
@@ -513,6 +537,7 @@ pub async fn render_reference(
         program_key,
         run: stored.run,
         html,
+        demographics_warning: asked.and_then(|asked| asked.warning),
     })
 }
 

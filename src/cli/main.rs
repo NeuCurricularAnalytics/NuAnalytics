@@ -168,6 +168,8 @@ fn run_degree(subcommand: DegreeSubcommand, config: &Config, verbose: bool) {
             no_csv,
             no_metrics,
             no_report,
+            #[cfg(feature = "database")]
+            include_demographics,
             include,
             jobs,
             school,
@@ -186,6 +188,9 @@ fn run_degree(subcommand: DegreeSubcommand, config: &Config, verbose: bool) {
                 no_csv,
                 no_metrics,
                 no_report,
+                #[cfg(feature = "database")]
+                include_demographics,
+                graduates: std::collections::HashMap::new(),
                 verbose,
                 include_courses: include,
                 jobs,

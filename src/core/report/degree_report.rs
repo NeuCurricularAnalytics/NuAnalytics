@@ -9,6 +9,7 @@ use crate::core::metrics::ComplexityParts;
 use crate::core::models::{Degree, DegreeProgram, School};
 use crate::core::report::charts;
 use crate::core::report::choice_section;
+use crate::core::report::graduates_section::{self, GraduatesAnswer};
 use crate::core::report::markup::{escape_html, fill_template};
 use crate::core::report::plan_charts::{self, RunOrigin};
 use crate::core::report::plan_export::sanitize_filename;
@@ -43,6 +44,8 @@ pub struct DegreeReportContext<'a> {
     pub equivalences: &'a std::collections::HashMap<String, std::collections::HashSet<String>>,
     /// Where the plans and the statistics come from.
     pub origin: RunOrigin<'a>,
+    /// Who completes the program, for a report that was asked to say.
+    pub graduates: Option<&'a GraduatesAnswer>,
 }
 
 impl<'a> DegreeReportContext<'a> {
@@ -66,7 +69,15 @@ impl<'a> DegreeReportContext<'a> {
             selected_plans,
             equivalences,
             origin: RunOrigin::Fresh,
+            graduates: None,
         }
+    }
+
+    /// The report with a section about the program's graduates.
+    #[must_use]
+    pub const fn with_graduates(mut self, graduates: Option<&'a GraduatesAnswer>) -> Self {
+        self.graduates = graduates;
+        self
     }
 
     /// The report of a run read from the database, which `version` of the analyzer made. Such a
@@ -180,6 +191,16 @@ impl DegreeReportGenerator {
                 ),
                 ("box_plots", Self::render_box_plots(degree_stats)),
                 ("plan_charts", Self::render_plan_charts(ctx, degree_stats)),
+                (
+                    "graduates_section",
+                    // Not one byte of a report without it is different.
+                    ctx.graduates.map_or_else(String::new, |graduates| {
+                        format!(
+                            "\n\n        {}",
+                            graduates_section::render(graduates).trim_end()
+                        )
+                    }),
+                ),
                 ("course_stats_table", Self::render_course_stats_table(ctx)),
                 // One tab per selected plan (named plans + each random sample)
                 ("plan_tabs_section", Self::render_plan_tabs(ctx)),

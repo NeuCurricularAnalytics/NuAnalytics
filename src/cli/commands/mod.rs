@@ -25,6 +25,8 @@ pub mod mcp;
 pub mod cip;
 #[cfg(feature = "database")]
 pub mod db;
+#[cfg(feature = "database")]
+pub mod graduates;
 
 /// `text` with every control character but the line break replaced. A degree or a database
 /// row can hold any text, and a control character in it could move the cursor or recolour the

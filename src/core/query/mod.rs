@@ -14,6 +14,7 @@ pub mod catalog;
 pub mod cip_codes;
 pub mod completions;
 pub mod degrees;
+pub mod graduates;
 pub mod institutions;
 pub mod lookup;
 pub mod metrics;

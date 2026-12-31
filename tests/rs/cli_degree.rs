@@ -1351,3 +1351,39 @@ fn test_degree_analyze_jobs_one_runs_in_process() {
         .count();
     assert_eq!(reports, 2, "one report JSON per program even in-process");
 }
+
+/// The pool looks the graduates up once and hands each worker its own, so a worker makes no
+/// connection of its own. This is such a worker, without any database.
+#[test]
+#[cfg(feature = "database")]
+fn a_worker_reads_the_graduates_from_its_pool() {
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let run = |input: &str| {
+        let mut worker = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+            .args([
+                "degree",
+                "analyze",
+                "samples/degrees/csu-cs-bscs-general.yaml",
+            ])
+            .args(["--max-plans", "2", "--no-metrics", "--include-demographics"])
+            .arg("--report-dir")
+            .arg(dir.path())
+            .env("NU_ANALYZE_WORKER", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("starts");
+        let mut stdin = worker.stdin.take().expect("a pipe");
+        stdin.write_all(input.as_bytes()).expect("takes it");
+        drop(stdin);
+        worker.wait().expect("ends").success()
+    };
+    assert!(run(r#"{"Unknown":"There are none, for a test."}"#));
+    let page = dir.path().join("csu-cs-bscs-general-analysis.html");
+    let page = std::fs::read_to_string(page).expect("the report");
+    assert!(page.contains("<h2>Graduates</h2>") && page.contains("There are none, for a test."));
+    assert!(!run("{"), "half an answer is not taken for none");
+}

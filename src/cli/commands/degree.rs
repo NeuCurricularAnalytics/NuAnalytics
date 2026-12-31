@@ -14,7 +14,10 @@ use nu_analytics::core::degree::{
     PlanValidator, PlanValidatorConfig, SamplingStrategy,
 };
 use nu_analytics::core::models::{CourseGraph, School};
+#[cfg(feature = "database")]
+use nu_analytics::core::query::graduates::AtSchool;
 use nu_analytics::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
+use nu_analytics::core::report::graduates_section::GraduatesAnswer;
 use nu_analytics::core::report::plan_export::{
     export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
     PlanExportConfig, PlanGraphSource,
@@ -565,6 +568,11 @@ pub struct AnalyzeOptions {
     pub no_metrics: bool,
     /// Skip HTML report
     pub no_report: bool,
+    /// Add the graduates of this school to the HTML report
+    #[cfg(feature = "database")]
+    pub include_demographics: Option<AtSchool>,
+    /// The graduates of each degree file, once they are looked up
+    pub graduates: HashMap<PathBuf, GraduatesAnswer>,
     /// Whether to print verbose output
     pub verbose: bool,
     /// Courses to always include in all plans
@@ -639,6 +647,19 @@ const WORKER_ENV: &str = "NU_ANALYZE_WORKER";
 /// worker-mode invocations run in-process.
 pub fn run_analyze(files: &[PathBuf], options: &AnalyzeOptions, config: &Config) {
     let in_worker = std::env::var_os(WORKER_ENV).is_some();
+    #[cfg(feature = "database")]
+    if let (Some(school), true) = (options.include_demographics, options.graduates.is_empty()) {
+        let mut options = options.clone();
+        options.graduates = if in_worker {
+            super::graduates::from_pool(files)
+        } else {
+            super::graduates::of_files(&filter_degree_inputs(files), school, config)
+        };
+        // Nothing to add, as when no file can be read, is not a reason to ask again.
+        options.include_demographics = None;
+        run_analyze(files, &options, config);
+        return;
+    }
     // A `--target-course` query answers on stdout, which a worker's is not connected to.
     if in_worker || options.jobs <= 1 || options.school.is_some() || options.target_course.is_some()
     {
@@ -734,7 +755,11 @@ pub fn run_analyze_from_db(name: &str, options: &AnalyzeOptions, config: &Config
                 }
             };
             print_loaded_program(row);
-            if let Err(e) = analyze_program(&program, options, config) {
+            let graduates = options.include_demographics.map(|school| {
+                let key = Some(row.program_key.as_str());
+                super::graduates::of_degree(&rt, &client, &program.degree, school, key)
+            });
+            if let Err(e) = analyze_program(&program, graduates.as_ref(), options, config) {
                 eprintln!("Error: {e}");
                 process::exit(1);
             }
@@ -856,7 +881,7 @@ fn run_analyze_parallel(inputs: &[&Path], options: &AnalyzeOptions) {
         while running.len() < jobs && next < total {
             let f = inputs[next];
             next += 1;
-            match spawn_analyze_worker(&exe, f, &child_flags) {
+            match spawn_analyze_worker(&exe, f, &child_flags, options.graduates.get(f)) {
                 Ok(child) => running.push((f.to_path_buf(), child)),
                 Err(e) => {
                     failed.push((f.to_path_buf(), format!("spawn error: {e}")));
@@ -914,20 +939,39 @@ fn reap_finished(
 }
 
 /// Spawn one isolated worker process to analyze `file` (output suppressed).
+///
+/// It gets the degree's `graduates` on its standard input, looked up before. A worker of its own
+/// connection would refresh the one sign-in that all of them share, and end it for the others.
 fn spawn_analyze_worker(
     exe: &Path,
     file: &Path,
     flags: &[String],
+    graduates: Option<&GraduatesAnswer>,
 ) -> std::io::Result<std::process::Child> {
-    std::process::Command::new(exe)
+    use std::io::Write as _;
+    use std::process::Stdio;
+
+    let mut command = std::process::Command::new(exe);
+    command
         .arg("degree")
         .arg("analyze")
         .arg(file)
         .args(flags)
         .env(WORKER_ENV, "1")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    let Some(graduates) = graduates else {
+        return command.spawn();
+    };
+    let mut worker = command
+        .arg("--include-demographics")
+        .stdin(Stdio::piped())
+        .spawn()?;
+    if let Some(mut input) = worker.stdin.take() {
+        // One that ended before it read this is found by its exit code.
+        let _ = input.write_all(serde_json::to_string(graduates)?.as_bytes());
+    }
+    Ok(worker)
 }
 
 /// Print the batch summary; on any failure, write `failures.log` (one
@@ -1381,6 +1425,8 @@ struct AnalysisContext<'a> {
     report_stats: &'a nu_analytics::core::report::ReportStats,
     /// What the degree's requirements say, apart from any plan.
     document: nu_analytics::core::degree::document_metrics::DocumentMetrics,
+    /// Who completes the program, for a report that was asked to say.
+    graduates: Option<&'a GraduatesAnswer>,
 }
 
 impl AnalysisContext<'_> {
@@ -1416,7 +1462,8 @@ fn analyze_degree(
     // analysis on it. This is the in-process, non-worker-pool seam shared with
     // the `--from-db` path (which supplies an already-loaded program).
     let program = load_degree_program(degree_path, options.verbose)?;
-    analyze_program(&program, options, config)
+    let graduates = options.graduates.get(degree_path);
+    analyze_program(&program, graduates, options, config)
 }
 
 /// Run the full single-degree analysis on an already-loaded `DegreeProgram`.
@@ -1430,6 +1477,7 @@ fn analyze_degree(
 /// `--metrics-out` file if one was asked for, and returns `None`: it produces no rollup.
 fn analyze_program(
     program: &nu_analytics::core::DegreeProgram,
+    graduates: Option<&GraduatesAnswer>,
     options: &AnalyzeOptions,
     config: &Config,
 ) -> Result<Option<nu_analytics::core::report::unified_report::ProgramRollup>, String> {
@@ -1456,6 +1504,7 @@ fn analyze_program(
         verbose,
         equivalences: &analysis.equivalences,
         report_stats: &analysis.report_stats,
+        graduates,
         document: nu_analytics::core::degree::document_metrics::DocumentMetrics::of(
             &analysis.program,
             options
@@ -2100,7 +2149,7 @@ fn unique_stem(base: String, used: &mut HashSet<String>) -> String {
 /// Load a degree program, dispatching on file extension: `.json` uses the
 /// unified-JSON loader (which also auto-converts raw ai-landscape files), and
 /// everything else is treated as YAML.
-fn load_degree_auto<P: AsRef<Path>>(
+pub(super) fn load_degree_auto<P: AsRef<Path>>(
     path: P,
 ) -> Result<nu_analytics::core::DegreeProgram, DegreeParseError> {
     let path = path.as_ref();
@@ -2314,7 +2363,8 @@ fn generate_html_report(
         ctx.report_stats,
         selected,
         ctx.equivalences,
-    );
+    )
+    .with_graduates(ctx.graduates);
     let generator = DegreeReportGenerator::new();
     generator
         .generate(&report_ctx, &report_path)
@@ -2731,7 +2781,7 @@ mod tests {
             ..Default::default()
         };
         let config = Config::from_defaults();
-        assert!(analyze_program(&program, &options, &config)
+        assert!(analyze_program(&program, None, &options, &config)
             .unwrap()
             .is_none());
         assert!(!dir.path().join("reports").exists() && !dir.path().join("metrics").exists());
@@ -2749,7 +2799,7 @@ mod tests {
             metrics_out: Some(out.join("under-a-file.json")),
             ..options
         };
-        let err = analyze_program(&program, &blocked, &config).unwrap_err();
+        let err = analyze_program(&program, None, &blocked, &config).unwrap_err();
         assert!(err.starts_with("--metrics-out"), "{err}");
     }
 
@@ -2772,7 +2822,7 @@ mod tests {
                 metrics_dir: Some(dir.path().to_path_buf()),
                 ..AnalyzeOptions::default()
             };
-            analyze_program(&program, &options, &config).expect("analyzes");
+            analyze_program(&program, None, &options, &config).expect("analyzes");
             let path = dir.path().join("csu-cs-bscs-general_report.json");
             let report: serde_json::Value =
                 serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();

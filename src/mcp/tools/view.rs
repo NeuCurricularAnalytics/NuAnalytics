@@ -305,6 +305,7 @@ mod tests {
                 write_index_csv: None,
                 return_html_inline: Some(true),
                 overwrite: false,
+                graduates: None,
             };
             let page = report::present(&s, &inline).html_content;
             let fresh_page = report::present(&f, &inline).html_content;
@@ -321,7 +322,7 @@ mod tests {
             assert_eq!(
                 page,
                 stored_copy(&fresh)
-                    .render_html(DEFAULT_ELECTIVE_MIN_OPTIONS)
+                    .render_html(DEFAULT_ELECTIVE_MIN_OPTIONS, None)
                     .ok(),
                 "{name}: the page `db report` renders"
             );

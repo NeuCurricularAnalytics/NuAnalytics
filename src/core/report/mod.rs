@@ -8,6 +8,7 @@ pub mod charts;
 pub mod choice_section;
 pub mod degree_report;
 pub mod formats;
+pub mod graduates_section;
 pub mod inputs;
 pub(crate) mod markup;
 pub mod plan_charts;
