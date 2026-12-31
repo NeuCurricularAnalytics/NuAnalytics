@@ -563,8 +563,12 @@ nuanalytics db report --school 126818 --include-demographics           # a store
   so the section names the codes of the same field that do have graduates there. Record the right
   one with [`db cip set`](design/CLI.md).
 
-The first chart has a dot for each group's share of the field and one for its share of the school. The
-table below it has the counts of every year on file. Asked over MCP it is
+| Chart | Shows |
+|---|---|
+| The field and the school | A dot for each group's share of the field and one for its share of the school, in the newest year. The table below it has the counts of every year on file |
+| Women's representation by year | The [normalized percentage of women](design/CLI.md#db-query): 50% where women are as common in the field as in the school. A year in which fewer than 10 women would be expected at the school's rate has a hollow point, since one more or less changes it a lot. Where the program's CIP code changed, the line ends and starts again |
+
+Asked over MCP it is
 `include_demographics=true` on `render_degree_report` and `render_stored_report`, with
 `demographics_unitid` for the school.
 

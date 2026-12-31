@@ -128,3 +128,93 @@ fn without_numbers_the_section_is_the_reason() {
     assert!(html.contains("<h2>Graduates</h2>") && html.contains("A &lt;b&gt; minor.</p>"));
     assert!(!html.contains("<figure"));
 }
+
+/// A year with the shares of the issue about women: of field and school.
+fn women(year: i32, field: (i64, i64), school: (i64, i64), normalized: f64) -> GraduateYear {
+    let mut of = self::year(year, field.0, field.1 - field.0, 0);
+    of.school_total = school.1;
+    of.groups[0].school_count = Some(school.0);
+    of.groups[0].normalized = Some(normalized);
+    of
+}
+
+#[test]
+fn women_are_drawn_against_a_field_that_is_like_its_school() {
+    let graduates = graduates(vec![
+        women(2024, (51, 215), (551, 1000), 21.5),
+        women(2025, (44, 276), (559, 1000), 14.26),
+    ]);
+    let chart = women::chart(&graduates);
+    assert_eq!(
+        chart.title,
+        "Women's representation: 14.3% in 2025 (50% matches the school)"
+    );
+    let html = chart.render();
+    // The axis starts at 0 and has 50, so that how far it is to that can be seen.
+    assert!(html.contains(">0%</text>") && html.contains(">50%: as in the school</text>"));
+    assert_eq!(html.matches("<polyline ").count(), 1);
+    assert!(html.contains("<title>Normalized % women, 2025: 14.3%</title>"));
+    assert!(html.contains("<td>2025</td><td>15.9% (44 of 276)</td><td>55.9%</td><td>14.3%</td>"));
+    assert!(!html.contains("chart-legend") && !html.contains("CIP code of the program changed"));
+    // More than half is on the axis too.
+    let mut many = graduates;
+    many.years[1].groups[0].normalized = Some(83.0);
+    assert!(women::chart(&many).render().contains(">100%</text>"));
+}
+
+#[test]
+fn a_small_year_is_hollow_and_a_year_without_graduates_is_a_gap() {
+    let mut graduates = graduates(vec![
+        women(2023, (1, 12), (500, 1000), 8.3),
+        year(2024, 1, 1, 0),
+        women(2025, (3, 20), (500, 1000), 15.0),
+    ]);
+    // 6 women are expected in 2023 and 10 in 2025.
+    graduates.years[1] = GraduateYear {
+        total: 0,
+        groups: Vec::new(),
+        ..graduates.years[1].clone()
+    };
+    let html = women::chart(&graduates).render();
+    assert_eq!(
+        html.matches("fill=\"#ffffff\" stroke=\"#6a4ce2\"").count(),
+        1
+    );
+    assert!(html.contains("Fewer than 10 women expected at the school&#39;s rate</li>"));
+    assert!(!html.contains("<polyline "), "nothing to join");
+    assert!(html.contains("<td>2024</td><td>no graduates</td><td></td><td></td>"));
+}
+
+#[test]
+fn one_year_is_a_point_and_another_cip_breaks_the_line() {
+    let one = graduates(vec![women(2025, (44, 276), (559, 1000), 14.26)]);
+    let html = women::chart(&one).render();
+    assert!(!html.contains("<polyline ") && html.contains("14.3% in 2025"));
+    assert!(html.contains("<td>2025</td>"));
+
+    let mut changed = graduates(vec![
+        women(2023, (40, 200), (559, 1000), 16.0),
+        women(2024, (40, 200), (559, 1000), 16.0),
+        women(2025, (44, 276), (559, 1000), 14.26),
+    ]);
+    changed.cip_changes = vec![CipChange {
+        from_year: 2025,
+        from: "11.0701".to_string(),
+        to: "11.0103".to_string(),
+    }];
+    let html = women::chart(&changed).render();
+    // 2023 and 2024 are joined, and 2025 stands alone.
+    assert_eq!(html.matches("<polyline ").count(), 1);
+    assert!(html.contains(">CIP 11.0103</text>"));
+    assert!(html.contains("The CIP code of the program changed in 2025 from 11.0701 to 11.0103."));
+}
+
+#[test]
+fn a_school_without_women_has_no_normalized_share() {
+    let mut graduates = example();
+    for year in &mut graduates.years {
+        year.groups[0].normalized = None;
+    }
+    let chart = women::chart(&graduates);
+    assert!(matches!(chart.body, charts::Body::Sentence(why) if why.starts_with("Not available")));
+}

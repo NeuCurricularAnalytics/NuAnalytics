@@ -32,7 +32,7 @@ pub use dots::{Dot, DotFill, DotRow, Dots};
 pub(super) use labels::written;
 pub use labels::RequirementLabels;
 pub use ledger::{Ledger, LedgerGroup, LedgerRow};
-pub use lines::{Line, Lines};
+pub use lines::{Line, Lines, Point};
 pub use plot::{amount, percent, Axis, Reference};
 pub use segments::{Fill, Segment, SegmentedBars, SegmentedRow};
 pub use spread::{Spread, SpreadRow, Spreads};

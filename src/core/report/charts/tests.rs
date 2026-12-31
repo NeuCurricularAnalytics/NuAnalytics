@@ -223,11 +223,20 @@ fn a_line_has_a_gap_where_a_year_has_no_value() {
     let line = |values: &[Option<f64>]| Line {
         name: "Women".to_string(),
         color: Color::Women,
-        values: values.to_vec(),
+        points: values
+            .iter()
+            .map(|value| {
+                value.map(|value| Point {
+                    value,
+                    is_weak: value > 50.0,
+                })
+            })
+            .collect(),
     };
     let lines = |values: &[Option<f64>]| Lines {
         years: vec![2020, 2021, 2022, 2023, 2024],
         lines: vec![line(values)],
+        breaks: Vec::new(),
         axis: Axis::from_zero(60.0, amount),
         reference: Some(Reference {
             value: 50.0,
@@ -254,11 +263,63 @@ fn a_line_has_a_gap_where_a_year_has_no_value() {
     let one = Lines {
         years: vec![2024],
         lines: vec![line(&[Some(30.0)])],
+        breaks: Vec::new(),
         axis: Axis::from_zero(60.0, amount),
         reference: None,
         write: amount,
     };
-    assert_eq!(numbers(marks(&one.draw()), "circle", "cx")[0], 383.0);
+    assert_eq!(numbers(marks(&one.draw()), "circle", "cx")[0], 363.0);
+    assert!(!marks(&one.draw()).contains("<polyline"));
+}
+
+#[test]
+fn a_line_ends_where_something_else_is_counted_and_says_what() {
+    let line = |name: &str, values: &[f64]| Line {
+        name: name.to_string(),
+        color: Color::Women,
+        points: values
+            .iter()
+            .map(|value| {
+                Some(Point {
+                    value: *value,
+                    is_weak: *value < 3.0,
+                })
+            })
+            .collect(),
+    };
+    let lines = Lines {
+        years: vec![2020, 2021, 2022, 2023],
+        lines: vec![
+            line("Men", &[9.0, 8.0, 7.0, 9.0]),
+            line("Women", &[1.0, 4.0, 5.0, 6.0]),
+        ],
+        breaks: vec![
+            (2022, "CIP 11.0103".to_string()),
+            (1999, "never".to_string()),
+        ],
+        axis: Axis::from_zero(10.0, amount),
+        reference: None,
+        write: amount,
+    };
+    let body = lines.draw();
+    let marks = marks(&body);
+    // Two years before and two after, for each line.
+    assert_eq!(marks.matches("<polyline ").count(), 4);
+    // The middle of 2021 and 2022, which are at 268.7 and 465.3.
+    assert!(
+        marks.contains("<line x1=\"363\" y1=\"42\" x2=\"363\"")
+            && marks.contains(">CIP 11.0103</text>")
+    );
+    assert!(!marks.contains("never"));
+    // Only the first of the women is a small number.
+    assert_eq!(
+        marks.matches("fill=\"#ffffff\" stroke=\"#6a4ce2\"").count(),
+        1
+    );
+    // The names are at the ends, and the values beside the points.
+    assert!(marks.contains(">Men</text>") && marks.contains(">Women</text>"));
+    assert_eq!(marks.matches(">9</text>").count(), 2);
+    assert!(description(&body).starts_with("CIP 11.0103 from 2022. Men: 9 in 2020"));
 }
 
 #[test]
@@ -425,8 +486,12 @@ fn no_name_from_a_degree_is_read_as_markup() {
         lines: vec![Line {
             name: HOSTILE.into(),
             color: Color::Men,
-            values: vec![Some(1.0)],
+            points: vec![Some(Point {
+                value: 1.0,
+                is_weak: true,
+            })],
         }],
+        breaks: vec![(2024, HOSTILE.to_string())],
         axis: Axis::from_zero(1.0, amount),
         reference: None,
         write: |_| HOSTILE.to_string(),
