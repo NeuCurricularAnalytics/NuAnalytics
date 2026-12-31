@@ -70,6 +70,8 @@ project uses semantic versioning.
 - `config set` refuses a number too large for the configuration file. It wrote one, and the
   file could not be read again.
 - Control characters in a degree's name are no longer passed on to the terminal.
+- Centrality is counted in one pass over the courses. The values are the same; a degree with
+  very many prerequisite paths no longer takes minutes for it.
 
 ## [0.8.0] — 2026-12-30
 
