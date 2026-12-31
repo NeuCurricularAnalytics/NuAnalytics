@@ -134,8 +134,8 @@ if (!window.nuGraphs) {
             var svgNS = 'http://www.w3.org/2000/svg';
 
             g.edges.forEach(function (edge) {
-                var fromEl = graphEl.querySelector('[data-course-id="' + edge.from + '"]');
-                var toEl   = graphEl.querySelector('[data-course-id="' + edge.to   + '"]');
+                var fromEl = graphEl.querySelector('[data-course-id="' + CSS.escape(edge.from) + '"]');
+                var toEl   = graphEl.querySelector('[data-course-id="' + CSS.escape(edge.to)   + '"]');
                 if (!fromEl || !toEl) return;
 
                 var fromRect = fromEl.getBoundingClientRect();

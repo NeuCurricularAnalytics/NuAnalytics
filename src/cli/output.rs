@@ -217,7 +217,9 @@ fn scalar(v: &serde_json::Value) -> String {
     let raw = match v {
         serde_json::Value::Null => String::new(),
         // A line break inside a value would split its row.
-        serde_json::Value::String(s) => s.replace(char::is_control, "\u{fffd}"),
+        serde_json::Value::String(s) => {
+            s.replace(nu_analytics::core::untrusted::is_steering, "\u{fffd}")
+        }
         other => other.to_string(),
     };
     if raw.chars().count() > MAX_CELL {

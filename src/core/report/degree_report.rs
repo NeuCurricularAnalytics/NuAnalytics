@@ -149,6 +149,7 @@ impl DegreeReportGenerator {
         output_path: &Path,
     ) -> Result<(), Box<dyn Error>> {
         let html = self.render(ctx)?;
+        crate::core::untrusted::refuse_link(output_path)?;
         fs::write(output_path, html)?;
         Ok(())
     }

@@ -46,15 +46,33 @@ pub fn clean(field: &str) -> &str {
     field.trim_matches(|c: char| c.is_whitespace() || c == '\u{feff}' || c == '\u{200b}')
 }
 
-/// `value` as a quoted CSV field.
+/// Whether a spreadsheet takes `value` for a formula and not for text. One that has the mark of
+/// text already is counted too, so that a name with that mark reads back with it.
+fn is_formula(value: &str) -> bool {
+    let value = value.trim_start_matches('\'');
+    value.starts_with(['=', '+', '-', '@', '\t']) && value.trim().parse::<f64>().is_err()
+}
+
+/// A field as it was before [`quoted`] or [`field`] marked it as text.
+pub fn unmarked(field: &str) -> &str {
+    match field.strip_prefix('\'') {
+        Some(text) if is_formula(text) => text,
+        _ => field,
+    }
+}
+
+/// `value` as a quoted CSV field. One that a spreadsheet would run as a formula gets the `'` that
+/// makes it text: the names in a degree are not the user's own.
 pub fn quoted(value: &str) -> String {
     let one_line = value.replace("\r\n", " ").replace(['\r', '\n'], " ");
+    let mark = if is_formula(&one_line) { "'" } else { "" };
+    let one_line = format!("{mark}{one_line}");
     format!("\"{}\"", one_line.replace('"', "\"\""))
 }
 
 /// `value` as a CSV field, quoted only when it would otherwise be read back differently.
 pub fn field(value: &str) -> String {
-    if value.contains([',', '"', '\r', '\n']) {
+    if value.contains([',', '"', '\r', '\n']) || is_formula(value) {
         quoted(value)
     } else {
         value.to_string()
@@ -64,6 +82,30 @@ pub fn field(value: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A spreadsheet runs a cell that starts with one of these. What is read back is the name.
+    #[test]
+    fn a_formula_is_written_as_text_and_read_back_as_it_was() {
+        for name in [
+            "'=1+1",
+            "''@now",
+            "=cmd|'/c calc'!A0",
+            "+SUM(A1)",
+            "-2+3",
+            "@now",
+            "=\"a\",b",
+        ] {
+            for written in [quoted(name), field(name)] {
+                assert!(written.starts_with("\"'"), "{written}");
+                let read = split_line(&written);
+                assert_eq!(read.iter().map(|f| unmarked(f)).collect::<Vec<_>>(), [name]);
+            }
+        }
+        for plain in ["-5", "+1.5", "CS 101", "'t Hooft", "", "a=b"] {
+            assert_eq!(field(plain), plain);
+            assert_eq!(unmarked(plain), plain);
+        }
+    }
 
     #[test]
     fn test_split_line_keeps_a_quoted_comma_in_its_field() {
@@ -98,7 +140,8 @@ mod tests {
             "-3",
         ] {
             for written in [field(value), quoted(value)] {
-                assert_eq!(split_line(&format!("1,{written},x"))[1], value, "{written}");
+                let read = split_line(&format!("1,{written},x"));
+                assert_eq!(unmarked(&read[1]), value, "{written}");
             }
         }
         assert_eq!(field("plain"), "plain", "quoted only when it has to be");

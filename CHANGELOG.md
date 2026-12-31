@@ -4,7 +4,12 @@ All notable changes to NuAnalytics are recorded here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project uses semantic versioning.
 
-## [Unreleased]
+## [0.9.0] — 2026-12-31
+
+What a degree asks for and leaves open can be read from its requirements, without its plans, and
+the HTML report shows it in charts. Completion demographics have three new measures, and a report
+can show who graduates. The complexity, delay and credits of plans are those of 0.8.0, except for
+degrees that write a prerequisite in one of the two ways under "Fixed".
 
 ### Changed — representation ratios with `major_num`
 - `get_completion_demographics` now applies `major_num` to the baseline too. The baseline
@@ -117,6 +122,23 @@ project uses semantic versioning.
 - `db query demographics --major-num <1|2>` counts first or second majors only, as
   `major_num` does over MCP.
 
+### Security
+An audit of the whole version, with documents made to do harm. Any signed-in member of a shared
+database can store one. No figure of a real degree changes.
+- A prerequisite with some alternatives and thousands of other courses took minutes, a pool such as
+  "2,499 of 2,500" 38 seconds, and fifty pools of "300 of 600" 1.7 GB. All are bounded now.
+- A YAML file whose aliases (`*name`) stand for more than 50 MB of text is refused. 243 KB could end
+  the MCP server.
+- Plan CSVs, `index.csv` and the other files beside a report are not written through a link. A
+  folder that someone else made could have one there.
+- A name that a spreadsheet would run as a formula (`=…`, `+…`, `-…`, `@…`) is marked as text in the
+  CSV files, and `planner` reads it as it was.
+- Names from the database can no longer write control characters to the terminal, and marks that turn
+  the direction of text are replaced too, in file names as well.
+- A pool with course keys in small letters beside a bundle had no fixed order: the same file could
+  give other plans each time, or stop with an error.
+- A quotation mark in a course id no longer keeps the curriculum graphs from being drawn.
+
 ### Fixed
 - The programs that `get_completion_demographics` lists as inside the same numbers
   (`shared_cip`) no longer include certificates beside a bachelor's degree: they are counted at
@@ -143,7 +165,7 @@ project uses semantic versioning.
   only C. 0.6.0 had fixed the same for `{"or": ["B", "C"]}` as an item. 44 courses of 10 of
   the 1,088 corpus degrees are written so, and their figures move. A program imported before
   has the wrong reading stored: import it again.
-- A degree that states more than 50,000 credits, or a course with negative credits, is refused
+- A degree that states more than 20,000 credits, or a course with negative credits, is refused
   when it is read. Either could fill the machine's memory with placeholder courses.
 - `config set` refuses a number too large for the configuration file. It wrote one, and the
   file could not be read again.

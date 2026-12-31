@@ -1676,6 +1676,7 @@ fn run_import_batch(
                 let marker = outcome_marker(&outcome.result);
                 let result = result_label(&outcome.result);
                 if let Some(reason) = blocked_reason(&outcome.result) {
+                    let reason = super::one_line(&reason);
                     println!("  {marker} {label}: {result}: {reason}");
                     failures.push((path.clone(), format!("{result}: {reason}")));
                 } else {
@@ -1825,14 +1826,14 @@ fn print_import_outcome(path: &std::path::Path, outcome: &ImportOutcome, dry: &s
         outcome.resolved_unitid,
         outcome.institution_ref.as_deref(),
     );
-    println!("  institution:    {institution}");
+    println!("  institution:    {}", super::one_line(&institution));
     // Empty when the options were refused before a key could be computed.
     let key = if outcome.program_key.is_empty() {
         "(not computed)"
     } else {
         &outcome.program_key
     };
-    println!("  program_key:    {key}");
+    println!("  program_key:    {}", super::one_line(key));
     println!("  variant:        {}", outcome.variant);
     // On the ambiguous path nothing is built (resolution stops early), so the
     // analysis/row counts would be meaningless — skip them; the candidate list
@@ -1866,13 +1867,13 @@ fn print_import_outcome(path: &std::path::Path, outcome: &ImportOutcome, dry: &s
     if !outcome.conversion_warnings.is_empty() {
         println!("  conversion warnings:");
         for w in &outcome.conversion_warnings {
-            println!("    • {w}");
+            println!("    • {}", super::one_line(w));
         }
     }
     if !outcome.messages.is_empty() {
         println!("  messages:");
         for m in &outcome.messages {
-            println!("    • {m}");
+            println!("    • {}", super::one_line(m));
         }
     }
 
@@ -1886,7 +1887,7 @@ fn print_blocked_guidance(result: &ImportResult) {
         ImportResult::Rejected(errors) => {
             eprintln!("  ✗ report rejected:");
             for e in errors {
-                eprintln!("    • {e}");
+                eprintln!("    • {}", super::one_line(e));
             }
         }
         ImportResult::InstitutionAmbiguous(candidates) => {
@@ -1894,11 +1895,11 @@ fn print_blocked_guidance(result: &ImportResult) {
                 "  ⚠ institution name matched multiple institutions — re-run with --unitid <N>:"
             );
             for (unitid, name) in candidates {
-                eprintln!("    • {unitid}  {name}");
+                eprintln!("    • {unitid}  {}", super::one_line(name));
             }
         }
         ImportResult::NeedsConfirmation(reason) => {
-            eprintln!("  ⚠ {reason}");
+            eprintln!("  ⚠ {}", super::one_line(reason));
             eprintln!("    re-run with --replace (unverified) or --force (verified) to overwrite");
         }
         ImportResult::Created | ImportResult::Updated | ImportResult::Skipped => {}
@@ -3290,7 +3291,7 @@ fn choose<T>(prompt: &str, items: Vec<T>, label: impl Fn(&T) -> String) -> Resul
     if !std::io::stdin().is_terminal() {
         let listed = items
             .iter()
-            .map(|i| format!("  • {}", label(i)))
+            .map(|i| format!("  • {}", super::one_line(&label(i))))
             .collect::<Vec<_>>()
             .join("\n");
         return Err(format!(
@@ -3301,7 +3302,7 @@ fn choose<T>(prompt: &str, items: Vec<T>, label: impl Fn(&T) -> String) -> Resul
 
     eprintln!("\n{prompt}");
     for (i, item) in items.iter().enumerate() {
-        eprintln!("  {:>2}) {}", i + 1, label(item));
+        eprintln!("  {:>2}) {}", i + 1, super::one_line(&label(item)));
     }
     loop {
         eprint!("Choose 1-{} (q to quit): ", items.len());
@@ -3493,8 +3494,8 @@ fn run_report(
 
     eprintln!(
         "✓ {}  ·  {} run {}{}",
-        chosen.label(),
-        stored.run.variant,
+        super::one_line(&chosen.label()),
+        super::one_line(&stored.run.variant),
         stored.run.created_at.as_deref().unwrap_or("(undated)"),
         stored
             .run
@@ -3559,7 +3560,7 @@ fn choose_variant(
 
 /// Print an error and exit 1. Never returns.
 fn fail(message: &str) -> ! {
-    eprintln!("✗ {message}");
+    eprintln!("✗ {}", super::printable(message));
     std::process::exit(1)
 }
 

@@ -516,6 +516,74 @@ pub fn extract_all_courses(raw: &str) -> Vec<String> {
 /// course from each AND part), we just stop enumerating further alternatives.
 const MAX_DNF_PATHS: usize = 1024;
 
+/// The most courses that all paths of one prerequisite name together, which bounds what a long
+/// one takes: 1,024 paths of 2,000 courses each are two million names. Real ones have 3,600 at most.
+const MAX_DNF_NAMES: usize = 65_536;
+
+/// As many of `paths` from the start as stay within the two limits, and the first in any case.
+fn bounded_paths(mut paths: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let mut names = 0;
+    let kept = paths.iter().take(MAX_DNF_PATHS).take_while(|path| {
+        names += path.len();
+        names <= MAX_DNF_NAMES
+    });
+    let kept = kept.count().max(1);
+    paths.truncate(kept);
+    paths
+}
+
+/// Every way to take one path of each part, the first part changing slowest. A way is kept as a
+/// link to the one it extends until the end, as copying it at every part takes the square of its
+/// length.
+fn paths_of_all(parts: &[Vec<Vec<String>>]) -> Vec<Vec<String>> {
+    struct Way {
+        extends: usize,
+        part: usize,
+        path: usize,
+    }
+    // The first is the empty way.
+    let mut ways = vec![Way {
+        extends: 0,
+        part: 0,
+        path: 0,
+    }];
+    let mut newest = 0..1;
+    for (part, paths) in parts.iter().enumerate() {
+        let from = ways.len();
+        let extended = newest.flat_map(|extends| {
+            (0..paths.len()).map(move |path| Way {
+                extends,
+                part,
+                path,
+            })
+        });
+        let extended: Vec<Way> = extended.take(MAX_DNF_PATHS).collect();
+        ways.extend(extended);
+        newest = from..ways.len();
+    }
+    let mut names = 0;
+    let mut written = Vec::new();
+    for mut way in newest {
+        let mut parts_taken = Vec::with_capacity(parts.len());
+        while way > 0 {
+            let Way {
+                extends,
+                part,
+                path,
+            } = &ways[way];
+            parts_taken.push(&parts[*part][*path]);
+            way = *extends;
+        }
+        let path: Vec<String> = parts_taken.into_iter().rev().flatten().cloned().collect();
+        names += path.len();
+        if names > MAX_DNF_NAMES && !written.is_empty() {
+            break;
+        }
+        written.push(path);
+    }
+    written
+}
+
 fn parse_dnf_recursive(s: &str) -> Vec<Vec<String>> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -528,45 +596,26 @@ fn parse_dnf_recursive(s: &str) -> Vec<Vec<String>> {
     if contains_at_level(unwrapped, '|') {
         let or_parts = split_at_level(unwrapped, '|');
         let mut result = Vec::new();
+        let mut names = 0;
         for part in or_parts {
-            result.extend(parse_dnf_recursive(part.trim()));
-            if result.len() >= MAX_DNF_PATHS {
-                result.truncate(MAX_DNF_PATHS);
+            let paths = parse_dnf_recursive(part.trim());
+            names += paths.iter().map(Vec::len).sum::<usize>();
+            result.extend(paths);
+            if result.len() >= MAX_DNF_PATHS || names >= MAX_DNF_NAMES {
                 break;
             }
         }
-        return result;
+        return bounded_paths(result);
     }
 
     // Check for top-level AND
     if contains_at_level(unwrapped, '&') {
         let and_parts = split_at_level(unwrapped, '&');
-        let mut current_paths: Vec<Vec<String>> = vec![vec![]];
-
-        for part in and_parts {
-            let part_dnf = parse_dnf_recursive(part.trim());
-            if part_dnf.is_empty() {
-                continue;
-            }
-
-            // Cartesian product, bounded at MAX_DNF_PATHS so a pathological
-            // AND-of-ORs can't explode. Stop pushing once the cap is hit; the
-            // paths kept so far each still span every AND part processed.
-            let mut new_paths = Vec::new();
-            'product: for existing in &current_paths {
-                for new_part in &part_dnf {
-                    let mut combined = existing.clone();
-                    combined.extend(new_part.clone());
-                    new_paths.push(combined);
-                    if new_paths.len() >= MAX_DNF_PATHS {
-                        break 'product;
-                    }
-                }
-            }
-            current_paths = new_paths;
-        }
-
-        return current_paths;
+        let paths = and_parts
+            .iter()
+            .map(|part| parse_dnf_recursive(part.trim()));
+        let paths: Vec<_> = paths.filter(|paths| !paths.is_empty()).collect();
+        return paths_of_all(&paths);
     }
 
     // Single course
@@ -740,6 +789,59 @@ fn clean_course_key(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The paths as the definition has them, each part's copied onto every path so far.
+    fn copied(parts: &[Vec<Vec<String>>]) -> Vec<Vec<String>> {
+        let mut paths: Vec<Vec<String>> = vec![vec![]];
+        for part in parts {
+            let longer = paths.iter().flat_map(|path| {
+                part.iter()
+                    .map(|more| [path.as_slice(), more.as_slice()].concat())
+            });
+            paths = longer.take(MAX_DNF_PATHS).collect();
+        }
+        paths
+    }
+
+    #[test]
+    fn paths_that_are_linked_are_those_that_are_copied() {
+        let mut state = 7_u64;
+        let mut below = |most: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from((state >> 33) % most).expect("small")
+        };
+        for _ in 0..300 {
+            let parts: Vec<Vec<Vec<String>>> = (0..below(14))
+                .map(|_| {
+                    let paths = 1 + below(3);
+                    let path = |below: &mut dyn FnMut(u64) -> usize| {
+                        (0..=below(2)).map(|_| format!("C{}", below(50))).collect()
+                    };
+                    (0..paths).map(|_| path(&mut below)).collect()
+                })
+                .collect();
+            assert_eq!(paths_of_all(&parts), copied(&parts));
+        }
+    }
+
+    /// Paths are 1,024 at most, and what they name together is bounded too: this has nine choices
+    /// and 8,000 more courses, and took minutes.
+    #[test]
+    fn a_long_prerequisite_with_choices_takes_no_time() {
+        let started = std::time::Instant::now();
+        let raw = [vec!["(A|B)"; 9], vec!["C"; 8_000]].concat().join("&");
+        let paths = parse_to_dnf(&raw);
+        assert_eq!((paths.len(), paths[0].len()), (8, 8_009));
+        assert_eq!((paths[0][8].as_str(), paths[1][8].as_str()), ("A", "B"));
+        // One that is longer than all paths may be together is there all the same.
+        assert_eq!(parse_to_dnf(&vec!["C"; 70_000].join("&")).len(), 1);
+        let either = vec![vec!["C"; 40_000].join("&"); 3].join("|");
+        assert_eq!(parse_to_dnf(&either).len(), 1);
+        let took = started.elapsed();
+        assert!(took.as_secs() < 20, "{took:?}");
+    }
 
     #[test]
     fn test_parse_to_dnf_simple() {

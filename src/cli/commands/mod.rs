@@ -28,15 +28,17 @@ pub mod db;
 #[cfg(feature = "database")]
 pub mod graduates;
 
-/// `text` with every control character but the line break replaced. A degree or a database
-/// row can hold any text, and a control character in it could move the cursor or recolour the
-/// terminal. JSON escapes only some of them.
+use nu_analytics::core::untrusted::is_steering;
+
+/// `text` with every character replaced that steers a terminal, but the line break. A degree or a
+/// database row can hold any text, and such a character in it could move the cursor or recolour
+/// the terminal. JSON escapes only some of them.
 pub fn printable(text: &str) -> String {
-    text.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}")
+    text.replace(|c: char| is_steering(c) && c != '\n', "\u{fffd}")
 }
 
 /// [`printable`] for a name or an id, which has no line breaks: one in it would let a degree
 /// write lines of its own into the output.
 pub fn one_line(text: &str) -> String {
-    text.replace(char::is_control, "\u{fffd}")
+    text.replace(is_steering, "\u{fffd}")
 }
