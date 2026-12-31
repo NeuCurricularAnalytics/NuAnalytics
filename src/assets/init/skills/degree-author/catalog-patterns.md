@@ -2,7 +2,8 @@
 
 How to turn what a catalog says into requirements. For the syntax itself, call
 `get_reference(topic="degree-yaml")`; this file covers the decisions and the traps.
-`example.yaml` in this folder shows each construct in a file that validates.
+`example.yaml` in this folder shows each construct in a file that validates with
+`allow_unmatched_patterns=true`.
 
 ## Reading the catalog
 
@@ -24,7 +25,7 @@ prerequisites), and the sample four-year plan.
 | "Lecture with its lab" | a bundle, `"[CHEM111, CHEM111L]"`, in any course list |
 | "Choose 3 of the following" | `type: select`, `count: 3`, `from.courses` |
 | "12 credits from SUBJ 300 or above" | `type: select`, `credits: 12`, `from.pattern: "SUBJ:300+"` |
-| "…excluding SUBJ 390" | `from.exclude: [SUBJ390]`. It removes pattern matches only |
+| "…excluding SUBJ 390" | `from.exclude: [SUBJ390]` |
 | "These courses, or any SUBJ 400-level" | `from.courses` plus `from.pattern` in one `from` |
 | "One course from each of three areas" | `from.groups`, `per_group: 1` |
 | "Courses from two of these three areas" | `from.groups`, `groups_required: 2`, `per_group: 1` |
@@ -39,8 +40,8 @@ converted or trimmed copy shows the `one_of`. It works only in the course list o
 `all` requirement, at the top level or inside a `one_of` option. In a `select` pool or a
 group, write the `one_of` yourself; validation says so.
 
-**`exclude` never removes an explicitly listed course.** Only pattern matches are
-excluded. To drop a course, leave it out of `from.courses`.
+**Never list a course and exclude it too.** `exclude` is for pattern matches. A course in both
+is left out of the plans and counted in the figures of the requirements.
 
 ## Checking the mapping
 
@@ -77,19 +78,6 @@ chains to their roots), and every course in the sample plan.
 - Cross-listed courses (`CS201` = `PHIL201`) use `cross_listed_as` on the course.
 - A variable-credit course uses `credit_range`. A repeatable course uses
   `repeatable` and `max_repeat_credits`.
-
-### The placeholder trap
-
-Some course keys look like placeholder names to the analyzer: 2–4 letters followed
-by a number below 100 (`CSE12`, `MATH10`), or any key starting with `ELEC`.
-Placeholders stand in for unchosen electives (`FE01`, `ELEC001`). They are left out
-of the stored per-course metrics, and plan checks skip them.
-
-Some catalogs number courses below 100 (UC San Diego's `CSE 12`, for example).
-Adding a separator (`CSE_12`) avoids the placeholder rule. But patterns match on
-the key, so `CSE:10+` would no longer find the course. In that case, list the
-course explicitly in `from.courses` instead of relying on a pattern. Say which
-choice you made.
 
 ## Gen-ed and other pools the catalog does not enumerate
 

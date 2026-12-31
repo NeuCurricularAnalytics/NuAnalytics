@@ -12,6 +12,8 @@ degree:
   id: uhm-ics-bscs-general
   institution: University of Hawaiʻi at Mānoa
   program: Bachelor of Science in Computer Science - General Track
+  cip_code: "11.0701"
+  unitid: 141574
   catalog_year: "2024-2025"
   source_url: https://manoa.hawaii.edu/catalog/schools-colleges/nat-sci/ics/
   total_credits: 120

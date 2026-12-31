@@ -7,52 +7,81 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::core::degree::course_reference::for_each_entry;
+use crate::core::degree::CourseReference;
 use crate::core::models::degree::Requirement;
 use crate::core::models::School;
 
+/// The courses that stand in for each other, by course.
+///
+/// A group is kept once, however many courses it has and however often it is named: a copy for
+/// each of them is the square of its size, and took 1.3 GB for one entry of 4,000 names.
+#[derive(Debug, Clone, Default)]
+pub struct Equivalences {
+    groups: Vec<HashSet<String>>,
+    /// The groups each course is in, as indexes of `groups`.
+    of: HashMap<String, Vec<usize>>,
+}
+
+impl Equivalences {
+    /// The courses of every group `course` is in, itself included, in no order. One that is
+    /// in several of them comes as often.
+    pub fn of(&self, course: &str) -> impl Iterator<Item = &str> {
+        let groups = self.of.get(course).into_iter().flatten();
+        groups.flat_map(|&group| self.groups[group].iter().map(String::as_str))
+    }
+}
+
+impl FromIterator<HashSet<String>> for Equivalences {
+    fn from_iter<I: IntoIterator<Item = HashSet<String>>>(groups: I) -> Self {
+        let mut known = HashSet::new();
+        let mut is_new = |group: &HashSet<String>| {
+            let mut courses: Vec<String> = group.iter().cloned().collect();
+            courses.sort_unstable();
+            known.insert(courses)
+        };
+        let groups: Vec<_> = groups.into_iter().filter(|group| is_new(group)).collect();
+        let mut of: HashMap<String, Vec<usize>> = HashMap::new();
+        for (index, group) in groups.iter().enumerate() {
+            for course in group {
+                of.entry(course.clone()).or_default().push(index);
+            }
+        }
+        Self { groups, of }
+    }
+}
+
 /// Every course's equivalents, from the `{A, B, C}` groups the requirements name.
 ///
-/// Each course in a group maps to the whole group, itself included. Groups are read from
-/// every requirement's course list and pool, and from its options' requirements at any
-/// depth.
+/// Groups are read from every requirement's course list and pool, and from its options'
+/// requirements at any depth.
 #[must_use]
 pub fn build_equivalence_map<S: std::hash::BuildHasher>(
     requirements: &HashMap<String, Requirement, S>,
-) -> HashMap<String, HashSet<String>> {
-    let mut equivalences = HashMap::new();
-    for req in requirements.values() {
-        collect_equivalences(req, &mut equivalences);
-    }
-    equivalences
+) -> Equivalences {
+    equivalence_groups(requirements).into_iter().collect()
 }
 
-/// Add the equivalence groups `req` names, recursing into its options.
-fn collect_equivalences(req: &Requirement, out: &mut HashMap<String, HashSet<String>>) {
-    let pool = req.from.as_ref().and_then(|f| f.courses.as_ref());
-    for course_ref in req.courses.iter().chain(pool).flatten() {
-        let Some(group) = parse_equivalent_courses(course_ref) else {
-            continue;
-        };
-        for course in &group {
-            out.entry(course.clone())
-                .or_default()
-                .extend(group.iter().cloned());
-        }
+/// The `{A, B, C}` groups [`build_equivalence_map`] is of, as the requirements name them. One
+/// can be there more than once.
+#[must_use]
+pub fn equivalence_groups<S: std::hash::BuildHasher>(
+    requirements: &HashMap<String, Requirement, S>,
+) -> Vec<HashSet<String>> {
+    let mut groups = Vec::new();
+    for req in requirements.values() {
+        for_each_entry(req, &mut |entry| {
+            groups.extend(parse_equivalent_courses(entry));
+        });
     }
-    for option in req.options.iter().flatten() {
-        for nested in &option.requirements {
-            collect_equivalences(nested, out);
-        }
-    }
+    groups
 }
 
 /// The courses as a [`School`] and the equivalence map, from a degree alone.
 ///
 /// Needs no analysis, so a stored run's report can be drawn from its `document`.
 #[must_use]
-pub fn build_report_inputs(
-    program: &crate::core::DegreeProgram,
-) -> (School, HashMap<String, HashSet<String>>) {
+pub fn build_report_inputs(program: &crate::core::DegreeProgram) -> (School, Equivalences) {
     (
         build_school_from_program(program),
         build_equivalence_map(&program.requirements),
@@ -81,9 +110,6 @@ pub fn build_school_from_program(program: &crate::core::DegreeProgram) -> School
         school_course
             .prerequisites_raw
             .clone_from(&course.prerequisites_raw);
-        if let Some(raw) = &course.prerequisites_raw {
-            school_course.prerequisites = parse_prerequisites_from_raw(raw);
-        }
         school_course.corequisites.clone_from(&course.corequisites);
         school_course
             .typically_offered
@@ -103,56 +129,15 @@ pub fn build_school_from_program(program: &crate::core::DegreeProgram) -> School
     school
 }
 
-/// The course keys a raw prerequisite expression names, in order, each once.
-///
-/// Operators, grouping and grade suffixes are dropped; a key is letters, digits and `_`
-/// (`CS1_HONORS`, `CSE_12`). Examples:
-/// - `"CS165[C]"` → `["CS165"]`
-/// - `"(CS220[C] & CS165[C])"` → `["CS220", "CS165"]`
-/// - `"CS162[C] | CS163[C] | CS164[C]"` → `["CS162", "CS163", "CS164"]`
-pub fn parse_prerequisites_from_raw(raw: &str) -> Vec<String> {
-    let mut prereqs = Vec::new();
-    let cleaned = raw.replace(['(', ')', '&', '|', '[', ']'], " ");
-
-    for part in cleaned.split_whitespace() {
-        // A grade left by the bracket removal: `B`, `C+`, `B-`.
-        if part.len() <= 2
-            && part
-                .chars()
-                .all(|c| c.is_alphabetic() || c == '-' || c == '+')
-        {
-            continue;
-        }
-
-        if part.chars().next().is_some_and(char::is_alphabetic) {
-            let key = part
-                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .map_or(part, |idx| &part[..idx]);
-            if !key.is_empty() && !prereqs.contains(&key.to_string()) {
-                prereqs.push(key.to_string());
-            }
-        }
-    }
-
-    prereqs
-}
-
 /// Parse equivalent courses from `{A, B, C}` syntax
 ///
 /// Returns `Some(set)` if the input is an equivalent group, `None` otherwise.
 fn parse_equivalent_courses(course_ref: &str) -> Option<HashSet<String>> {
-    if course_ref.starts_with('{') && course_ref.ends_with('}') {
-        let inner = &course_ref[1..course_ref.len() - 1];
-        let courses: HashSet<String> = inner
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if courses.len() > 1 {
-            return Some(courses);
-        }
-    }
-    None
+    let Ok(CourseReference::Equivalent(courses)) = CourseReference::parse(course_ref) else {
+        return None;
+    };
+    let courses: HashSet<String> = courses.into_iter().collect();
+    (courses.len() > 1).then_some(courses)
 }
 
 #[cfg(test)]
@@ -164,32 +149,20 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_prerequisites_from_raw_extracts_every_expression_form() {
-        let cases: &[(&str, &[&str])] = &[
-            ("CS165[C]", &["CS165"]),
-            ("(CS220[C] & CS165[C])", &["CS220", "CS165"]),
-            (
-                "CS162[C] | CS163[C] | CS164[C]",
-                &["CS162", "CS163", "CS164"],
+    fn test_interchangeable_courses_are_found_in_every_list_of_a_requirement() {
+        let entry = r#"["{A1, A2}", "A3"]"#;
+        for requirement in [
+            format!("{{type: all, courses: {entry}}}"),
+            format!("{{type: select, count: 1, from: {{courses: {entry}}}}}"),
+            format!("{{type: select, from: {{groups: [{{id: g, courses: {entry}}}]}}}}"),
+            format!(
+                "{{type: one_of, options: [{{id: o, name: O, requirements: \
+                 [{{type: all, courses: {entry}}}]}}]}}"
             ),
-            (
-                "(MATH215 | MATH241) & ICS111[B-]",
-                &["MATH215", "MATH241", "ICS111"],
-            ),
-            ("CS101&CS102|CS103", &["CS101", "CS102", "CS103"]),
-            ("CS101 | (CS101 & CS102)", &["CS101", "CS102"]),
-            ("MATH1310G[C+]", &["MATH1310G"]),
-            ("CSE_12 & CS1_HONORS", &["CSE_12", "CS1_HONORS"]),
-            ("", &[]),
-            ("   ", &[]),
-            ("[C] & ()", &[]),
-        ];
-        for (raw, expected) in cases {
-            assert_eq!(
-                parse_prerequisites_from_raw(raw),
-                *expected,
-                "raw = {raw:?}"
-            );
+        ] {
+            let requirement: Requirement = serde_yaml::from_str(&requirement).expect("parses");
+            let requirements = HashMap::from([("r".to_string(), requirement)]);
+            assert_eq!(equivalence_groups(&requirements), [set(&["A1", "A2"])]);
         }
     }
 
@@ -239,16 +212,40 @@ track:
         )
         .expect("requirements parse");
         let eq = build_equivalence_map(&reqs);
-        assert_eq!(eq["MATH241"], set(&["MATH215", "MATH241"]));
-        assert_eq!(eq["PHIL201"], set(&["CS201", "PHIL201"]));
-        assert_eq!(eq["STAT301"], set(&["STAT301", "MATH371"]));
+        let of = |course: &str| eq.of(course).map(str::to_string).collect::<HashSet<_>>();
+        assert_eq!(of("MATH241"), set(&["MATH215", "MATH241"]));
+        assert_eq!(of("PHIL201"), set(&["CS201", "PHIL201"]));
+        assert_eq!(of("STAT301"), set(&["STAT301", "MATH371"]));
         assert_eq!(
-            eq["EE101"],
+            of("EE101"),
             set(&["ECE101", "EE101"]),
             "an option's pool counts too"
         );
-        assert!(!eq.contains_key("CS101") && !eq.contains_key("SOLO"));
-        assert_eq!(eq.len(), 8);
+        assert_eq!(eq.of("CS101").chain(eq.of("SOLO")).count(), 0);
+        assert_eq!(eq.of.len(), 8);
+    }
+
+    /// A course of two groups has both, and those it shares neither with stay apart.
+    #[test]
+    fn a_course_in_two_groups_has_the_courses_of_both() {
+        let eq: Equivalences = [set(&["A1", "B1"]), set(&["A1", "C1"])]
+            .into_iter()
+            .collect();
+        let of = |course: &str| eq.of(course).map(str::to_string).collect::<HashSet<_>>();
+        assert_eq!(of("A1"), set(&["A1", "B1", "C1"]));
+        assert_eq!(of("B1"), set(&["A1", "B1"]));
+    }
+
+    /// 100 KB of interchangeable courses are 100 KB, and not that for each of them.
+    #[test]
+    fn a_group_is_kept_once_however_large_it_is() {
+        let group: HashSet<String> = (0..20_000).map(|n| format!("C{n}")).collect();
+        let eq: Equivalences = std::iter::once(group).collect();
+        assert_eq!((eq.groups.len(), eq.of("C7").count()), (1, 20_000));
+        // And once however often it is named.
+        let named = [set(&["A1", "B1"]), set(&["B1", "A1"]), set(&["B1", "C1"])];
+        let eq: Equivalences = named.into_iter().collect();
+        assert_eq!((eq.groups.len(), eq.of("A1").count()), (2, 2));
     }
 
     /// Two entries sharing `prefix + number` and a key that is not `prefix + number`

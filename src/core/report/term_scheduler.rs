@@ -8,7 +8,7 @@
 //! 5. Fills in low-complexity courses to balance underloaded terms
 
 use crate::core::metrics::compute_delay;
-use crate::core::models::{School, DAG};
+use crate::core::models::{Degree, School, DAG};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 /// Priority queue item for topological group ordering
@@ -41,11 +41,8 @@ impl PartialOrd for GroupPQItem {
     }
 }
 
-/// Default target credits per semester
-pub const DEFAULT_SEMESTER_CREDITS: f32 = 15.0;
-
-/// Default target credits per quarter
-pub const DEFAULT_QUARTER_CREDITS: f32 = 15.0;
+/// Default target credits per term, semester or quarter
+pub const DEFAULT_TERM_CREDITS: f32 = 15.0;
 
 /// Number of terms in a standard 4-year semester plan
 pub const SEMESTER_TERMS: usize = 8;
@@ -89,22 +86,16 @@ pub struct TermPlan {
     pub terms: Vec<Term>,
     /// Whether this uses quarter system
     pub is_quarter_system: bool,
-    /// Target credits per term
-    pub target_credits: f32,
-    /// Courses that couldn't be scheduled (if any)
-    pub unscheduled: Vec<String>,
 }
 
 impl TermPlan {
     /// Create a new empty term plan
     #[must_use]
-    pub fn new(num_terms: usize, is_quarter_system: bool, target_credits: f32) -> Self {
+    pub fn new(num_terms: usize, is_quarter_system: bool) -> Self {
         let terms = (1..=num_terms).map(Term::new).collect();
         Self {
             terms,
             is_quarter_system,
-            target_credits,
-            unscheduled: Vec::new(),
         }
     }
 
@@ -138,6 +129,8 @@ pub struct SchedulerConfig {
     pub target_credits: f32,
     /// Maximum credits per term (hard limit)
     pub max_credits: f32,
+    /// How far from the target a term may be before courses are moved: a course
+    pub slack: f32,
     /// Number of terms to schedule
     pub num_terms: usize,
     /// Whether using quarter system
@@ -151,6 +144,7 @@ impl SchedulerConfig {
         Self {
             target_credits,
             max_credits: target_credits + 6.0, // Allow some overflow
+            slack: 3.0,
             num_terms: SEMESTER_TERMS,
             is_quarter_system: false,
         }
@@ -162,15 +156,38 @@ impl SchedulerConfig {
         Self {
             target_credits,
             max_credits: target_credits + 4.0,
+            slack: 3.0,
             num_terms: QUARTER_TERMS,
             is_quarter_system: true,
+        }
+    }
+
+    /// The terms of a degree: eight semesters, or twelve quarters.
+    #[must_use]
+    pub fn of_degree(degree: &Degree, target_credits: f32) -> Self {
+        if degree.is_quarter_system() {
+            Self::quarter(target_credits)
+        } else {
+            Self::semester(target_credits)
+        }
+    }
+
+    /// The same number of courses a term where a course carries `scale` times the usual 3
+    /// credits: 15 credits a term are 500 units where a course is 100.
+    #[must_use]
+    pub fn scaled(self, scale: f32) -> Self {
+        Self {
+            target_credits: self.target_credits * scale,
+            max_credits: self.max_credits * scale,
+            slack: self.slack * scale,
+            ..self
         }
     }
 }
 
 impl Default for SchedulerConfig {
     fn default() -> Self {
-        Self::semester(DEFAULT_SEMESTER_CREDITS)
+        Self::semester(DEFAULT_TERM_CREDITS)
     }
 }
 
@@ -225,11 +242,7 @@ impl<'a> TermScheduler<'a> {
     /// 5. Rebalance by moving low-complexity filler courses to underloaded terms
     #[must_use]
     pub fn schedule(&self, course_keys: &[String]) -> TermPlan {
-        let mut plan = TermPlan::new(
-            self.config.num_terms,
-            self.config.is_quarter_system,
-            self.config.target_credits,
-        );
+        let mut plan = TermPlan::new(self.config.num_terms, self.config.is_quarter_system);
 
         let course_set: HashSet<_> = course_keys.iter().collect();
         let delay_factors = compute_delay(self.dag).unwrap_or_default();
@@ -247,12 +260,7 @@ impl<'a> TermScheduler<'a> {
             self.order_groups_by_dependencies(&priority_groups, &course_set, &chain_priority);
 
         // Schedule priority groups first (courses with prerequisites/chains) in dependency order
-        self.schedule_priority_groups(
-            &ordered_priority_groups,
-            &mut plan,
-            &mut course_term,
-            &course_set,
-        );
+        self.schedule_priority_groups(&ordered_priority_groups, &mut plan, &mut course_term);
 
         // Now fill in filler courses to balance terms
         self.schedule_filler_groups(&filler_groups, &mut plan, &mut course_term);
@@ -542,10 +550,9 @@ impl<'a> TermScheduler<'a> {
         groups: &[Vec<String>],
         plan: &mut TermPlan,
         course_term: &mut HashMap<String, usize>,
-        course_set: &HashSet<&String>,
     ) {
         for group in groups {
-            let min_term = self.calculate_earliest_term(group, course_term, course_set);
+            let min_term = self.calculate_earliest_term(group, course_term);
             let group_credits: f32 = group.iter().map(|k| self.get_credits(k)).sum();
 
             let term_idx = self.find_best_term(plan, min_term, group_credits);
@@ -603,7 +610,7 @@ impl<'a> TermScheduler<'a> {
 
     /// Rebalance terms by moving low-complexity courses from overloaded to underloaded terms
     fn rebalance_terms(&self, plan: &mut TermPlan, delay_factors: &HashMap<String, usize>) {
-        let target = self.config.target_credits;
+        let (target, slack) = (self.config.target_credits, self.config.slack);
 
         // Build a set of courses that have corequisite partners in the plan
         let coreq_locked = self.build_corequisite_locked_set(plan);
@@ -615,9 +622,9 @@ impl<'a> TermScheduler<'a> {
             let mut underloaded: Vec<usize> = Vec::new();
 
             for (idx, term) in plan.terms.iter().enumerate() {
-                if term.total_credits > target + 3.0 {
+                if term.total_credits > target + slack {
                     overloaded.push(idx);
-                } else if term.total_credits < target - 3.0 && !term.courses.is_empty() {
+                } else if term.total_credits < target - slack && !term.courses.is_empty() {
                     underloaded.push(idx);
                 }
             }
@@ -658,11 +665,11 @@ impl<'a> TermScheduler<'a> {
                         let over_projected = plan.terms[over_idx].total_credits - credits;
 
                         // Only move if it improves balance
-                        if projected <= target + 1.0 && over_projected >= target - 3.0 {
+                        if projected <= target + slack / 3.0 && over_projected >= target - slack {
                             // Move the course
                             plan.terms[over_idx].courses.retain(|k| k != &course_key);
                             plan.terms[over_idx].total_credits -= credits;
-                            plan.terms[under_idx].add_course(course_key.clone(), credits);
+                            plan.terms[under_idx].add_course(course_key, credits);
                             break;
                         }
                     }
@@ -807,7 +814,6 @@ impl<'a> TermScheduler<'a> {
         &self,
         group: &[String],
         scheduled: &HashMap<String, usize>,
-        _course_set: &HashSet<&String>,
     ) -> usize {
         let mut min_term = 0;
 
@@ -833,20 +839,19 @@ impl<'a> TermScheduler<'a> {
             plan.add_term();
         }
 
-        // First, try to find a term at or after min_term that fits within target
-        for term_idx in min_term..plan.terms.len() {
-            let projected = plan.terms[term_idx].total_credits + group_credits;
-            if projected <= self.config.target_credits {
-                return term_idx;
-            }
-        }
-
-        // If no ideal fit, find term at or after min_term under max credits
-        for term_idx in min_term..plan.terms.len() {
-            let projected = plan.terms[term_idx].total_credits + group_credits;
-            if projected <= self.config.max_credits {
-                return term_idx;
-            }
+        // First, a term at or after min_term that fits within target; failing that, one
+        // under max credits
+        let first_within = |limit: f32| {
+            plan.terms
+                .iter()
+                .skip(min_term)
+                .position(|term| term.total_credits + group_credits <= limit)
+                .map(|offset| min_term + offset)
+        };
+        if let Some(term_idx) = first_within(self.config.target_credits)
+            .or_else(|| first_within(self.config.max_credits))
+        {
+            return term_idx;
         }
 
         // If still no fit, add a new term and place there
@@ -859,6 +864,37 @@ impl<'a> TermScheduler<'a> {
 mod tests {
     use super::*;
     use crate::core::models::Course;
+
+    #[test]
+    fn test_find_best_term_prefers_target_then_max_then_a_new_term() {
+        /// Credits per term, `min_term` and group credits, then the term chosen and how many
+        /// there are afterwards.
+        type Case = (&'static [f32], usize, f32, (usize, usize));
+
+        let (school, dag) = (School::new("T".to_string()), DAG::new());
+        // Target 15, max 21.
+        let scheduler = TermScheduler::new(&school, &dag, SchedulerConfig::semester(15.0));
+        let cases: [Case; 6] = [
+            (&[0.0, 0.0, 0.0], 1, 3.0, (1, 3)),   // never before min_term
+            (&[0.0, 14.0, 12.0], 1, 3.0, (2, 3)), // on target beats an earlier overflow
+            (&[0.0, 19.0, 18.0, 17.0], 1, 3.0, (2, 4)), // else the first within max
+            (&[0.0, 20.0, 19.0], 1, 3.0, (3, 4)), // else a new term
+            (&[0.0], 2, 3.0, (2, 3)),             // grows to reach min_term
+            (&[0.0], 0, 30.0, (1, 2)),            // over the max on its own
+        ];
+        for (loads, min_term, credits, want) in cases {
+            let mut plan = TermPlan::new(loads.len(), false);
+            for (term, &load) in plan.terms.iter_mut().zip(loads) {
+                term.total_credits = load;
+            }
+            let chosen = scheduler.find_best_term(&mut plan, min_term, credits);
+            assert_eq!(
+                (chosen, plan.terms.len()),
+                want,
+                "{loads:?} from {min_term}, {credits}"
+            );
+        }
+    }
 
     /// `f32` comparisons here are exact: each assertion checks a value
     /// returned from a function that simply returns one of three compile-
@@ -997,7 +1033,7 @@ mod tests {
 
     #[test]
     fn test_term_plan_creation() {
-        let plan = TermPlan::new(8, false, 15.0);
+        let plan = TermPlan::new(8, false);
         assert_eq!(plan.terms.len(), 8);
         assert_eq!(plan.term_label(), "Semester");
         assert_eq!(plan.terms_used(), 0);
@@ -1005,7 +1041,7 @@ mod tests {
 
     #[test]
     fn test_term_plan_quarter_system() {
-        let plan = TermPlan::new(12, true, 15.0);
+        let plan = TermPlan::new(12, true);
         assert_eq!(plan.terms.len(), 12);
         assert_eq!(plan.term_label(), "Quarter");
         assert!(plan.is_quarter_system);
@@ -1028,7 +1064,7 @@ mod tests {
 
     #[test]
     fn test_term_plan_add_term() {
-        let mut plan = TermPlan::new(2, false, 15.0);
+        let mut plan = TermPlan::new(2, false);
         assert_eq!(plan.terms.len(), 2);
 
         plan.add_term();
@@ -1038,7 +1074,7 @@ mod tests {
 
     #[test]
     fn test_terms_used_counts_nonempty() {
-        let mut plan = TermPlan::new(4, false, 15.0);
+        let mut plan = TermPlan::new(4, false);
         assert_eq!(plan.terms_used(), 0);
 
         plan.terms[0].add_course("CS101".to_string(), 3.0);

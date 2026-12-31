@@ -7,7 +7,7 @@
 //! - Random sample of plans for statistical validity
 
 use super::plan_variant::PlanVariant;
-use crate::core::metrics::CourseMetrics;
+use crate::core::metrics::{longest_chain, ComplexityParts, CourseMetrics};
 use crate::core::models::{School, DAG};
 use crate::core::report::term_scheduler::{SchedulerConfig, TermPlan, TermScheduler};
 use std::collections::HashMap;
@@ -32,6 +32,10 @@ pub struct PlanScore {
 
     /// Average chain length across all courses in the plan
     pub avg_chain_length: f64,
+
+    /// What the complexity is made of. `None` for a plan read from a stored run, which does
+    /// not keep it.
+    pub parts: Option<ComplexityParts>,
 }
 
 impl PlanScore {
@@ -138,6 +142,33 @@ impl PlanCategory {
     }
 }
 
+/// What the code of a calculus course contains, as the schools met so far write it.
+const CALCULUS_CODES: [&str; 8] = [
+    // Northeastern
+    "MATH1341", "MATH1342", "MATH2321", // Colorado State
+    "MATH155", "MATH156", "MATH160", "MATH161", // Anywhere
+    "CALC",
+];
+
+/// Whether a plan has a calculus course, and so can be the calc-ready one.
+pub(super) fn has_calculus(variant: &PlanVariant) -> bool {
+    variant.courses.iter().any(|course| {
+        let code = course.to_uppercase();
+        CALCULUS_CODES
+            .iter()
+            .any(|calculus| code.contains(calculus))
+    })
+}
+
+/// Whether a plan takes fewer terms than `current`, or as many with less complexity.
+fn is_shorter(scored: &ScoredPlan, current: Option<&ScoredPlan>) -> bool {
+    current.is_none_or(|current| {
+        scored.score.is_shorter_than(&current.score)
+            || (scored.score.terms_required == current.score.terms_required
+                && scored.score.has_lower_complexity(&current.score))
+    })
+}
+
 /// Configuration for plan selection
 #[derive(Debug, Clone)]
 pub struct PlanSelectorConfig {
@@ -146,15 +177,6 @@ pub struct PlanSelectorConfig {
 
     /// Scheduler configuration for term scheduling
     pub scheduler_config: SchedulerConfig,
-
-    /// Course codes considered "calculus" for calc-ready plans
-    pub calculus_courses: Vec<String>,
-
-    /// Course codes for calculus prerequisites to skip in calc-ready mode
-    pub calculus_prereqs: Vec<String>,
-
-    /// Patterns to detect calculus courses (regex-like: prefix contains these)
-    pub calculus_patterns: Vec<String>,
 
     /// Seed for the reservoir-sample RNG. When `None`, the selector picks
     /// a non-deterministic seed from `fastrand`'s thread-local entropy (the
@@ -170,35 +192,6 @@ impl Default for PlanSelectorConfig {
         Self {
             sample_count: 5,
             scheduler_config: SchedulerConfig::default(),
-            // Common calculus course codes across institutions
-            calculus_courses: vec![
-                // NEU
-                "MATH1341".to_string(),
-                "MATH1342".to_string(),
-                "MATH2321".to_string(),
-                // CSU (Colorado State)
-                "MATH155".to_string(),
-                "MATH156".to_string(),
-                "MATH160".to_string(),
-                "MATH161".to_string(),
-                // Generic patterns
-                "CALC".to_string(),
-            ],
-            calculus_prereqs: vec![
-                // NEU
-                "MATH1120".to_string(),
-                "MATH1215".to_string(),
-                // CSU
-                "MATH117".to_string(),
-                "MATH118".to_string(),
-                "MATH120".to_string(),
-                "MATH124".to_string(),
-                "MATH125".to_string(),
-                "MATH126".to_string(),
-                "MATH127".to_string(),
-            ],
-            // Patterns that indicate a calculus course (used for fuzzy matching)
-            calculus_patterns: vec!["Calculus".to_string(), "CALC".to_string()],
             // Default to thread-local entropy so existing callers keep their
             // historical behaviour. The MCP analyze path overrides this with
             // a yaml-derived seed for deterministic reports.
@@ -271,7 +264,7 @@ impl<'a> PlanSelector<'a> {
         let scored = self.score_plan(variant.clone(), course_metrics.clone(), plan_dag);
 
         // Update shortest
-        if self.should_update_shortest(&scored) {
+        if is_shorter(&scored, self.shortest.as_ref()) {
             self.shortest = Some(scored.clone());
         }
 
@@ -281,11 +274,10 @@ impl<'a> PlanSelector<'a> {
         }
 
         // Update calc-ready shortest if applicable
-        if self.is_calc_ready_plan(variant) && self.should_update_calc_ready(&scored) {
-            // Re-score with calc-ready scheduling
-            let calc_ready_scored =
-                self.score_plan_calc_ready(variant.clone(), course_metrics.clone(), plan_dag);
-            self.calc_ready_shortest = Some(calc_ready_scored);
+        if has_calculus(variant) && is_shorter(&scored, self.calc_ready_shortest.as_ref()) {
+            let mut calc_ready = scored.clone();
+            calc_ready.score.is_calc_ready = true;
+            self.calc_ready_shortest = Some(calc_ready);
         }
 
         // Reservoir sampling for random samples
@@ -321,14 +313,7 @@ impl<'a> PlanSelector<'a> {
             0.0
         };
 
-        // Find the course(s) with the longest delay and trace back to find the chain
-        // Use plan_dag for chain computation too
-        let longest_delay_chain = self.compute_longest_delay_chain(
-            &variant.courses,
-            &course_metrics,
-            longest_delay,
-            plan_dag,
-        );
+        let longest_delay_chain = longest_chain(plan_dag, &course_metrics);
 
         let score = PlanScore {
             terms_required: schedule.terms_used(),
@@ -337,6 +322,7 @@ impl<'a> PlanSelector<'a> {
             longest_delay_chain,
             is_calc_ready: false,
             avg_chain_length,
+            parts: Some(ComplexityParts::of(&course_metrics)),
         };
 
         ScoredPlan {
@@ -347,87 +333,6 @@ impl<'a> PlanSelector<'a> {
         }
     }
 
-    /// Compute the chain of courses that creates the longest delay
-    ///
-    /// Traces forward from a course with high delay through its dependents
-    /// to find the complete prerequisite chain that creates the longest path.
-    /// The delay factor represents the longest path THROUGH a course, so courses
-    /// at the START of long chains have high delay (they block many courses).
-    #[allow(clippy::unused_self)]
-    fn compute_longest_delay_chain(
-        &self,
-        courses: &[String],
-        course_metrics: &HashMap<String, CourseMetrics>,
-        longest_delay: usize,
-        plan_dag: &DAG,
-    ) -> Vec<String> {
-        // The course with the longest delay that blocks the most (the start of the chain).
-        // Ties go to the lowest course key: `course_metrics` is a `HashMap`, and leaving
-        // them to its iteration order reported a different critical path per process.
-        let start_course = course_metrics
-            .iter()
-            .filter(|(_, m)| m.delay == longest_delay)
-            .max_by(|(ka, ma), (kb, mb)| ma.blocking.cmp(&mb.blocking).then_with(|| kb.cmp(ka)))
-            .map(|(k, _)| k.clone());
-
-        let Some(start) = start_course else {
-            return Vec::new();
-        };
-
-        // Build set of courses in plan for filtering
-        let plan_set: std::collections::HashSet<&str> =
-            courses.iter().map(String::as_str).collect();
-
-        // Trace forward through dependents to build the chain
-        // Use plan_dag.dependents for accurate plan-specific edges
-        let mut chain = vec![start.clone()];
-        let mut current = start;
-
-        while let Some(dependents) = plan_dag.get_dependents(&current) {
-            // Find the dependent in this plan with the highest delay
-            // (continues the longest path)
-            let next = dependents
-                .iter()
-                .filter(|d| plan_set.contains(d.as_str()))
-                .filter_map(|d| course_metrics.get(d).map(|m| (d, m.delay)))
-                .max_by_key(|(_, delay)| *delay)
-                .map(|(d, _)| d.clone());
-
-            match next {
-                Some(dependent) => {
-                    chain.push(dependent.clone());
-                    current = dependent;
-                }
-                None => break,
-            }
-        }
-
-        chain
-    }
-
-    /// Score a plan assuming calculus readiness (skip calc prereqs)
-    fn score_plan_calc_ready(
-        &self,
-        variant: PlanVariant,
-        course_metrics: HashMap<String, CourseMetrics>,
-        plan_dag: &DAG,
-    ) -> ScoredPlan {
-        // For calc-ready, we'd ideally modify the DAG to remove calc prereqs
-        // For now, we use the standard scheduling but mark it as calc-ready
-        let mut scored = self.score_plan(variant, course_metrics, plan_dag);
-        scored.score.is_calc_ready = true;
-        scored
-    }
-
-    /// Check if plan should replace current shortest
-    fn should_update_shortest(&self, scored: &ScoredPlan) -> bool {
-        self.shortest.as_ref().is_none_or(|current| {
-            scored.score.is_shorter_than(&current.score)
-                || (scored.score.terms_required == current.score.terms_required
-                    && scored.score.has_lower_complexity(&current.score))
-        })
-    }
-
     /// Check if plan should replace current longest
     ///
     /// Prefers plans with more terms required, using higher complexity as tiebreaker.
@@ -436,37 +341,6 @@ impl<'a> PlanSelector<'a> {
             scored.score.is_longer_than(&current.score)
                 || (scored.score.terms_required == current.score.terms_required
                     && scored.score.total_complexity > current.score.total_complexity)
-        })
-    }
-
-    /// Check if plan should replace current calc-ready shortest
-    fn should_update_calc_ready(&self, scored: &ScoredPlan) -> bool {
-        self.calc_ready_shortest.as_ref().is_none_or(|current| {
-            scored.score.is_shorter_than(&current.score)
-                || (scored.score.terms_required == current.score.terms_required
-                    && scored.score.has_lower_complexity(&current.score))
-        })
-    }
-
-    /// Whether a plan is eligible for calc-ready consideration.
-    ///
-    /// Matches each plan course against `config.calculus_courses` and
-    /// `config.calculus_patterns`. Both are matched against course *codes*, so a
-    /// `calculus_patterns` entry only fires when the code itself contains it.
-    #[must_use]
-    pub fn is_calc_ready_plan(&self, variant: &PlanVariant) -> bool {
-        variant.courses.iter().any(|course| {
-            self.config
-                .calculus_courses
-                .iter()
-                .any(|calc| course.contains(calc))
-                // Against the course code, not its name: a `calculus_patterns` entry
-                // like "Calculus" can never match, only one like "CALC" can.
-                || self
-                    .config
-                    .calculus_patterns
-                    .iter()
-                    .any(|pattern| course.to_uppercase().contains(&pattern.to_uppercase()))
         })
     }
 
@@ -489,27 +363,6 @@ impl<'a> PlanSelector<'a> {
         }
     }
 
-    /// Get the selected shortest plan
-    #[must_use]
-    #[allow(clippy::missing_const_for_fn)] // as_ref() is not const
-    pub fn shortest_plan(&self) -> Option<&ScoredPlan> {
-        self.shortest.as_ref()
-    }
-
-    /// Get the selected longest plan
-    #[must_use]
-    #[allow(clippy::missing_const_for_fn)] // as_ref() is not const
-    pub fn longest_plan(&self) -> Option<&ScoredPlan> {
-        self.longest.as_ref()
-    }
-
-    /// Get the selected calc-ready shortest plan
-    #[must_use]
-    #[allow(clippy::missing_const_for_fn)] // as_ref() is not const
-    pub fn calc_ready_plan(&self) -> Option<&ScoredPlan> {
-        self.calc_ready_shortest.as_ref()
-    }
-
     /// Get the randomly sampled plans
     #[must_use]
     pub fn random_samples(&self) -> &[ScoredPlan] {
@@ -520,27 +373,6 @@ impl<'a> PlanSelector<'a> {
     #[must_use]
     pub const fn plans_seen(&self) -> usize {
         self.plans_seen
-    }
-
-    /// Get all selected plans with their categories
-    #[must_use]
-    pub fn all_selected_plans(&self) -> Vec<(PlanCategory, &ScoredPlan)> {
-        let mut plans = Vec::new();
-
-        if let Some(plan) = &self.shortest {
-            plans.push((PlanCategory::Shortest, plan));
-        }
-        if let Some(plan) = &self.longest {
-            plans.push((PlanCategory::Longest, plan));
-        }
-        if let Some(plan) = &self.calc_ready_shortest {
-            plans.push((PlanCategory::CalcReadyShortest, plan));
-        }
-        for plan in &self.random_samples {
-            plans.push((PlanCategory::RandomSample, plan));
-        }
-
-        plans
     }
 
     /// Consume selector and return owned plans.
@@ -708,6 +540,7 @@ mod tests {
             longest_delay_chain: Vec::new(),
             is_calc_ready: false,
             avg_chain_length: 2.5,
+            parts: None,
         };
         let score2 = PlanScore {
             terms_required: 9,
@@ -716,6 +549,7 @@ mod tests {
             longest_delay_chain: Vec::new(),
             is_calc_ready: false,
             avg_chain_length: 3.0,
+            parts: None,
         };
 
         assert!(score1.is_shorter_than(&score2));
@@ -746,7 +580,7 @@ mod tests {
         let metrics1 = create_test_metrics(&["CS1000", "CS2000", "CS3000"]);
         selector.process_plan(&variant1, &metrics1, &dag);
 
-        assert!(selector.shortest_plan().is_some());
+        assert!(selector.shortest.is_some());
         assert_eq!(selector.plans_seen(), 1);
     }
 
@@ -778,7 +612,7 @@ mod tests {
             shortest: Some(ScoredPlan {
                 variant: create_test_variant(&["CS1000"]),
                 score: PlanScore::default(),
-                schedule: TermPlan::new(8, false, 15.0),
+                schedule: TermPlan::new(8, false),
                 course_metrics: HashMap::new(),
             }),
             longest: None,
@@ -797,17 +631,7 @@ mod tests {
     }
 
     #[test]
-    fn test_default_config() {
-        let config = PlanSelectorConfig::default();
-        assert_eq!(config.sample_count, 5);
-        assert!(!config.calculus_courses.is_empty());
-    }
-
-    #[test]
-    fn test_is_calc_ready_plan_matches_configured_course_codes() {
-        let school = create_test_school();
-        let selector = PlanSelector::new(&school, PlanSelectorConfig::default());
-
+    fn test_a_plan_has_calculus_by_the_codes_of_its_courses() {
         // (courses, expected, why)
         let cases: &[(&[&str], bool, &str)] = &[
             (
@@ -836,39 +660,8 @@ mod tests {
         ];
         for (courses, expected, why) in cases {
             let variant = create_test_variant(courses);
-            assert_eq!(
-                selector.is_calc_ready_plan(&variant),
-                *expected,
-                "{courses:?}: {why}"
-            );
+            assert_eq!(has_calculus(&variant), *expected, "{courses:?}: {why}");
         }
-    }
-
-    #[test]
-    fn test_calculus_patterns_cannot_match_a_course_name() {
-        // Documents a live limitation rather than desired behaviour: the default
-        // `calculus_patterns` are matched against course *ids*, so the "Calculus" entry
-        // can never fire — only an id-shaped entry like "CALC" can. Any fix that starts
-        // matching course titles should make this test fail.
-        let school = create_test_school();
-        let config = PlanSelectorConfig::default();
-        assert!(
-            config
-                .calculus_patterns
-                .iter()
-                .any(|p| p.eq_ignore_ascii_case("calculus")),
-            "the default patterns still include the name-shaped entry this test is about"
-        );
-        let selector = PlanSelector::new(&school, config);
-
-        assert!(
-            !selector.is_calc_ready_plan(&create_test_variant(&["MATH241"])),
-            "a course whose title is Calculus I is not matched, because only its id is seen"
-        );
-        assert!(
-            selector.is_calc_ready_plan(&create_test_variant(&["CALC1"])),
-            "the id-shaped CALC pattern does match an id containing it"
-        );
     }
 
     #[test]
@@ -882,6 +675,7 @@ mod tests {
                 longest_delay_chain: vec![],
                 is_calc_ready: false,
                 avg_chain_length: 0.0,
+                parts: None,
             },
             schedule: {
                 use crate::core::report::term_scheduler::Term;
@@ -892,8 +686,6 @@ mod tests {
                         total_credits: 15.0,
                     }],
                     is_quarter_system: false,
-                    target_credits: 15.0,
-                    unscheduled: vec![],
                 }
             },
             course_metrics: HashMap::new(),
@@ -923,6 +715,7 @@ mod tests {
                 longest_delay_chain: vec![],
                 is_calc_ready: is_calc,
                 avg_chain_length: 0.0,
+                parts: None,
             },
             schedule: TermPlan {
                 terms: vec![Term {
@@ -931,8 +724,6 @@ mod tests {
                     total_credits: 8.0,
                 }],
                 is_quarter_system: false,
-                target_credits: 8.0,
-                unscheduled: vec![],
             },
             course_metrics: HashMap::new(),
         };
@@ -946,39 +737,5 @@ mod tests {
         assert!(selected.calc_ready_suppressed);
         assert!(selected.calc_ready_shortest.is_none());
         assert!(selected.shortest.is_some());
-    }
-
-    #[test]
-    fn test_longest_delay_chain_breaks_a_tie_by_blocking_then_course_key() {
-        let school = create_test_school();
-        let selector = PlanSelector::new(&school, PlanSelectorConfig::default());
-        let tied = CourseMetrics {
-            delay: 3,
-            blocking: 2,
-            complexity: 5,
-            centrality: 0,
-            chain_length: 1,
-        };
-        let courses: Vec<String> = ["CS050", "CS100", "CS200", "CS300"]
-            .iter()
-            .map(ToString::to_string)
-            .collect();
-        // Fresh `HashMap`s iterate in different orders; the answer must not.
-        for _ in 0..32 {
-            let mut metrics: HashMap<String, CourseMetrics> = ["CS300", "CS200", "CS100"]
-                .into_iter()
-                .map(|c| (c.to_string(), tied.clone()))
-                .collect();
-            // Blocking decides before the key: CS050 sorts first but blocks less.
-            metrics.insert(
-                "CS050".to_string(),
-                CourseMetrics {
-                    blocking: 1,
-                    ..tied.clone()
-                },
-            );
-            let chain = selector.compute_longest_delay_chain(&courses, &metrics, 3, &DAG::new());
-            assert_eq!(chain, ["CS100"]);
-        }
     }
 }

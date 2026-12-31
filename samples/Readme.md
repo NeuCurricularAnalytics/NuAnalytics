@@ -5,8 +5,8 @@
 | `plans/` | Curriculum CSVs in the Curricular Analytics format, hand-built for that tool — input for `nuanalytics planner`. |
 | `planner-output/correct/` | The same curricula with metrics from [curricularanalytics.org](https://curricularanalytics.org/), the reference the planner's metrics are checked against. |
 | `planner-output/reports/` | Example planner reports (HTML, Markdown, PDF). |
-| `degrees/` | Three complete degree programs (CSU, Northeastern, University of Hawaiʻi at Mānoa), each with its analysis report JSON — input for `nuanalytics degree`, and the `sample:` degrees the MCP server serves. |
-| `degree-output/` | Example `degree analyze` output: metrics, plan CSVs and HTML reports. |
+| `degrees/` | Three complete degree programs (CSU, Northeastern, University of Hawaiʻi at Mānoa), each with its analysis report JSON (0.9.0, up to 10,000 plans) — input for `nuanalytics degree`, and the `sample:` degrees the MCP server serves. |
+| `degree-output/` | Example `degree analyze` output for these degrees at the default settings (1,000 plans): metrics, plan CSVs and HTML reports. Made with 0.9.0. |
 | `claude-project-reference/` | Reference files for a Claude project that authors degree files. |
 
 > [!WARNING]

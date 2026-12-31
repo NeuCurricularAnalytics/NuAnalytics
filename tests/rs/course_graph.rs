@@ -23,7 +23,7 @@ fn test_build_course_graph_from_neu_degree() {
     assert!(!result.graph.has_cycles());
 
     // Should have topological order
-    assert!(result.graph.topological_order().is_some());
+    assert!(!result.graph.has_cycles());
 }
 
 #[test]
@@ -110,15 +110,6 @@ fn test_course_graph_dependents() {
         cs3100.dependents.contains(&"CS3650".to_string()),
         "CS3650 should depend on CS3100"
     );
-
-    // Get full dependent chain
-    let dep_chain = graph
-        .dependent_chain("CS3100")
-        .expect("Should get dependent chain");
-    assert!(
-        !dep_chain.is_empty(),
-        "CS3100 should have dependent courses"
-    );
 }
 
 #[test]
@@ -139,26 +130,6 @@ fn test_course_graph_leaf_and_terminal_courses() {
     // Should have terminal courses (no dependents)
     let terminals = graph.terminal_courses();
     assert!(!terminals.is_empty(), "Should have terminal courses");
-}
-
-#[test]
-fn test_course_graph_depth() {
-    let program = load_degree_from_yaml("samples/degrees/neu-khoury-bscs-boston.yaml")
-        .expect("Failed to load NEU degree");
-
-    let result = CourseGraph::from_degree_program(&program);
-    let graph = &result.graph;
-
-    // Leaf courses should have depth 0
-    let cs1200_depth = graph.course_depth("CS1200");
-    assert_eq!(cs1200_depth, Some(0), "CS1200 should have depth 0");
-
-    // Courses with prerequisites should have depth > 0
-    let cs3650_depth = graph.course_depth("CS3650");
-    assert!(
-        cs3650_depth.is_some() && cs3650_depth.unwrap() > 0,
-        "CS3650 should have depth > 0"
-    );
 }
 
 #[test]

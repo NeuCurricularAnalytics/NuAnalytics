@@ -6,6 +6,8 @@
 
 use nu_analytics::mcp::tools::report;
 
+use super::degree_fixtures::CSU_CALC_READY;
+
 const CSU_SAMPLE: &str = "samples/degrees/csu-cs-bscs-general.yaml";
 
 fn read_csu() -> String {
@@ -37,6 +39,52 @@ fn report_tool_returns_inline_html_for_csu_sample() {
         1,
         "GRAPH_VANILLA_JS library must be inlined exactly once"
     );
+}
+
+/// The page as a reader gets it, with the figures that issues 42 to 48 give for this degree. A
+/// chart that is made and not put on the page, or put in another place, fails here.
+#[test]
+fn the_page_has_every_chart_and_card_with_the_figures_of_the_issues() {
+    let (name, document) = CSU_CALC_READY
+        .iter()
+        .find(|(name, _)| name.starts_with("artificial intelligence"))
+        .expect("the AI concentration");
+    let json = report::execute_json(document, Some(200), None, &report::ReportOutput::default());
+    let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let html = parsed["html_content"].as_str().expect(name);
+
+    let in_order = [
+        "<h2>Degree Statistics</h2>",
+        ">Complexity (Median)<",
+        "Coefficient of variation: ",
+        ">Elective share<",
+        ">Choice in the major<",
+        ">about 64 million ways<",
+        ">Usable choice<",
+        ">about 6.1 million ways<",
+        ">9.5% of the ways on paper<",
+        "<h2>Choice and Credits</h2>",
+        "<h3>The major takes ",
+        " of the degree is elective, and ",
+        " credits leave nothing to choose, and ",
+        "<h3>Free electives take ",
+        "<h3>The major can be filled in about 64 million ways (25.9 bits)</h3>",
+        "<h3>About 6.1 million of 64 million ways need no extra course (9.5%)</h3>",
+        "<summary aria-label=\"The options that do not always work (17): About 6.1 million",
+        "<h2>Metric Distributions</h2>",
+        "<h3>A student&#39;s choices change ",
+        "<h3>Blocking is ",
+        "<h2>Per-Course Statistics</h2>",
+        "<h2>Plans</h2>",
+        ">Blocking Share<",
+    ];
+    let mut from = 0;
+    for part in in_order {
+        let place = html[from..].find(part);
+        from += place.unwrap_or_else(|| panic!("{part} is missing, or not in its place"));
+    }
+    // Everything that is closed opens for printing.
+    assert!(html.contains("querySelectorAll('details.report-section, details.chart-numbers')"));
 }
 
 #[test]

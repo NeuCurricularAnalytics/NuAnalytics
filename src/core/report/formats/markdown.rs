@@ -3,13 +3,11 @@
 //! Generates curriculum reports in Markdown format with embedded Mermaid diagrams
 //! for visualization. These reports render well in GitHub, GitLab, and VS Code.
 
-use crate::core::metrics::CourseMetrics;
+use crate::core::report::markup::fill_template;
 use crate::core::report::visualization::MermaidGenerator;
 use crate::core::report::{ReportContext, ReportGenerator};
 use std::error::Error;
 use std::fmt::Write;
-use std::fs;
-use std::path::Path;
 
 /// Embedded Markdown report template
 const MARKDOWN_TEMPLATE: &str = include_str!("../templates/report.md");
@@ -27,63 +25,39 @@ impl MarkdownReporter {
     /// Render the report using template substitution
     #[allow(clippy::unused_self)]
     fn render_template(&self, ctx: &ReportContext) -> String {
-        let mut output = MARKDOWN_TEMPLATE.to_string();
-
-        // Substitute header metadata
-        output = output.replace("{{plan_name}}", &ctx.plan.name);
-        output = output.replace("{{institution}}", ctx.institution_name());
-        output = output.replace("{{degree_name}}", &ctx.degree_name());
-        output = output.replace("{{system_type}}", ctx.system_type());
-        output = output.replace("{{years}}", &format!("{:.0}", ctx.years()));
-        output = output.replace("{{cip_code}}", ctx.cip_code());
-        output = output.replace("{{total_credits}}", &format!("{:.1}", ctx.total_credits()));
-        output = output.replace("{{course_count}}", &ctx.course_count().to_string());
-
-        // Substitute summary metrics
-        output = output.replace(
-            "{{total_complexity}}",
-            &ctx.summary.total_complexity.to_string(),
-        );
-        output = output.replace("{{longest_delay}}", &ctx.summary.longest_delay.to_string());
-        output = output.replace(
-            "{{longest_delay_course}}",
-            &ctx.summary.longest_delay_course,
-        );
-        output = output.replace(
-            "{{highest_centrality}}",
-            &ctx.summary.highest_centrality.to_string(),
-        );
-        output = output.replace(
-            "{{highest_centrality_course}}",
-            &ctx.summary.highest_centrality_course,
-        );
-
-        // Generate longest delay path
-        let delay_path = if ctx.summary.longest_delay_path.is_empty() {
-            "N/A".to_string()
-        } else {
-            ctx.summary.longest_delay_path.join(" → ")
-        };
-        output = output.replace("{{longest_delay_path}}", &delay_path);
-
-        // Generate term schedule table
-        let schedule_table = Self::generate_schedule_table(ctx);
-        output = output.replace("{{term_schedule}}", &schedule_table);
-
-        // Generate course metrics table
-        let metrics_table = Self::generate_metrics_table(ctx);
-        output = output.replace("{{course_metrics}}", &metrics_table);
-
-        // Generate Mermaid diagram
+        let summary = ctx.summary;
         let mermaid_diagram = MermaidGenerator::generate_term_diagram(
             ctx.term_plan,
             ctx.dag,
             ctx.school,
             ctx.metrics,
         );
-        output = output.replace("{{mermaid_diagram}}", &mermaid_diagram);
 
-        output
+        fill_template(
+            MARKDOWN_TEMPLATE,
+            &[
+                ("plan_name", ctx.plan.name.clone()),
+                ("institution", ctx.institution_name().to_string()),
+                ("degree_name", ctx.degree_name()),
+                ("system_type", ctx.system_type().to_string()),
+                ("years", format!("{:.0}", ctx.years())),
+                ("cip_code", ctx.cip_code().to_string()),
+                ("total_credits", format!("{:.1}", ctx.total_credits())),
+                ("course_count", ctx.course_count().to_string()),
+                ("total_complexity", summary.total_complexity.to_string()),
+                ("longest_delay", summary.longest_delay.to_string()),
+                ("longest_delay_course", summary.longest_delay_course.clone()),
+                ("highest_centrality", summary.highest_centrality.to_string()),
+                (
+                    "highest_centrality_course",
+                    summary.highest_centrality_course.clone(),
+                ),
+                ("longest_delay_path", ctx.delay_path()),
+                ("term_schedule", Self::generate_schedule_table(ctx)),
+                ("course_metrics", Self::generate_metrics_table(ctx)),
+                ("mermaid_diagram", mermaid_diagram),
+            ],
+        )
     }
 
     /// Generate the term-by-term schedule table
@@ -118,15 +92,6 @@ impl MarkdownReporter {
             );
         }
 
-        // Add unscheduled courses if any
-        if !ctx.term_plan.unscheduled.is_empty() {
-            let _ = writeln!(
-                table,
-                "| ⚠️ Unscheduled | {} | - |",
-                ctx.term_plan.unscheduled.join(", ")
-            );
-        }
-
         table
     }
 
@@ -138,26 +103,17 @@ impl MarkdownReporter {
             .push_str("| Course | Name | Credits | Complexity | Blocking | Delay | Centrality |\n");
         table.push_str("|---|---|---|---|---|---|---|\n");
 
-        // Sort courses by complexity (descending)
-        let mut courses: Vec<_> = ctx.plan.courses.iter().collect();
-        courses.sort_by(|a, b| {
-            let ma = ctx.metrics.get(*a).map_or(0, |m| m.complexity);
-            let mb = ctx.metrics.get(*b).map_or(0, |m| m.complexity);
-            mb.cmp(&ma)
-        });
-
-        for course_key in courses {
-            let course = ctx.school.get_course(course_key);
-            let metrics = ctx.metrics.get(course_key);
-
-            let name = course.map_or("-", |c| &c.name);
-            let credits = course.map_or(0.0, |c| c.credit_hours);
-            let (complexity, blocking, delay, centrality) =
-                metrics.map_or((0, 0, 0, 0), CourseMetrics::as_export_tuple);
-
+        for row in ctx.course_rows() {
             let _ = writeln!(
                 table,
-                "| {course_key} | {name} | {credits:.1} | {complexity} | {blocking} | {delay} | {centrality} |"
+                "| {} | {} | {:.1} | {} | {} | {} | {} |",
+                row.key,
+                row.name,
+                row.credits,
+                row.complexity,
+                row.blocking,
+                row.delay,
+                row.centrality
             );
         }
 
@@ -172,12 +128,6 @@ impl Default for MarkdownReporter {
 }
 
 impl ReportGenerator for MarkdownReporter {
-    fn generate(&self, ctx: &ReportContext, output_path: &Path) -> Result<(), Box<dyn Error>> {
-        let report_content = self.render(ctx)?;
-        fs::write(output_path, report_content)?;
-        Ok(())
-    }
-
     fn render(&self, ctx: &ReportContext) -> Result<String, Box<dyn Error>> {
         Ok(self.render_template(ctx))
     }

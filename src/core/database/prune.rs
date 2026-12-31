@@ -8,7 +8,7 @@
 //! backend, and so a `--dry-run` reports exactly what a real run would delete rather than
 //! an approximation of it.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The identity of one stored run, as far as pruning is concerned.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
@@ -99,9 +99,13 @@ pub fn plan_by_analyzer_version(runs: &[RunRef], version: &str) -> PrunePlan {
         .filter(|r| r.analyzer_version.as_deref() == Some(version))
         .cloned()
         .collect();
+    let groups: BTreeSet<(&str, &str)> = runs
+        .iter()
+        .map(|run| (run.program_key.as_str(), run.variant.as_str()))
+        .collect();
     PrunePlan {
         kept: runs.len() - doomed.len(),
-        groups: runs.len(),
+        groups: groups.len(),
         doomed,
     }
 }
@@ -225,6 +229,9 @@ mod tests {
         let plan = plan_by_analyzer_version(&runs, "0.5.3");
         assert_eq!(plan.doomed_keys(), ["a"]);
         assert_eq!(plan.kept, 1);
+
+        // Two runs of one program and variant: the count was of runs.
+        assert_eq!(plan.groups, 1);
 
         let none = plan_by_analyzer_version(&runs, "9.9.9");
         assert!(none.is_empty(), "an unknown version deletes nothing");

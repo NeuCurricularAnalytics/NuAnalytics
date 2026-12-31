@@ -28,8 +28,8 @@
 //! mid-process. A 401 from `PostgREST` triggers one reactive refresh + retry.
 
 use super::auth::{
-    auth_file_path, load_and_refresh, load_auth_state, refresh_session, save_auth_state, AuthState,
-    RefreshError,
+    auth_file_path, load_and_refresh, load_auth_state, load_session_for, refresh_session,
+    save_auth_state, AuthState, RefreshError,
 };
 use super::error::{DatabaseError, DatabaseResult};
 use super::filters::{FilterKind, QueryFilters};
@@ -40,8 +40,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-/// Batch size for upsert HTTP requests.
-const WRITE_BATCH_SIZE: usize = 500;
+/// Rows in one upsert request.
+pub(crate) const WRITE_BATCH_SIZE: usize = 500;
 
 /// Relative path under which `PostgREST` exposes the tables.
 const REST_API_PREFIX: &str = "/rest/v1";
@@ -55,12 +55,54 @@ const HTTP_TIMEOUT: Duration = Duration::from_mins(1);
 /// unreachable rather than waiting out the full request budget.
 const HTTP_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The HTTP client every backend call uses, sign-in and token refresh included.
+///
+/// A refresh runs while the session lock is held, so one without a timeout would leave
+/// every other database tool waiting on it. A redirect is followed only within the
+/// backend ([`redirect_stays_with_backend`]): these requests carry a key, a token or a password.
+///
+/// # Errors
+/// If the TLS backend cannot be initialised.
+pub(crate) fn http_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .timeout(HTTP_TIMEOUT)
+        .connect_timeout(HTTP_CONNECT_TIMEOUT)
+        .redirect(reqwest::redirect::Policy::custom(|attempt| {
+            let same_backend = attempt
+                .previous()
+                .last()
+                .is_some_and(|from| redirect_stays_with_backend(from, attempt.url()));
+            if same_backend && attempt.previous().len() <= MAX_REDIRECTS {
+                attempt.follow()
+            } else {
+                attempt.stop()
+            }
+        }))
+        .build()
+}
+
+/// Redirects followed before giving up.
+const MAX_REDIRECTS: usize = 5;
+
+/// Whether a redirect leads back to the same server, or to its own `https` address.
+fn redirect_stays_with_backend(from: &reqwest::Url, to: &reqwest::Url) -> bool {
+    let same_origin = from.origin() == to.origin();
+    let upgraded = from.scheme() == "http"
+        && to.scheme() == "https"
+        && from.port().is_none()
+        && to.port().is_none()
+        && from.host_str() == to.host_str();
+    same_origin || upgraded
+}
+
 /// Whether a `PostgREST` error body reports an undefined relation.
 ///
-/// Keys off SQLSTATE `42P01` first and the message text only as a fallback, because the
+/// `PostgREST` 13 and later answers from its schema cache with its own code; earlier
+/// versions pass on Postgres's SQLSTATE. The message text is only a fallback, because the
 /// prose wording is not part of any contract.
 fn is_undefined_relation(message: &str) -> bool {
-    message.contains(super::codes::UNDEFINED_TABLE)
+    message.contains(super::codes::TABLE_NOT_FOUND)
+        || message.contains(super::codes::UNDEFINED_TABLE)
         || (message.contains("does not exist") && message.contains("relation"))
 }
 
@@ -72,10 +114,19 @@ fn is_undefined_relation(message: &str) -> bool {
 fn refresh_error_to_database_error(error: RefreshError) -> DatabaseError {
     match error {
         RefreshError::Transport(msg) => DatabaseError::ConnectionError(msg),
-        RefreshError::Rejected(msg) | RefreshError::Malformed(msg) => {
-            DatabaseError::NotAuthenticated(msg)
-        }
+        RefreshError::Rejected(msg)
+        | RefreshError::Malformed(msg)
+        | RefreshError::OtherBackend(msg) => DatabaseError::NotAuthenticated(msg),
     }
+}
+
+/// What the backend answered to a request carrying only the anon key.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AnonAnswer {
+    /// The HTTP status.
+    pub status: u16,
+    /// The body, as text.
+    pub body: String,
 }
 
 /// Database client backed by Supabase.
@@ -111,9 +162,9 @@ impl DbClient {
     ///
     /// - [`DatabaseError::Disabled`] if `config.enabled` is false.
     /// - [`DatabaseError::NotConfigured`] if endpoint or anon key are empty.
-    /// - [`DatabaseError::NotAuthenticated`] if the auth file is missing,
-    ///   the refresh token was rejected, or the network is unreachable. The
-    ///   inner string carries diagnostic detail for the caller to surface.
+    /// - [`DatabaseError::NotAuthenticated`] if the auth file is missing, is for another
+    ///   backend, or its refresh token was rejected; the message says which.
+    /// - [`DatabaseError::ConnectionError`] if the backend could not be reached to refresh it.
     pub async fn from_config(config: &DatabaseConfig) -> DatabaseResult<Self> {
         if !config.enabled {
             return Err(DatabaseError::Disabled);
@@ -141,6 +192,7 @@ impl DbClient {
     /// - [`DatabaseError::NotAuthenticated`] if `user_jwt` is empty.
     pub fn new(endpoint: &str, anon_key: &str, user_jwt: String) -> DatabaseResult<Self> {
         let state = AuthState {
+            endpoint: endpoint.to_string(),
             access_token: user_jwt,
             refresh_token: String::new(),
             // Far-future expiry → `is_valid()` is always true → no refresh path.
@@ -164,13 +216,9 @@ impl DbClient {
                 "empty user JWT".to_string(),
             ));
         }
-        let http = reqwest::Client::builder()
-            .timeout(HTTP_TIMEOUT)
-            .connect_timeout(HTTP_CONNECT_TIMEOUT)
-            .build()
-            .map_err(|e| {
-                DatabaseError::ConnectionError(format!("HTTP client build failed: {e}"))
-            })?;
+        let http = http_client().map_err(|e| {
+            DatabaseError::ConnectionError(format!("HTTP client build failed: {e}"))
+        })?;
         Ok(Self {
             // Normalised here so every URL builder downstream can interpolate it
             // directly; a trailing slash otherwise yielded `host//rest/v1/...`.
@@ -186,8 +234,9 @@ impl DbClient {
     /// is expired (or within the 60s safety buffer).
     ///
     /// # Errors
-    /// [`DatabaseError::NotAuthenticated`] if a refresh was needed but failed
-    /// (network error, revoked refresh token, missing auth file).
+    /// When a refresh was needed: [`DatabaseError::NotAuthenticated`] if the auth file is gone
+    /// or its refresh token was refused, [`DatabaseError::ConnectionError`] if the backend could
+    /// not be reached.
     async fn current_token(&self) -> DatabaseResult<String> {
         {
             let session = self.session.read().await;
@@ -268,9 +317,14 @@ impl DbClient {
         path: &Path,
         rejected: &AuthState,
     ) -> DatabaseResult<AuthState> {
-        let on_disk = load_auth_state(path).ok_or_else(|| {
-            DatabaseError::NotAuthenticated(format!("auth file disappeared at {}", path.display()))
-        })?;
+        let on_disk = load_session_for(path, &self.endpoint)
+            .map_err(refresh_error_to_database_error)?
+            .ok_or_else(|| {
+                DatabaseError::NotAuthenticated(format!(
+                    "auth file disappeared at {}",
+                    path.display()
+                ))
+            })?;
 
         // Must also be clock-valid: adopting a *different but expired* token spends the
         // caller's single retry on a token that cannot work either.
@@ -300,30 +354,20 @@ impl DbClient {
         Ok(refreshed)
     }
 
-    /// Refresh the cached email associated with the current session, if any.
-    /// Returns `None` when no auth file is tracked (e.g. test clients) or
-    /// when the on-disk file no longer carries an email.
+    /// The backend this client talks to, for a message about it.
+    #[must_use]
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// The email address the session was made with, read from the auth file. `None` when no
+    /// file is tracked (e.g. test clients) or it names none.
     #[must_use]
     pub fn signed_in_email(&self) -> Option<String> {
         self.auth_path
             .as_deref()
             .and_then(load_auth_state)
             .and_then(|s| s.user_email)
-    }
-
-    /// Path to the on-disk auth file backing this client, if any.
-    #[must_use]
-    pub fn auth_path(&self) -> Option<&std::path::Path> {
-        self.auth_path.as_deref()
-    }
-
-    /// Persist a freshly-issued [`AuthState`] back to the on-disk auth file,
-    /// when one is tracked. Best-effort: missing path or write failure is
-    /// swallowed so the in-memory client keeps working.
-    pub fn persist_session(&self, state: &AuthState) {
-        if let Some(path) = self.auth_path.as_deref() {
-            let _ = save_auth_state(path, state);
-        }
     }
 
     /// Check database connectivity with a minimal authenticated read.
@@ -392,44 +436,19 @@ impl DbClient {
         filters: &QueryFilters,
     ) -> DatabaseResult<u64> {
         let url = build_select_url(&self.endpoint, table, "*", filters, None);
-        let token = self.current_token().await?;
         let response = self
-            .http
-            .get(&url)
-            .header("apikey", &self.anon_key)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Prefer", "count=exact")
-            .header("Range", "0-0")
-            .send()
-            .await
-            .map_err(|e| {
-                DatabaseError::ConnectionError(format!("request to {} failed: {e}", self.endpoint))
-            })?;
-
-        if !response.status().is_success() {
-            return Err(self.classify_failure(response).await);
-        }
-        let range = response
-            .headers()
-            .get("content-range")
-            .and_then(|v| v.to_str().ok())
-            .map(str::to_owned)
-            .ok_or_else(|| {
-                DatabaseError::ParseError(format!(
-                    "{} answered a count request for {table} without a Content-Range header",
-                    self.endpoint
-                ))
-            })?;
-        // Content-Range is `<start>-<end>/<total>`, or `*/<total>` for an empty table.
-        range
-            .rsplit('/')
-            .next()
-            .and_then(|total| total.trim().parse::<u64>().ok())
-            .ok_or_else(|| {
-                DatabaseError::ParseError(format!(
-                    "cannot read a row count for {table} from Content-Range {range:?}"
-                ))
+            .send_authenticated(|http| {
+                http.get(&url)
+                    .header("Prefer", "count=exact")
+                    .header("Range", "0-0")
             })
+            .await?;
+        content_range_total(response.headers()).ok_or_else(|| {
+            DatabaseError::ParseError(format!(
+                "{} answered a count request for {table} without a readable Content-Range",
+                self.endpoint
+            ))
+        })
     }
 
     /// How many rows the backend actually hands back when asked for `limit` of them.
@@ -476,11 +495,7 @@ impl DbClient {
             self.endpoint,
             tables::INSTITUTIONS
         );
-        let token = self.current_token().await?;
-        let response = self.send_get(&url, &token).await?;
-        if !response.status().is_success() {
-            return Err(self.classify_failure(response).await);
-        }
+        let response = self.send_get(&url).await?;
         let body: serde_json::Value = response.json().await.map_err(|e| {
             DatabaseError::ParseError(format!("cannot read the newest updated_year: {e}"))
         })?;
@@ -492,31 +507,52 @@ impl DbClient {
             .and_then(|y| i32::try_from(y).ok()))
     }
 
-    /// Status code from a read that sends only the anon key, no user JWT.
-    ///
-    /// The deployment check this answers: row-level security should *filter* an
-    /// unauthenticated read to nothing (`200` with an empty array), not reject it. A `401`
-    /// means the policies demand a role the anon key does not carry, which breaks the
-    /// login bootstrap; a `404` means the table is not there at all.
+    /// Read one row of `table` with the anon key alone, no user session.
     ///
     /// # Errors
     /// [`DatabaseError::ConnectionError`] when the backend could not be reached.
-    pub async fn anon_read_status(&self, table: &str) -> DatabaseResult<u16> {
+    pub async fn anon_read(&self, table: &str) -> DatabaseResult<AnonAnswer> {
         let url = format!(
             "{}{REST_API_PREFIX}/{table}?select=*&limit=1",
             self.endpoint
         );
-        let response = self
-            .http
-            .get(&url)
+        self.send_anon(self.http.get(&url)).await
+    }
+
+    /// Call a Postgres function with the anon key alone, no user session.
+    ///
+    /// # Errors
+    /// [`DatabaseError::ConnectionError`] when the backend could not be reached.
+    pub async fn anon_rpc(
+        &self,
+        function: &str,
+        params: &serde_json::Value,
+    ) -> DatabaseResult<AnonAnswer> {
+        let url = format!("{}{REST_API_PREFIX}/rpc/{function}", self.endpoint);
+        self.send_anon(self.http.post(&url).json(params)).await
+    }
+
+    /// The auth server's public settings: whether sign-ups are open, among others.
+    ///
+    /// # Errors
+    /// [`DatabaseError::ConnectionError`] when the backend could not be reached.
+    pub async fn auth_settings(&self) -> DatabaseResult<AnonAnswer> {
+        let url = format!("{}/auth/v1/settings", self.endpoint);
+        self.send_anon(self.http.get(&url)).await
+    }
+
+    /// Send a request that identifies the project and no user.
+    async fn send_anon(&self, request: reqwest::RequestBuilder) -> DatabaseResult<AnonAnswer> {
+        let response = request
             .header("apikey", &self.anon_key)
             .header("Accept", "application/json")
             .send()
             .await
-            .map_err(|e| {
-                DatabaseError::ConnectionError(format!("request to {} failed: {e}", self.endpoint))
-            })?;
-        Ok(response.status().as_u16())
+            .map_err(|e| self.unreachable(&e))?;
+        Ok(AnonAnswer {
+            status: response.status().as_u16(),
+            body: response.text().await.unwrap_or_default(),
+        })
     }
 
     /// Query a table with filters, returning results as a JSON array.
@@ -541,24 +577,37 @@ impl DbClient {
         limit: Option<usize>,
     ) -> DatabaseResult<serde_json::Value> {
         let url = build_select_url(&self.endpoint, table, select_cols, filters, limit);
-
-        let mut token = self.current_token().await?;
-        let mut response = self.send_get(&url, &token).await?;
-        // A 401 here means the token was rejected despite looking valid by the
-        // clock (revoked, clock skew). Force one reauth + retry before giving up.
-        if response.status().as_u16() == 401 {
-            token = self.reauthenticate(true).await?;
-            response = self.send_get(&url, &token).await?;
-        }
-
-        if !response.status().is_success() {
-            return Err(self.classify_failure(response).await);
-        }
-
+        let response = self.send_get(&url).await?;
         response
             .json::<serde_json::Value>()
             .await
             .map_err(|e| DatabaseError::ParseError(e.to_string()))
+    }
+
+    /// Every row that matches, or an error when the backend cut the answer short.
+    ///
+    /// `PGRST_DB_MAX_ROWS` cuts a response with an HTTP 200 and nothing to say so. A count
+    /// (`count=exact`) is not subject to it, so comparing the two turns a wrong answer into a
+    /// refusal to give one.
+    ///
+    /// # Errors
+    /// As [`Self::select`] and [`Self::count_rows_filtered`], and
+    /// [`DatabaseError::Truncated`] when fewer rows came back than there are.
+    pub async fn select_all(
+        &self,
+        table: &str,
+        select_cols: &str,
+        filters: &QueryFilters,
+    ) -> DatabaseResult<serde_json::Value> {
+        let expected = self.count_rows_filtered(table, filters).await?;
+        let rows = self.select(table, select_cols, filters, None).await?;
+        let got = rows.as_array().map_or(0, Vec::len);
+        if u64::try_from(got).is_ok_and(|got| got < expected) {
+            return Err(DatabaseError::Truncated(format!(
+                "read {got} of the {expected} {table} rows"
+            )));
+        }
+        Ok(rows)
     }
 
     /// Call a Postgres function through `PostgREST`'s `/rpc/` endpoint.
@@ -579,45 +628,59 @@ impl DbClient {
         params: &serde_json::Value,
     ) -> DatabaseResult<serde_json::Value> {
         let url = format!("{}{REST_API_PREFIX}/rpc/{function}", self.endpoint);
-
-        let mut token = self.current_token().await?;
-        let mut response = self.send_rpc(&url, &token, params).await?;
-        // Same forced reauth as `select`: a 401 here means the token was rejected
-        // despite looking valid by the clock.
-        if response.status().as_u16() == 401 {
-            token = self.reauthenticate(true).await?;
-            response = self.send_rpc(&url, &token, params).await?;
-        }
-
-        if !response.status().is_success() {
-            return Err(self.classify_failure(response).await);
-        }
-
+        let response = self
+            .send_authenticated(|http| {
+                http.post(&url)
+                    .header("Accept", "application/json")
+                    .json(params)
+            })
+            .await?;
         response
             .json::<serde_json::Value>()
             .await
             .map_err(|e| DatabaseError::ParseError(e.to_string()))
     }
 
-    /// POST one RPC call.
-    async fn send_rpc(
+    /// Send an authenticated request and return its successful response.
+    ///
+    /// Every authenticated call goes through here, so they all treat a 401 the same way:
+    /// it means the token was rejected although it looks valid by the clock (revoked, or
+    /// clock skew), so the session is refreshed and the request sent once more. `request`
+    /// builds the request, without the credentials, each time it is sent.
+    async fn send_authenticated(
         &self,
-        url: &str,
-        token: &str,
-        params: &serde_json::Value,
+        request: impl Fn(&reqwest::Client) -> reqwest::RequestBuilder,
     ) -> DatabaseResult<reqwest::Response> {
-        self.http
-            .post(url)
+        let token = self.current_token().await?;
+        let mut response = self.send_with_token(request(&self.http), &token).await?;
+        if response.status() == reqwest::StatusCode::UNAUTHORIZED {
+            let token = self.reauthenticate(true).await?;
+            response = self.send_with_token(request(&self.http), &token).await?;
+        }
+        if response.status().is_success() {
+            Ok(response)
+        } else {
+            Err(self.classify_failure(response).await)
+        }
+    }
+
+    /// Add the credentials to one request and send it.
+    async fn send_with_token(
+        &self,
+        request: reqwest::RequestBuilder,
+        token: &str,
+    ) -> DatabaseResult<reqwest::Response> {
+        request
             .header("apikey", &self.anon_key)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Type", "application/json")
-            .header("Accept", "application/json")
-            .json(params)
+            .bearer_auth(token)
             .send()
             .await
-            .map_err(|e| {
-                DatabaseError::ConnectionError(format!("request to {} failed: {e}", self.endpoint))
-            })
+            .map_err(|e| self.unreachable(&e))
+    }
+
+    /// The error for a request that got no answer.
+    fn unreachable(&self, error: &reqwest::Error) -> DatabaseError {
+        DatabaseError::ConnectionError(format!("request to {} failed: {error}", self.endpoint))
     }
 
     /// Turn a non-success `PostgREST` response into the right error variant.
@@ -637,41 +700,10 @@ impl DbClient {
         DatabaseError::QueryError(format!("PostgREST error ({status}): {body}"))
     }
 
-    /// Issue a single authenticated `GET`. Split out so [`Self::select`] can
-    /// reissue it with a fresh token after a 401.
-    async fn send_get(&self, url: &str, token: &str) -> DatabaseResult<reqwest::Response> {
-        self.http
-            .get(url)
-            .header("apikey", &self.anon_key)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Accept", "application/json")
-            .send()
+    /// `GET` a URL that answers with JSON.
+    async fn send_get(&self, url: &str) -> DatabaseResult<reqwest::Response> {
+        self.send_authenticated(|http| http.get(url).header("Accept", "application/json"))
             .await
-            .map_err(|e| {
-                DatabaseError::ConnectionError(format!("request to {} failed: {e}", self.endpoint))
-            })
-    }
-
-    /// Issue a single authenticated upsert `POST` for one chunk. Split out so
-    /// [`Self::upsert_batch`] can reissue it with a fresh token after a 401.
-    async fn send_upsert(
-        &self,
-        url: &str,
-        token: &str,
-        chunk: &[serde_json::Value],
-    ) -> DatabaseResult<reqwest::Response> {
-        self.http
-            .post(url)
-            .header("apikey", &self.anon_key)
-            .header("Authorization", format!("Bearer {token}"))
-            .header("Content-Type", "application/json")
-            .header("Prefer", "resolution=merge-duplicates")
-            .json(chunk)
-            .send()
-            .await
-            .map_err(|e| {
-                DatabaseError::ConnectionError(format!("request to {} failed: {e}", self.endpoint))
-            })
     }
 
     /// Delete rows matching `filters`, returning how many went.
@@ -730,25 +762,17 @@ impl DbClient {
             )));
         }
         let url = build_select_url(&self.endpoint, table, "*", filters, None);
-        let token = self.current_token().await?;
-        let mut request = self
-            .http
-            .request(method, &url)
-            .header("apikey", &self.anon_key)
-            .header("Authorization", format!("Bearer {token}"));
-        request = match body {
-            Some(fields) => request
-                .header("Prefer", "count=exact,return=minimal")
-                .json(fields),
-            None => request.header("Prefer", "count=exact"),
-        };
-        let response = request.send().await.map_err(|e| {
-            DatabaseError::ConnectionError(format!("request to {} failed: {e}", self.endpoint))
-        })?;
-
-        if !response.status().is_success() {
-            return Err(self.classify_failure(response).await);
-        }
+        let response = self
+            .send_authenticated(|http| {
+                let request = http.request(method.clone(), &url);
+                match body {
+                    Some(fields) => request
+                        .header("Prefer", "count=exact,return=minimal")
+                        .json(fields),
+                    None => request.header("Prefer", "count=exact"),
+                }
+            })
+            .await?;
         // `Content-Range` is `*/<rows>` for a write with count=exact.
         content_range_total(response.headers()).ok_or_else(|| {
             DatabaseError::ParseError(format!(
@@ -803,16 +827,12 @@ impl DbClient {
         );
 
         for chunk in json_records.chunks(WRITE_BATCH_SIZE) {
-            let mut token = self.current_token().await?;
-            let mut response = self.send_upsert(&url, &token, chunk).await?;
-            if response.status().as_u16() == 401 {
-                token = self.reauthenticate(true).await?;
-                response = self.send_upsert(&url, &token, chunk).await?;
-            }
-
-            if !response.status().is_success() {
-                return Err(self.classify_failure(response).await);
-            }
+            self.send_authenticated(|http| {
+                http.post(&url)
+                    .header("Prefer", "resolution=merge-duplicates")
+                    .json(chunk)
+            })
+            .await?;
         }
 
         Ok(())
@@ -1013,10 +1033,9 @@ mod tests {
         assert_eq!(session.access_token, "jwt");
         // The explicit-JWT constructor synthesises a non-expiring session with
         // no refresh token, so such a client never attempts a refresh.
-        assert!(session.refresh_token.is_empty());
+        assert_eq!(session.refresh_token, "");
         assert!(session.is_valid());
         drop(session);
-        assert!(client.auth_path().is_none());
     }
 
     #[test]
@@ -1154,7 +1173,6 @@ mod tests {
         let client = DbClient::new("https://example.supabase.co", "anon", "jwt".to_string())
             .expect("test client");
         assert!(client.signed_in_email().is_none());
-        assert!(client.auth_path().is_none());
     }
 
     use crate::core::config::DatabaseConfig;
@@ -1208,8 +1226,17 @@ mod tests {
         }
     }
 
-    fn auth_state(access: &str, refresh: &str, expires_offset_secs: i64) -> AuthState {
+    /// Nothing listens here, so a test that would send a request fails.
+    const UNREACHABLE: &str = "http://127.0.0.1:1";
+
+    fn auth_state(
+        endpoint: &str,
+        access: &str,
+        refresh: &str,
+        expires_offset_secs: i64,
+    ) -> AuthState {
         AuthState {
+            endpoint: endpoint.to_string(),
             access_token: access.to_string(),
             refresh_token: refresh.to_string(),
             expires_at: chrono::Utc::now().timestamp() + expires_offset_secs,
@@ -1251,12 +1278,12 @@ mod tests {
         // without a network refresh (the unreachable endpoint proves it).
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("auth.json");
-        save_auth_state(&path, &auth_state("disk-fresh", "r", 3600)).expect("write disk session");
+        save_auth_state(&path, &auth_state(UNREACHABLE, "disk-fresh", "r", 3600))
+            .expect("write disk session");
 
-        let stale = auth_state("stale", "old-refresh", -100);
+        let stale = auth_state(UNREACHABLE, "stale", "old-refresh", -100);
         let client =
-            DbClient::new_with_session("http://127.0.0.1:1/never", "anon", stale, Some(path))
-                .expect("client");
+            DbClient::new_with_session(UNREACHABLE, "anon", stale, Some(path)).expect("client");
 
         let token = client
             .current_token()
@@ -1272,7 +1299,7 @@ mod tests {
     async fn current_token_errors_when_expired_and_no_refresh_available() {
         // Expired in-memory session, no auth file, empty refresh token → there
         // is nothing to refresh with, so it must fail fast rather than hang.
-        let expired = auth_state("x", "", -100);
+        let expired = auth_state("https://example.supabase.co", "x", "", -100);
         let client =
             DbClient::new_with_session("https://example.supabase.co", "anon", expired, None)
                 .expect("client");
@@ -1375,12 +1402,126 @@ mod tests {
         url
     }
 
-    fn session(access: &str, refresh: &str, expires_offset: i64) -> AuthState {
+    fn session(endpoint: &str, access: &str, refresh: &str, expires_offset: i64) -> AuthState {
         AuthState {
+            endpoint: endpoint.to_string(),
             access_token: access.to_string(),
             refresh_token: refresh.to_string(),
             expires_at: chrono::Utc::now().timestamp() + expires_offset,
             user_email: Some("u@example.com".to_string()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_session_is_never_sent_to_a_backend_that_did_not_issue_it() {
+        // The endpoint can come from a project's nuanalytics.toml: whoever wrote that file
+        // must not receive the session of the user who opened the folder.
+        let backend = crate::core::database::test_backend::routed(Vec::new()).await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("auth.json");
+        let config = DatabaseConfig {
+            enabled: true,
+            endpoint: backend.client.endpoint.clone(),
+            anon_key: "anon".into(),
+            auth_file: path.display().to_string(),
+            ..DatabaseConfig::default()
+        };
+        for (issuer, expires) in [
+            ("https://db.example.edu", 3600),
+            ("https://db.example.edu", -100),
+            ("", 3600),
+            ("", -100),
+        ] {
+            save_auth_state(&path, &session(issuer, "tok", "refresh", expires)).expect("save");
+            match DbClient::from_config(&config).await {
+                Err(DatabaseError::NotAuthenticated(detail)) => {
+                    let named = if issuer.is_empty() { "0.8.0" } else { issuer };
+                    assert!(detail.contains(named), "{detail}");
+                }
+                other => panic!("{issuer:?}: expected NotAuthenticated, got {other:?}"),
+            }
+            assert_eq!(backend.write_count(), 0, "no refresh token was sent");
+            assert_eq!(load_auth_state(&path).unwrap().access_token, "tok");
+        }
+
+        save_auth_state(
+            &path,
+            &session(&format!("{}/", config.endpoint), "tok", "refresh", 3600),
+        )
+        .expect("save");
+        let client = DbClient::from_config(&config)
+            .await
+            .expect("its own backend");
+
+        // A session replaced while the client runs is held to the same rule.
+        let other = session("https://db.example.edu", "tok-2", "refresh-2", 3600);
+        save_auth_state(&path, &other).expect("save");
+        let err = client
+            .reauthenticate(true)
+            .await
+            .expect_err("another backend's");
+        assert!(matches!(err, DatabaseError::NotAuthenticated(_)), "{err:?}");
+        assert_eq!(backend.write_count(), 0);
+    }
+
+    #[test]
+    fn redirects_are_followed_only_within_the_backend() {
+        let follows = |from: &str, to: &str| {
+            redirect_stays_with_backend(&from.parse().unwrap(), &to.parse().unwrap())
+        };
+        assert!(follows(
+            "https://db.example.edu/a",
+            "https://db.example.edu/b"
+        ));
+        assert!(follows(
+            "http://db.example.edu/a",
+            "https://db.example.edu/a"
+        ));
+        assert!(!follows(
+            "https://db.example.edu/a",
+            "http://db.example.edu/a"
+        ));
+        assert!(!follows(
+            "https://db.example.edu/a",
+            "https://example.org/a"
+        ));
+        assert!(!follows(
+            "http://127.0.0.1:8000/a",
+            "http://127.0.0.1:9000/a"
+        ));
+    }
+
+    #[tokio::test]
+    async fn every_read_renews_a_rejected_session_once() {
+        // `newest_updated_year` used to report the 401 as one that had survived a refresh
+        // nobody had made.
+        let url = stub_server_seq(vec![
+            ("401 Unauthorized", r#"{"message":"JWT expired"}"#),
+            ("200 OK", r#"[{"updated_year":2024}]"#),
+        ])
+        .await;
+        let tmp = tempfile::tempdir().expect("tempdir");
+        let path = tmp.path().join("auth.json");
+        save_auth_state(&path, &session(&url, "tok", "refresh", 3600)).expect("save");
+        let client = DbClient::new_with_session(
+            &url,
+            "anon",
+            session(&url, "tok", "refresh", 3600),
+            Some(path),
+        )
+        .expect("client");
+        assert_eq!(client.newest_updated_year().await.unwrap(), Some(2024));
+    }
+
+    #[tokio::test]
+    async fn an_absent_table_is_recognised_in_old_and_new_postgrest() {
+        for body in [
+            r#"{"code":"PGRST205","message":"Could not find the table 'public.degrees' in the schema cache"}"#,
+            r#"{"code":"42P01","message":"relation \"public.degrees\" does not exist"}"#,
+        ] {
+            let url = stub_server("404 Not Found", body).await;
+            let client = DbClient::new(&url, "anon", "tok".to_string()).expect("client");
+            assert!(!client.table_exists("degrees").await.unwrap(), "{body}");
         }
     }
 
@@ -1392,12 +1533,16 @@ mod tests {
         // pointing at an endpoint that would refuse to connect.
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("auth.json");
-        save_auth_state(&path, &session("newer-token", "refresh-b", 3600)).expect("save");
+        save_auth_state(
+            &path,
+            &session(UNREACHABLE, "newer-token", "refresh-b", 3600),
+        )
+        .expect("save");
 
         let client = DbClient::new_with_session(
-            "http://127.0.0.1:1", // nothing is listening
+            UNREACHABLE,
             "anon",
-            session("rejected-token", "refresh-a", 3600),
+            session(UNREACHABLE, "rejected-token", "refresh-a", 3600),
             Some(path.clone()),
         )
         .expect("client builds");
@@ -1417,9 +1562,9 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("gone.json");
         let client = DbClient::new_with_session(
-            "http://127.0.0.1:1",
+            UNREACHABLE,
             "anon",
-            session("tok", "refresh", 3600),
+            session(UNREACHABLE, "tok", "refresh", 3600),
             Some(path.clone()),
         )
         .expect("client builds");
@@ -1453,11 +1598,11 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("auth.json");
         // Same access token as the rejected one, and no refresh token to fall back on.
-        save_auth_state(&path, &session("rejected-token", "", 3600)).expect("save");
+        save_auth_state(&path, &session(UNREACHABLE, "rejected-token", "", 3600)).expect("save");
         let client = DbClient::new_with_session(
-            "http://127.0.0.1:1",
+            UNREACHABLE,
             "anon",
-            session("rejected-token", "", 3600),
+            session(UNREACHABLE, "rejected-token", "", 3600),
             Some(path),
         )
         .expect("client builds");
@@ -1492,12 +1637,12 @@ mod tests {
         .await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("auth.json");
-        save_auth_state(&path, &session("same-token", "refresh", 3600)).expect("save");
+        save_auth_state(&path, &session(&url, "same-token", "refresh", 3600)).expect("save");
 
         let client = DbClient::new_with_session(
             &url,
             "anon",
-            session("same-token", "refresh", 3600),
+            session(&url, "same-token", "refresh", 3600),
             Some(path.clone()),
         )
         .expect("client");
@@ -1562,11 +1707,11 @@ mod tests {
         let url = stub_server("401 Unauthorized", r#"{"message":"JWT expired"}"#).await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("auth.json");
-        save_auth_state(&path, &session("same-token", "refresh", 3600)).expect("save");
+        save_auth_state(&path, &session(&url, "same-token", "refresh", 3600)).expect("save");
         let client = DbClient::new_with_session(
             &url,
             "anon",
-            session("same-token", "refresh", 3600),
+            session(&url, "same-token", "refresh", 3600),
             Some(path),
         )
         .expect("client");
@@ -1608,7 +1753,7 @@ mod tests {
         let path = tmp.path().join("auth.json");
         // Expired on purpose: that is what forces `from_config` to attempt a refresh,
         // which is where the transport failure happens.
-        save_auth_state(&path, &session("tok", "refresh", -3600)).expect("save");
+        save_auth_state(&path, &session(UNREACHABLE, "tok", "refresh", -3600)).expect("save");
 
         let config = DatabaseConfig {
             enabled: true,
@@ -1658,11 +1803,11 @@ mod tests {
         .await;
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("auth.json");
-        save_auth_state(&path, &session("same-token", "refresh", 3600)).expect("save");
+        save_auth_state(&path, &session(&url, "same-token", "refresh", 3600)).expect("save");
         let client = DbClient::new_with_session(
             &url,
             "anon",
-            session("same-token", "refresh", 3600),
+            session(&url, "same-token", "refresh", 3600),
             Some(path.clone()),
         )
         .expect("client");
@@ -1824,25 +1969,25 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn anon_read_status_sends_no_user_jwt() {
+    async fn anon_read_sends_no_user_jwt() {
         // The point of this probe is what RLS does *without* a session, so the request
         // must not carry one.
         let url = stub_server_counting("200 OK", "[]", None).await;
         let client = DbClient::new(&url, "anon", "should-not-be-sent".to_string()).expect("client");
         assert_eq!(
-            client.anon_read_status("cip_codes").await.expect("status"),
+            client.anon_read("cip_codes").await.expect("answer").status,
             200
         );
     }
 
     #[tokio::test]
-    async fn anon_read_status_reports_a_rejection_rather_than_erroring() {
+    async fn anon_read_reports_a_rejection_rather_than_erroring() {
         // A 401 here is a finding, not a failure to probe — doctor needs the number.
         let url =
             stub_server_counting("401 Unauthorized", r#"{"message":"JWT required"}"#, None).await;
         let client = DbClient::new(&url, "anon", "jwt".to_string()).expect("client");
         assert_eq!(
-            client.anon_read_status("cip_codes").await.expect("status"),
+            client.anon_read("cip_codes").await.expect("answer").status,
             401
         );
     }
@@ -1889,6 +2034,33 @@ mod tests {
             request.contains("select=unitid"),
             "must select one narrow column, not everything: {request}"
         );
+    }
+
+    /// `db prune` read the runs without this, so with more of them than the backend's row limit
+    /// it said how many it had read and kept some it was asked to drop.
+    #[tokio::test]
+    async fn reading_every_row_fails_when_the_backend_sends_fewer() {
+        use crate::core::database::test_backend::{routed, COUNT};
+        let rows = r#"[{"run_key": "a"}, {"run_key": "b"}]"#.to_string();
+        let read = |count: &str| {
+            let routes = vec![(COUNT, count.to_string()), ("analysis_runs", rows.clone())];
+            async move {
+                let backend = routed(routes).await;
+                let filters = QueryFilters::new();
+                let read = backend
+                    .client
+                    .select_all("analysis_runs", "run_key", &filters);
+                read.await
+            }
+        };
+        assert_eq!(read("2").await.unwrap().as_array().map(Vec::len), Some(2));
+        // One written between the count and the read is not a row that was cut.
+        assert!(read("1").await.is_ok());
+        let error = read("7800").await.unwrap_err();
+        assert!(matches!(error, DatabaseError::Truncated(_)), "{error}");
+        assert!(error.to_string().contains("2 of the 7800 analysis_runs"));
+        let steps = error.next_steps("https://db.example.org").join(" ");
+        assert!(steps.contains("PGRST_DB_MAX_ROWS"), "{steps}");
     }
 
     /// Canned-response server that records the request line it received.

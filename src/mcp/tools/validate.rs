@@ -4,16 +4,16 @@
 //! and returns structured feedback.
 
 use crate::core::degree::audit::{detect_lowest_course_level, find_upper_level_without_prereqs};
-use crate::core::degree::{parse_degree_auto, DegreeParseError, RequirementResolver};
+use crate::core::degree::{parse_degree_auto, RequirementResolver};
 use crate::core::models::degree::{FromClause, Requirement, RequirementType};
 use crate::core::models::CourseGraph;
 use crate::core::{
     validate_degree_program_with_options, DegreeProgram, ValidationError, ValidationOptions,
-    ValidationResult, ValidationWarning,
+    ValidationResult,
 };
 use crate::mcp::tools::shared::{
-    format_degree_parse_error, format_yaml_context, DegreeSourceArgs, ToolFollowup,
-    TOOL_ANALYZE_DEGREE, TOOL_AUDIT_DEGREE, TOOL_GET_REFERENCE,
+    DegreeSourceArgs, ParseFailure, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_AUDIT_DEGREE,
+    TOOL_GET_REFERENCE,
 };
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -92,7 +92,7 @@ pub struct DegreeContext {
 }
 
 /// Complete validation response
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct ValidationResponse {
     /// Whether the degree program is valid
     pub is_valid: bool,
@@ -175,25 +175,12 @@ pub fn execute(
     let (program, conversion_warnings) = match parse_degree_auto(yaml_content) {
         Ok((p, w)) => (p, w),
         Err(e) => {
-            let (line, column) = match &e {
-                DegreeParseError::YamlError { line, column, .. } => (*line, *column),
-                DegreeParseError::IoError(_) | DegreeParseError::JsonError(_) => (None, None),
-            };
-            let context = match (line, column) {
-                (Some(l), Some(c)) => Some(format_yaml_context(yaml_content, l, c)),
-                _ => None,
-            };
+            let failure = ParseFailure::new(&e, yaml_content);
             return ValidationResponse {
-                is_valid: false,
-                conversion_warnings: vec![],
-                parse_error: Some(format_degree_parse_error(&e)),
-                parse_error_line: line,
-                parse_error_column: column,
-                parse_error_context: context,
-                errors: vec![],
-                warnings: vec![],
-                context: None,
-                resolved_pools: vec![],
+                parse_error: Some(failure.message),
+                parse_error_line: failure.line,
+                parse_error_column: failure.column,
+                parse_error_context: failure.context,
                 suggestions: vec![
                     "Fix the YAML syntax error first, then re-validate.".to_string(),
                     "Use get_reference (topic degree-yaml) to review the expected format."
@@ -207,6 +194,7 @@ pub fn execute(
                         "section": "quickstart",
                     }),
                 }],
+                ..ValidationResponse::default()
             };
         }
     };
@@ -257,16 +245,13 @@ pub fn execute(
     ValidationResponse {
         is_valid: result.is_valid,
         conversion_warnings,
-        parse_error: None,
-        parse_error_line: None,
-        parse_error_column: None,
-        parse_error_context: None,
         errors,
         warnings,
         context: Some(context),
         resolved_pools,
         suggestions,
         tool_followups,
+        ..ValidationResponse::default()
     }
 }
 
@@ -319,204 +304,59 @@ pub fn execute_json(
 // Helper Functions
 // ============================================================================
 
+/// Each error under its kind, in the words the validation report uses, with how to fix it.
 fn convert_validation_errors(result: &ValidationResult) -> Vec<ValidationErrorInfo> {
-    result
-        .errors
-        .iter()
-        .map(|e| match e {
-            ValidationError::CircularPrerequisite { cycle } => ValidationErrorInfo {
-                error_type: "CircularPrerequisite".to_string(),
-                message: format!("Circular prerequisite chain detected: {}", cycle.join(" → ")),
-                suggestion: Some(
-                    "Remove one of the prerequisites to break the cycle.".to_string(),
-                ),
-            },
-            ValidationError::MissingCourse {
-                course_key,
-                requirement_id,
-            } => ValidationErrorInfo {
-                error_type: "MissingCourse".to_string(),
-                message: format!(
-                    "Course '{course_key}' referenced in requirement '{requirement_id}' but not defined"
-                ),
-                suggestion: Some(format!(
-                    "Add '{course_key}' to the courses section, or remove it from requirement '{requirement_id}'."
-                )),
-            },
-            ValidationError::PatternMatchesNoCourses {
-                pattern,
-                requirement_id,
-            } => ValidationErrorInfo {
-                error_type: "PatternMatchesNoCourses".to_string(),
-                message: format!(
-                    "Pattern '{pattern}' in requirement '{requirement_id}' doesn't match any courses"
-                ),
-                suggestion: Some(
-                    "Check the pattern syntax or add courses that match the pattern.".to_string(),
-                ),
-            },
-            ValidationError::InvalidPattern {
-                pattern,
-                reason,
-                requirement_id,
-            } => ValidationErrorInfo {
-                error_type: "InvalidPattern".to_string(),
-                message: format!(
-                    "Invalid pattern '{pattern}' in requirement '{requirement_id}': {reason}"
-                ),
-                suggestion: Some("Use format like 'CS:3000+' or 'MATH:300-499'.".to_string()),
-            },
-            ValidationError::MissingPrerequisite {
-                course_key,
-                prerequisite_key,
-            } => ValidationErrorInfo {
-                error_type: "MissingPrerequisite".to_string(),
-                message: format!(
-                    "Course '{course_key}' lists prerequisite '{prerequisite_key}' which is not defined"
-                ),
-                suggestion: Some(format!(
-                    "Add '{prerequisite_key}' to the courses section, or fix the prerequisite for '{course_key}'."
-                )),
-            },
-            ValidationError::MissingCorequisite {
-                course_key,
-                corequisite_key,
-            } => ValidationErrorInfo {
-                error_type: "MissingCorequisite".to_string(),
-                message: format!(
-                    "Course '{course_key}' lists corequisite '{corequisite_key}' which is not defined"
-                ),
-                suggestion: Some(format!("Add '{corequisite_key}' to the courses section.")),
-            },
-            ValidationError::InvalidRequirement {
-                requirement_id,
-                reason,
-            } => ValidationErrorInfo {
-                error_type: "InvalidRequirement".to_string(),
-                message: format!("Invalid requirement '{requirement_id}': {reason}"),
-                suggestion: None,
-            },
-            ValidationError::UnidirectionalCrossListing {
-                course_key,
-                cross_listed_key,
-            } => ValidationErrorInfo {
-                error_type: "UnidirectionalCrossListing".to_string(),
-                message: format!(
-                    "Course '{course_key}' is cross-listed with '{cross_listed_key}', but '{cross_listed_key}' doesn't list it back"
-                ),
-                suggestion: Some(format!(
-                    "Add 'cross_listed_as: [{course_key}]' to course '{cross_listed_key}'."
-                )),
-            },
+    let errors = result.errors.iter();
+    errors
+        .map(|error| ValidationErrorInfo {
+            error_type: error.kind().to_string(),
+            message: error.to_string(),
+            suggestion: suggestion_for(error),
         })
         .collect()
 }
 
-// Exhaustive `match` over every ValidationWarning variant — splitting into
-// smaller helpers would just add indirection for what is already a 1:1
-// mapping table. Each new variant adds another short arm.
-#[allow(clippy::too_many_lines)]
+/// How to fix `error`, where that can be said.
+fn suggestion_for(error: &ValidationError) -> Option<String> {
+    Some(match error {
+        ValidationError::CircularPrerequisite { .. } => {
+            "Remove one of the prerequisites to break the cycle.".to_string()
+        }
+        ValidationError::MissingCourse {
+            course_key,
+            requirement_id,
+        } => format!(
+            "Add '{course_key}' to the courses section, or remove it from requirement '{requirement_id}'."
+        ),
+        ValidationError::PatternMatchesNoCourses { .. } => {
+            "Check the pattern syntax or add courses that match the pattern.".to_string()
+        }
+        ValidationError::InvalidPattern { .. } => {
+            "Use format like 'CS:3000+' or 'MATH:300-499'.".to_string()
+        }
+        ValidationError::MissingPrerequisite {
+            course_key,
+            prerequisite_key,
+        } => format!(
+            "Add '{prerequisite_key}' to the courses section, or fix the prerequisite for '{course_key}'."
+        ),
+        ValidationError::MissingCorequisite {
+            corequisite_key, ..
+        } => format!("Add '{corequisite_key}' to the courses section."),
+        ValidationError::InvalidRequirement { .. } => return None,
+        ValidationError::UnidirectionalCrossListing {
+            course_key,
+            cross_listed_key,
+        } => format!("Add 'cross_listed_as: [{course_key}]' to course '{cross_listed_key}'."),
+    })
+}
+
 fn convert_validation_warnings(result: &ValidationResult) -> Vec<ValidationWarningInfo> {
-    result
-        .warnings
-        .iter()
-        .map(|w| match w {
-            ValidationWarning::UnreferencedCourse { course_key } => ValidationWarningInfo {
-                warning_type: "UnreferencedCourse".to_string(),
-                message: format!(
-                    "Course '{course_key}' is defined but never referenced in any requirement"
-                ),
-            },
-            ValidationWarning::MissingCrossListedCourse {
-                course_key,
-                cross_listed_key,
-            } => ValidationWarningInfo {
-                warning_type: "MissingCrossListedCourse".to_string(),
-                message: format!(
-                    "Course '{course_key}' is cross-listed with '{cross_listed_key}', but '{cross_listed_key}' is not defined"
-                ),
-            },
-            ValidationWarning::BroadPattern {
-                pattern,
-                requirement_id,
-                match_count,
-            } => ValidationWarningInfo {
-                warning_type: "BroadPattern".to_string(),
-                message: format!(
-                    "Pattern '{pattern}' in requirement '{requirement_id}' matches {match_count} courses - consider being more specific"
-                ),
-            },
-            ValidationWarning::IsolatedCourse { course_key } => ValidationWarningInfo {
-                warning_type: "IsolatedCourse".to_string(),
-                message: format!(
-                    "Course '{course_key}' has no prerequisites and nothing depends on it"
-                ),
-            },
-            ValidationWarning::HiddenRequirement {
-                course_key,
-                required_by,
-                dependency_chain,
-            } => ValidationWarningInfo {
-                warning_type: "HiddenRequirement".to_string(),
-                message: format!(
-                    "Course '{course_key}' is implicitly required (prerequisite of '{required_by}' via chain: {})",
-                    dependency_chain.join(" → ")
-                ),
-            },
-            ValidationWarning::HiddenRequirementOption { options, required_by } => {
-                ValidationWarningInfo {
-                    warning_type: "HiddenRequirementOption".to_string(),
-                    message: format!(
-                        "Course '{required_by}' requires one of [{}], but none are listed in degree requirements",
-                        options.join(", ")
-                    ),
-                }
-            }
-            ValidationWarning::PatternMatchesNoCoursesAllowed {
-                pattern,
-                requirement_id,
-            } => ValidationWarningInfo {
-                warning_type: "PatternMatchesNoCoursesAllowed".to_string(),
-                message: format!(
-                    "Pattern '{pattern}' in requirement '{requirement_id}' matches no enumerated courses (allowed via allow_unmatched_patterns)"
-                ),
-            },
-            ValidationWarning::ImpliedElectiveConstraint { elective, requires } => {
-                ValidationWarningInfo {
-                    warning_type: "ImpliedElectiveConstraint".to_string(),
-                    message: format!(
-                        "Elective '{elective}' requires '{requires}'; both sit in optional pools, so selecting '{elective}' forces an additional pool slot for '{requires}'"
-                    ),
-                }
-            }
-            ValidationWarning::DuplicateRequirementMembership {
-                course_key,
-                requirement_ids,
-            } => ValidationWarningInfo {
-                warning_type: "DuplicateRequirementMembership".to_string(),
-                message: format!(
-                    "Course '{course_key}' appears in multiple top-level requirements [{}] with allow_double_counting=false. The plan generator doesn't enforce double-counting today, but the dual membership is likely unintentional — remove '{course_key}' from one of these requirements or set degree.allow_double_counting: true.",
-                    requirement_ids.join(", ")
-                ),
-            },
-            ValidationWarning::CreditTotalUnreachable {
-                stated_total,
-                minimum_required,
-            } => ValidationWarningInfo {
-                warning_type: "CreditTotalUnreachable".to_string(),
-                message: format!(
-                    "Minimum required credits ({minimum_required}) already exceed degree.total_credits ({stated_total}); the stated total is unreachable"
-                ),
-            },
-            ValidationWarning::CreditTotalImplausible {
-                stated_total,
-                maximum_possible,
-            } => ValidationWarningInfo {
-                warning_type: "CreditTotalImplausible".to_string(),
-                message: format!(
-                    "Maximum credits computable from declared requirements ({maximum_possible}) falls below degree.total_credits ({stated_total}); students would need ungoverned electives to reach the stated total"
-                ),
-            },
+    let warnings = result.warnings.iter();
+    warnings
+        .map(|warning| ValidationWarningInfo {
+            warning_type: warning.kind().to_string(),
+            message: warning.to_string(),
         })
         .collect()
 }
@@ -862,7 +702,10 @@ courses:
         assert!(parsed.is_ok(), "Output should be valid JSON");
         let value = parsed.unwrap();
         assert!(!value["is_valid"].as_bool().unwrap());
-        assert!(!value["errors"].as_array().unwrap().is_empty());
+        assert!(
+            !value["errors"].as_array().unwrap().is_empty(),
+            "expected at least one entry"
+        );
     }
 
     #[test]

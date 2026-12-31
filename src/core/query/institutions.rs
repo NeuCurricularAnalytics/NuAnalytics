@@ -6,7 +6,7 @@ use std::sync::Arc;
 use super::catalog;
 use super::sql::SqlError;
 use crate::core::database::{tables, DbClient, QueryFilters};
-use crate::core::json::{parse_first, parse_json_array, to_json_pretty};
+use crate::core::json::{cut_to, parse_first, parse_json_array, to_json_pretty};
 use serde::{Deserialize, Serialize};
 
 // ============================================================================
@@ -64,14 +64,6 @@ pub struct SearchInstitutionsRequest {
     pub with_programs: Option<bool>,
 }
 
-/// An exact-unitid lookup, which `execute_json` runs when `unitid` is set.
-#[derive(Debug, Deserialize, schemars::JsonSchema)]
-pub struct GetInstitutionRequest {
-    /// IPEDS Unit ID of the institution (from `search_institutions`)
-    #[schemars(description = "IPEDS Unit ID of the institution")]
-    pub unitid: i32,
-}
-
 // ============================================================================
 // Response types
 // ============================================================================
@@ -113,6 +105,9 @@ struct InstitutionDetail {
 #[derive(Debug, Serialize)]
 struct SearchInstitutionsResponse {
     count: usize,
+    /// That more match than are listed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    truncated: bool,
     institutions: Vec<InstitutionSummary>,
 }
 
@@ -235,7 +230,7 @@ fn institution_filters(req: &SearchInstitutionsRequest) -> QueryFilters {
 /// filtered search.
 pub async fn execute_json(client: &Arc<DbClient>, req: SearchInstitutionsRequest) -> String {
     if let Some(unitid) = req.unitid {
-        return execute_get_json(client, GetInstitutionRequest { unitid }).await;
+        return execute_get_json(client, unitid).await;
     }
     if req.with_programs.unwrap_or(false) {
         execute_search_with_programs_json(client, req).await
@@ -251,17 +246,24 @@ pub async fn execute_search_json(client: &Arc<DbClient>, req: SearchInstitutions
     let filters = institution_filters(&req);
 
     let result = match client
-        .select(tables::INSTITUTIONS, SUMMARY_COLS, &filters, Some(limit))
+        .select(
+            tables::INSTITUTIONS,
+            SUMMARY_COLS,
+            &filters,
+            Some(limit + 1),
+        )
         .await
     {
         Ok(v) => v,
-        Err(e) => return e.to_json("searching institutions"),
+        Err(e) => return e.to_json("searching institutions", client.endpoint()),
     };
 
-    let institutions: Vec<InstitutionSummary> = parse_json_array(&result);
+    let mut institutions: Vec<InstitutionSummary> = parse_json_array(&result);
+    let truncated = cut_to(&mut institutions, limit);
 
     to_json_pretty(&SearchInstitutionsResponse {
         count: institutions.len(),
+        truncated,
         institutions,
     })
 }
@@ -297,20 +299,20 @@ pub async fn execute_search_with_programs_json(
 ) -> String {
     match search_with_programs(client, &req).await {
         Ok(found) => to_json_pretty(&found),
-        Err(e) => e.to_json_value().to_string(),
+        Err(e) => e.to_json_value(client.endpoint()).to_string(),
     }
 }
 
 /// Look up one institution by `unitid` and return its full record as JSON.
-pub async fn execute_get_json(client: &Arc<DbClient>, req: GetInstitutionRequest) -> String {
-    let filters = QueryFilters::new().eq("unitid", Some(req.unitid));
+async fn execute_get_json(client: &DbClient, unitid: i32) -> String {
+    let filters = QueryFilters::new().eq("unitid", Some(unitid));
 
     let result = match client
         .select(tables::INSTITUTIONS, "*", &filters, Some(1))
         .await
     {
         Ok(v) => v,
-        Err(e) => return e.to_json(&format!("reading institution {}", req.unitid)),
+        Err(e) => return e.to_json(&format!("reading institution {unitid}"), client.endpoint()),
     };
 
     let institution: Option<InstitutionDetail> = parse_first(&result);
@@ -318,9 +320,9 @@ pub async fn execute_get_json(client: &Arc<DbClient>, req: GetInstitutionRequest
     institution.map_or_else(
         || {
             serde_json::json!({
-                "error": format!("no institution has unitid {}", req.unitid),
+                "error": format!("no institution has unitid {unitid}"),
                 "code": crate::core::json::error_code::SOURCE_NOT_FOUND,
-                "unitid": req.unitid
+                "unitid": unitid
             })
             .to_string()
         },
@@ -331,6 +333,20 @@ pub async fn execute_get_json(client: &Arc<DbClient>, req: GetInstitutionRequest
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn a_search_that_stops_at_its_limit_says_that_there_is_more() {
+        for (there, is_cut) in [(2, false), (3, true)] {
+            let row = serde_json::json!({ "unitid": 1, "name": "n" });
+            let rows = serde_json::to_string(&vec![row; there]).unwrap();
+            let backend =
+                crate::core::database::test_backend::routed(vec![("limit=3", rows)]).await;
+            let request = serde_json::from_value(serde_json::json!({ "limit": 2 })).unwrap();
+            let found = execute_json(&Arc::new(backend.client), request).await;
+            assert!(found.contains("\"count\": 2"), "{found}");
+            assert_eq!(found.contains("\"truncated\": true"), is_cut, "{found}");
+        }
+    }
 
     #[test]
     fn with_programs_params_send_exactly_the_keys_the_query_reads() {

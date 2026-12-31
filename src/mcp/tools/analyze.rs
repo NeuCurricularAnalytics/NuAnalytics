@@ -9,13 +9,15 @@
 //! (`render_degree_report`, `render_plan_graph`, `get_course_detail`) reuse one run.
 
 use crate::core::degree::analysis::{analyze, AnalysisConfig, DegreeAnalysis};
+use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::plan_selector::PlanCategory;
-use crate::core::degree::{
-    is_placeholder_course, parse_degree_auto, DegreeParseError, SamplingStrategy,
-};
+use crate::core::degree::{is_placeholder_course, parse_degree_auto, SamplingStrategy};
+use crate::core::metrics::{ComplexityParts, ComplexityPartsReport};
+use crate::core::statistics::aggregator::HighestBlockingCourse;
 use crate::core::statistics::MetricStats;
 use crate::mcp::tools::shared::{
-    DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_AUDIT_DEGREE, TOOL_VALIDATE_DEGREE,
+    format_degree_parse_error, DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE,
+    TOOL_AUDIT_DEGREE, TOOL_VALIDATE_DEGREE,
 };
 use crate::mcp::tools::view::{AnalysisView, Run};
 use rmcp::schemars;
@@ -61,7 +63,7 @@ pub struct AnalyzeDegreeRequest {
     /// with the standard 5-number summary for
     /// complexity, centrality, delay, and blocking.
     #[schemars(
-        description = "Include per-course metric medians (complexity, centrality, delay, blocking) for every tracked course in the response. Default false. Adds ~50 entries for a typical CS degree."
+        description = "Include the metrics of every course over the plans (complexity, centrality, delay, blocking, chain length). In a run stored before 0.9 only complexity has a true median and quartiles: for the others `median` is the mean, and `q1` and `q3` one standard deviation from it. Default false. Adds ~50 entries for a typical CS degree."
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_per_course_metrics: Option<bool>,
@@ -76,6 +78,13 @@ pub struct AnalyzeDegreeRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_placeholder_metrics: Option<bool>,
+
+    /// Options a pool needs for its credits to count as elective in `document_metrics`.
+    #[schemars(
+        description = "document_metrics: how many options a requirement must offer for its credits to count as elective (default 5). A choice from fewer is an either/or. Works with stored programs too; with variant=\"trimmed\", document_metrics describe the trimmed degree."
+    )]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_usize")]
+    pub elective_min_options: Option<usize>,
 
     /// Course ID to compute earliest-semester statistics for (e.g. `"CS4100"`).
     ///
@@ -104,8 +113,8 @@ pub struct AnalyzeDegreeRequest {
     /// to 180 s — well below the 4-min MCP transport ceiling — and clamped
     /// to `[1, 600]`. When the budget trips, the response sets
     /// `time_limit_reached: true` and surfaces whatever plans were
-    /// processed; the reservoir is still uniformly sampled across the
-    /// plans actually seen, so partial runs are statistically clean.
+    /// processed; plans are visited in random order, so a partial run is
+    /// a smaller sample of the same kind.
     #[schemars(
         description = "Wall-clock seconds the plan-generation loop may run before stopping early (default 180, clamped to 1..=600). When tripped, the response carries time_limit_reached=true alongside the existing was_truncated=true. Large degrees (140+ courses, 50K+ plan populations) often hit this before reaching high max_plans values — prefer trusting tool_followups's CV-stable cutoff over bumping max_plans blindly."
     )]
@@ -139,6 +148,17 @@ pub struct MetricStatsJson {
     pub std_dev: f64,
 }
 
+/// [`MetricStatsJson`] with the metric's coefficient of variation over the plans.
+#[derive(Debug, Serialize)]
+pub struct VariedStatsJson {
+    /// The summary.
+    #[serde(flatten)]
+    pub stats: MetricStatsJson,
+    /// Coefficient of variation: the standard deviation over the mean, so how much a
+    /// student's choices change the metric. `None` for fewer than 2 plans or a mean of 0.
+    pub cv: Option<f64>,
+}
+
 /// Summary of a selected plan
 #[derive(Debug, Serialize)]
 pub struct PlanSummaryJson {
@@ -150,6 +170,11 @@ pub struct PlanSummaryJson {
     pub complexity: usize,
     /// Longest delay factor
     pub longest_delay: usize,
+    /// The delay and the blocking factors of all courses, each added up, the part of the
+    /// complexity that is blocking, and the course that holds up the most others. Left out
+    /// for a stored plan, which does not keep them.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<ComplexityPartsReport>,
     /// Critical path (longest delay chain)
     pub critical_path: Vec<String>,
     /// Total credits
@@ -163,10 +188,8 @@ pub struct PlanSummaryJson {
 /// Per-course aggregate metrics for one tracked course.
 ///
 /// Surfaced on `analyze_degree` responses when
-/// `include_per_course_metrics=true`. Each metric uses the same 5-number
-/// summary shape as the degree-level [`MetricStatsJson`] so callers can
-/// reuse the same boxplot-rendering code path. Entries are sorted
-/// lexicographically by `course_id`.
+/// `include_per_course_metrics=true`, sorted by `course_id`. In a run stored before 0.9 only
+/// `complexity` has a true median and quartiles: see `MetricStats::has_median`.
 #[derive(Debug, Serialize)]
 pub struct CourseMetricsJson {
     /// Course identifier (matches the keys in `program.courses`).
@@ -175,13 +198,13 @@ pub struct CourseMetricsJson {
     /// caller weight metric reliability — a course that appeared in 3 of
     /// 500 plans has noisier numbers than one in 480.
     pub plan_count: usize,
-    /// Structural complexity metric.
+    /// Complexity: delay plus blocking.
     pub complexity: MetricStatsJson,
-    /// Centrality metric (how often the course sits on a critical path).
+    /// Centrality: the total length of the full prerequisite paths through the course.
     pub centrality: MetricStatsJson,
-    /// Delay factor — terms separating the course from the degree end.
+    /// Delay: the number of courses on the longest prerequisite path through the course.
     pub delay: MetricStatsJson,
-    /// Blocking factor — number of downstream courses gated by this one.
+    /// Blocking: the number of courses that cannot be taken until this one is passed.
     pub blocking: MetricStatsJson,
     /// Chain length — longest incoming prerequisite chain including this course.
     pub chain_length: MetricStatsJson,
@@ -210,7 +233,7 @@ pub struct TermJson {
 // that callers inspect independently; replacing with a state enum would
 // force the caller to pattern-match for the same information.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct AnalysisResponse {
     /// Whether analysis completed successfully
     pub success: bool,
@@ -233,9 +256,10 @@ pub struct AnalysisResponse {
     /// Total population size — the unique plans that exist for this degree.
     ///
     /// When `is_full_population` is true, this equals `plans_analyzed`. When false, a fresh
-    /// run gives an upper-bound estimate from the requirement-choice product (the real
-    /// unique count after dedup may be lower); a stored run records no estimate, so it
-    /// gives `plans_analyzed`.
+    /// run gives an estimate from the requirement-choice product: normally an upper bound
+    /// (the unique count after dedup may be lower), but an undercount when a select pool
+    /// has more than 2,000 combinations, which count as 2,000. A stored run records no
+    /// estimate, so it gives `plans_analyzed`.
     pub population_size: usize,
     /// True when every unique plan was analyzed (no sampling, no truncation).
     /// Equivalent to `!was_truncated`; exposed so callers can frame results
@@ -245,8 +269,9 @@ pub struct AnalysisResponse {
     ///
     /// - `"exhaustive"` when every distinct plan was enumerated and analyzed
     ///   (`is_full_population=true`).
-    /// - `"random_uniform"` when `max_plans` capped the run; the reservoir
-    ///   sampler produces a uniform random sample of the underlying plans.
+    /// - `"random_uniform"` when the run is a sample: plans are drawn uniformly from the
+    ///   combinations of requirement choices, then any option of a `one_of` that leaves
+    ///   nearly unseen is topped up to a tenth of an equal share.
     ///
     /// Lets callers frame summary medians honestly — "median across 20
     /// uniformly-sampled plans from 95,760 possible" is different from
@@ -258,13 +283,24 @@ pub struct AnalysisResponse {
     pub seed_used: u64,
 
     /// Aggregate complexity statistics across all plans
-    pub complexity: Option<MetricStatsJson>,
+    pub complexity: Option<VariedStatsJson>,
     /// Aggregate longest delay statistics
-    pub longest_delay: Option<MetricStatsJson>,
+    pub longest_delay: Option<VariedStatsJson>,
     /// Aggregate total credits statistics
-    pub total_credits: Option<MetricStatsJson>,
+    pub total_credits: Option<VariedStatsJson>,
     /// Aggregate average chain length per plan (mean of per-course chain lengths)
     pub avg_chain_length: Option<MetricStatsJson>,
+    /// The delay factors of a plan's courses added up. `None` for a run stored before 0.9.
+    pub total_delay: Option<MetricStatsJson>,
+    /// Their blocking factors added up. `None` as `total_delay`.
+    pub total_blocking: Option<MetricStatsJson>,
+    /// The part of complexity that is blocking. `None` as `total_delay`.
+    pub blocking_share: Option<MetricStatsJson>,
+    /// The course that holds up the most others in the most plans. `None` as `total_delay`.
+    pub highest_blocking_course: Option<HighestBlockingCourse>,
+    /// What the degree's requirements ask for and leave open, read from the document and so
+    /// the same for any sample of its plans.
+    pub document_metrics: Option<DocumentMetrics>,
 
     /// Selected special plans
     pub selected_plans: Vec<PlanSummaryJson>,
@@ -304,8 +340,8 @@ pub struct AnalysisResponse {
     pub time_elapsed_ms: u64,
 
     /// Machine-readable companion to the truncation follow-up: the `max_plans`
-    /// value worth using next. `None` when the run already covered the full
-    /// population (nothing to widen). Equals the current cap when complexity is
+    /// value worth using next. `None` when a larger cap would not widen the run: it
+    /// covered the full population, or the clock stopped it first. Equals the current cap when complexity is
     /// CV-stable (widening won't change the conclusions) and the
     /// doubled-and-capped value otherwise — so agentic callers can adapt
     /// without parsing the follow-up prose.
@@ -361,6 +397,8 @@ pub struct AnalyzeOptions<'a> {
     pub analysis_timeout_seconds: Option<u64>,
     /// Report which terms this course was scheduled in across the plans.
     pub target_course: Option<&'a str>,
+    /// Options a pool needs for its credits to count as elective (default 5).
+    pub elective_min_options: Option<usize>,
 }
 
 /// Execute the `analyze_degree` tool on a degree's text.
@@ -374,11 +412,7 @@ pub fn execute(yaml_content: &str, opts: &AnalyzeOptions<'_>) -> AnalysisRespons
         opts.analysis_timeout_seconds,
         opts.target_course,
     ) {
-        Ok(artifacts) => build_response(
-            &AnalysisView::fresh(&artifacts),
-            opts.include_per_course_metrics,
-            opts.include_placeholder_metrics,
-        ),
+        Ok(artifacts) => build_response(&AnalysisView::fresh(&artifacts), opts),
         Err(e) => parse_error_response(&e),
     }
 }
@@ -405,7 +439,7 @@ pub(crate) fn build_artifacts(
     // Accept YAML or unified/ai-landscape JSON (auto-detected). Conversion
     // warnings are surfaced by validate_degree / convert_degree, not here.
     let (program, _conversion_warnings) =
-        parse_degree_auto(yaml_content).map_err(|e| format_parse_error(&e))?;
+        parse_degree_auto(yaml_content).map_err(|e| format_degree_parse_error(&e))?;
     let timeout_secs = analysis_timeout_seconds
         .unwrap_or(DEFAULT_ANALYSIS_TIMEOUT_SECS)
         .clamp(MIN_ANALYSIS_TIMEOUT_SECS, MAX_ANALYSIS_TIMEOUT_SECS);
@@ -414,7 +448,7 @@ pub(crate) fn build_artifacts(
         ignore_duplicates: true,
         sample_count: 3,
         sampling_strategy: SamplingStrategy::Shuffled,
-        include_courses: include_courses.map(<[String]>::to_vec).unwrap_or_default(),
+        include_courses: include_courses.map_or_default(<[String]>::to_vec),
         random_seed,
         time_limit: Some(Duration::from_secs(timeout_secs)),
         target_course,
@@ -425,42 +459,23 @@ pub(crate) fn build_artifacts(
 /// Build the parse-error escape hatch for the analyze response.
 fn parse_error_response(error: &str) -> AnalysisResponse {
     AnalysisResponse {
-        success: false,
         error: Some(error.to_string()),
-        degree_name: None,
-        institution: None,
-        total_courses: 0,
-        total_requirements: 0,
-        plans_analyzed: 0,
-        was_truncated: false,
-        population_size: 0,
-        is_full_population: false,
         sampling_method: "none",
-        seed_used: 0,
-        complexity: None,
-        longest_delay: None,
-        total_credits: None,
-        avg_chain_length: None,
-        selected_plans: vec![],
-        per_course_metrics: vec![],
-        target_course_stats: None,
         tool_followups: vec![ToolFollowup {
             tool: TOOL_VALIDATE_DEGREE,
             reason: "analyze_degree couldn't parse the YAML; validate_degree surfaces the parse error in a more structured form.".to_string(),
             suggested_args: serde_json::json!({}),
         }],
-        notes: vec![],
-        time_limit_reached: false,
-        time_elapsed_ms: 0,
-        recommended_max_plans: None,
+        ..AnalysisResponse::default()
     }
 }
 
 /// Free-form notes the analyze pass produced as side effects (duplicate
 /// calc-ready suppression, clock-truncation), and for a stored run which run it was.
-fn build_response_notes(view: &AnalysisView<'_>) -> Vec<String> {
+fn build_response_notes(view: &AnalysisView<'_>, included: &[String]) -> Vec<String> {
     let mut notes = Vec::new();
-    if let Run::Stored(run) = view.run {
+    notes.extend(view.program.undefined_includes(included));
+    if let Run::Stored { run, .. } = view.run {
         notes.push(format!(
             "Read from the stored `{}` run {} (analyzer {}); nothing was enumerated. \
              fresh=true enumerates the degree afresh instead.",
@@ -484,17 +499,10 @@ fn build_response_notes(view: &AnalysisView<'_>) -> Vec<String> {
     notes
 }
 
-/// The `analyze_degree` response for an analysis, fresh or stored, serialized.
-pub(crate) fn view_json(
-    view: &AnalysisView<'_>,
-    include_per_course_metrics: bool,
-    include_placeholder_metrics: bool,
-) -> String {
-    crate::core::json::to_json_pretty(&build_response(
-        view,
-        include_per_course_metrics,
-        include_placeholder_metrics,
-    ))
+/// The `analyze_degree` response for an analysis, fresh or stored, serialized. Of `opts` it
+/// reads what the response holds; the settings of a run are the view's own.
+pub(crate) fn view_json(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> String {
+    crate::core::json::to_json_pretty(&build_response(view, opts))
 }
 
 /// One selected plan as the response lists it, with its non-empty terms.
@@ -507,6 +515,7 @@ fn plan_summary_json(
         terms: plan.score.terms_required,
         complexity: plan.score.total_complexity,
         longest_delay: plan.score.longest_delay,
+        parts: plan.score.parts.as_ref().map(ComplexityParts::report),
         critical_path: plan.score.longest_delay_chain.clone(),
         credits: plan.variant.total_credits,
         course_count: plan.variant.courses.len(),
@@ -525,11 +534,7 @@ fn plan_summary_json(
 }
 
 /// Build the analysis response from an analysis, fresh or stored.
-fn build_response(
-    view: &AnalysisView<'_>,
-    include_per_course_metrics: bool,
-    include_placeholder_metrics: bool,
-) -> AnalysisResponse {
+fn build_response(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> AnalysisResponse {
     let degree_stats = view.stats.degree_stats();
 
     let selected_plans: Vec<PlanSummaryJson> = view
@@ -543,7 +548,12 @@ fn build_response(
     let is_full_population = view.is_full_population();
     let was_truncated = !is_full_population;
     let population_size = view.population_size();
-    let complexity_stats = metric_stats_json(&degree_stats.total_complexity);
+    let parts = degree_stats.parts.as_ref();
+    let varied = |stats: &MetricStats| VariedStatsJson {
+        stats: metric_stats_json(stats),
+        cv: stats.cv(degree_stats.plan_count),
+    };
+    let complexity_stats = varied(&degree_stats.total_complexity);
     let tool_followups = build_analysis_followups(
         view,
         &selected_plans,
@@ -551,8 +561,8 @@ fn build_response(
         was_truncated,
         is_full_population,
     );
-    let per_course_metrics = if include_per_course_metrics {
-        build_per_course_metrics(view, include_placeholder_metrics)
+    let per_course_metrics = if opts.include_per_course_metrics {
+        build_per_course_metrics(view, opts.include_placeholder_metrics)
     } else {
         Vec::new()
     };
@@ -562,7 +572,7 @@ fn build_response(
     } else {
         "random_uniform"
     };
-    let notes = build_response_notes(view);
+    let notes = build_response_notes(view, opts.include_courses.unwrap_or_default());
 
     AnalysisResponse {
         success: true,
@@ -582,9 +592,19 @@ fn build_response(
             .fresh_run()
             .and_then(|fresh| recommend_max_plans(fresh, Some(&complexity_stats), was_truncated)),
         complexity: Some(complexity_stats),
-        longest_delay: Some(metric_stats_json(&degree_stats.longest_delay)),
-        total_credits: Some(metric_stats_json(&degree_stats.total_credits)),
+        longest_delay: Some(varied(&degree_stats.longest_delay)),
+        total_credits: Some(varied(&degree_stats.total_credits)),
         avg_chain_length: Some(metric_stats_json(&degree_stats.avg_chain_length)),
+        total_delay: parts.map(|parts| metric_stats_json(&parts.total_delay)),
+        total_blocking: parts.map(|parts| metric_stats_json(&parts.total_blocking)),
+        blocking_share: parts
+            .and_then(|parts| parts.blocking_share.as_ref().map(metric_stats_json)),
+        highest_blocking_course: parts.and_then(|parts| parts.highest_blocking_course.clone()),
+        document_metrics: Some(DocumentMetrics::of(
+            view.program,
+            opts.elective_min_options
+                .unwrap_or(DEFAULT_ELECTIVE_MIN_OPTIONS),
+        )),
         selected_plans,
         per_course_metrics,
         target_course_stats: view.target_course_stats().cloned(),
@@ -608,13 +628,16 @@ fn build_per_course_metrics(
     view: &AnalysisView<'_>,
     include_placeholders: bool,
 ) -> Vec<CourseMetricsJson> {
+    // A catalog course is never a placeholder, though `ELEC2200` and `CS70` are named like one.
+    let is_placeholder =
+        |id: &str| !view.program.courses.contains_key(id) && is_placeholder_course(id);
     // Already sorted: see `ReportStats::course_ids`.
     view.stats
         .course_ids()
         .into_iter()
-        .filter(|id| include_placeholders || !is_placeholder_course(id))
+        .filter(|id| include_placeholders || !is_placeholder(id))
         .filter_map(|id| {
-            let placeholder = is_placeholder_course(&id);
+            let placeholder = is_placeholder(&id);
             view.stats.course_stats(&id).map(|s| CourseMetricsJson {
                 course_id: id,
                 plan_count: s.plan_count,
@@ -635,14 +658,6 @@ fn build_per_course_metrics(
 /// tighten when callers report still seeing meaningful shifts above it.
 const STABLE_CV_THRESHOLD: f64 = 0.10;
 
-/// Coefficient of variation of the complexity distribution, when computable
-/// (`std_dev / |mean|`). `None` when there are no stats or the mean is ~0.
-fn complexity_cv(complexity: Option<&MetricStatsJson>) -> Option<f64> {
-    complexity
-        .filter(|s| s.mean.abs() > f64::EPSILON)
-        .map(|s| s.std_dev / s.mean.abs())
-}
-
 /// The next `max_plans` worth trying to widen a truncated sample: double the
 /// current cap, capped at the population estimate so we never recommend more
 /// plans than exist. `saturating_mul` guards usize overflow; `.max(+1)` covers
@@ -655,44 +670,96 @@ fn next_max_plans(artifacts: &DegreeAnalysis) -> usize {
     doubled.min(artifacts.stats.total_possible.max(artifacts.max_plans()))
 }
 
+/// Whether raising `max_plans` would analyze more plans. Not when the clock stopped the run
+/// before the cap did, nor when the cap already covers every combination the generator
+/// lists, and the run is a sample only because a pool was too large to list whole.
+const fn a_larger_cap_adds_plans(artifacts: &DegreeAnalysis) -> bool {
+    !artifacts.time_limit_reached && artifacts.stats.total_possible > artifacts.max_plans()
+}
+
+/// The follow-up for a run the clock stopped: more time, since a larger cap would stop at
+/// the same moment. No arguments to rerun with when the plans it did see already agree, or
+/// when it had the longest time a run may take.
+fn time_limit_followup(artifacts: &DegreeAnalysis, cv: Option<f64>) -> ToolFollowup {
+    let plans = artifacts.plans_processed;
+    let seconds = (artifacts.time_elapsed_ms / 1000).max(MIN_ANALYSIS_TIMEOUT_SECS);
+    let (advice, suggested_args) = match cv {
+        Some(cv) if cv < STABLE_CV_THRESHOLD => (
+            format!(
+                "Complexity is stable (CV={cv:.2}), so more time is unlikely to change the \
+                 conclusions."
+            ),
+            serde_json::json!({}),
+        ),
+        _ if seconds >= MAX_ANALYSIS_TIMEOUT_SECS => (
+            "That is the longest a run may take: report the figures as a sample.".to_string(),
+            serde_json::json!({}),
+        ),
+        _ => (
+            "Rerun with more time to widen the sample; a larger max_plans would stop at the \
+             same point."
+                .to_string(),
+            serde_json::json!({
+                "analysis_timeout_seconds": (seconds * 2).min(MAX_ANALYSIS_TIMEOUT_SECS),
+            }),
+        ),
+    };
+    ToolFollowup {
+        tool: TOOL_ANALYZE_DEGREE,
+        reason: format!(
+            "analysis_timeout_seconds stopped the run after {plans} plans in {seconds} s. {advice}"
+        ),
+        suggested_args,
+    }
+}
+
 /// Machine-readable `max_plans` recommendation, mirroring the truncation
-/// follow-up's logic: `None` for a full-population run (nothing to widen); the
+/// follow-up's logic: `None` for a run a larger cap would not widen; the
 /// current cap when complexity is CV-stable (widening won't move the
 /// conclusions); otherwise the doubled-and-capped `next_max_plans`.
 fn recommend_max_plans(
     artifacts: &DegreeAnalysis,
-    complexity: Option<&MetricStatsJson>,
+    complexity: Option<&VariedStatsJson>,
     was_truncated: bool,
 ) -> Option<usize> {
-    if !was_truncated {
+    if !was_truncated || !a_larger_cap_adds_plans(artifacts) {
         return None;
     }
-    match complexity_cv(complexity) {
+    match complexity.and_then(|stats| stats.cv) {
         Some(cv) if cv < STABLE_CV_THRESHOLD => Some(artifacts.max_plans()),
         _ => Some(next_max_plans(artifacts)),
     }
 }
 
-/// Build follow-up suggestions for an analyze response. Triggered on three
-/// signals: truncated sample (rerun with higher cap when variance is still
-/// material), tiny full population (cheap to audit deeply), or long critical
-/// path on the shortest plan (re-audit with a stricter chain threshold).
+/// Build follow-up suggestions for an analyze response. Triggered on four signals: a run the
+/// clock stopped (rerun with more time), one the cap stopped (rerun with a higher cap when
+/// variance is still material), tiny full population (cheap to audit deeply), or long
+/// critical path on the shortest plan (re-audit with a stricter chain threshold).
 fn build_analysis_followups(
     view: &AnalysisView<'_>,
     selected_plans: &[PlanSummaryJson],
-    complexity: Option<&MetricStatsJson>,
+    complexity: Option<&VariedStatsJson>,
     was_truncated: bool,
     is_full_population: bool,
 ) -> Vec<ToolFollowup> {
     let mut followups = Vec::new();
     let plans_analyzed = view.plans_analyzed();
 
+    if let Some(run) = view.fresh_run().filter(|run| run.time_limit_reached) {
+        followups.push(time_limit_followup(
+            run,
+            complexity.and_then(|stats| stats.cv),
+        ));
+        return finalize_followups(followups, selected_plans);
+    }
+
     // Widening a truncated sample means enumerating again, so only a fresh run suggests it.
-    if let (true, Some(artifacts)) = (was_truncated, view.fresh_run()) {
+    let widenable = view.fresh_run().filter(|run| a_larger_cap_adds_plans(run));
+    if let (true, Some(artifacts)) = (was_truncated, widenable) {
         // Coefficient of variation lets us decide whether bumping the cap
         // is worth the budget. A small CV (<10 %) means the medians have
         // stabilised — rerunning at 2× burns context for marginal change.
-        let cv = complexity_cv(complexity);
+        let cv = complexity.and_then(|stats| stats.cv);
 
         if let Some(cv) = cv {
             if cv < STABLE_CV_THRESHOLD {
@@ -750,10 +817,10 @@ fn finalize_followups(
             followups.push(ToolFollowup {
                 tool: TOOL_AUDIT_DEGREE,
                 reason: format!(
-                    "Shortest path's critical chain is {} courses long; rerunning audit_degree with a stricter chain_threshold surfaces every chain at that depth.",
+                    "Shortest path's critical chain is {} courses long; audit_degree with this chain_threshold lists every course with a chain at least as long.",
                     shortest.critical_path.len(),
                 ),
-                suggested_args: serde_json::json!({ "chain_threshold": 4 }),
+                suggested_args: serde_json::json!({ "chain_threshold": shortest.critical_path.len() }),
             });
         }
     }
@@ -770,10 +837,6 @@ pub fn execute_json(yaml_content: &str, opts: &AnalyzeOptions<'_>) -> String {
 // ============================================================================
 // Helpers
 // ============================================================================
-
-fn format_parse_error(e: &DegreeParseError) -> String {
-    crate::mcp::tools::shared::format_degree_parse_error(e)
-}
 
 pub(super) const fn metric_stats_json(s: &MetricStats) -> MetricStatsJson {
     MetricStatsJson {
@@ -822,6 +885,24 @@ courses:
     credits: 4
     prerequisites_raw: "CS101"
 "#;
+
+    #[test]
+    fn an_included_course_that_is_not_defined_is_in_the_notes() {
+        let text = "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+         requirements:\n  core: {type: all, category: major, courses: [CS2]}\ncourses:\n  \
+         CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+         CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+        let notes = |course: &str| {
+            let include = [course.to_string()];
+            let opts = AnalyzeOptions {
+                include_courses: Some(&include),
+                ..AnalyzeOptions::default()
+            };
+            execute(text, &opts).notes.join(" ")
+        };
+        assert!(notes("NOPE1").contains("in the document: NOPE1."));
+        assert!(!notes("CS1").contains("not defined"));
+    }
 
     #[test]
     fn test_analyze_valid_degree() {
@@ -1692,5 +1773,79 @@ courses:
                 i + 1
             );
         }
+    }
+
+    /// Two picks from one pool of 12 courses: 144 combinations.
+    fn sampled_run(max_plans: usize) -> DegreeAnalysis {
+        use std::fmt::Write as _;
+        let mut courses = String::new();
+        for n in 100..112 {
+            writeln!(
+                courses,
+                "  CS{n}: {{title: T, prefix: CS, number: \"{n}\", credits: 3}}"
+            )
+            .unwrap();
+        }
+        let pick = "type: select, category: major, count: 1, from: {include: [\"CS:100+\"]}";
+        build_artifacts(
+            &format!(
+                "degree: {{id: t, institution: T, name: T, total_credits: 6}}\nrequirements:\n  \
+                 one: {{name: One, {pick}}}\n  two: {{name: Two, {pick}}}\ncourses:\n{courses}"
+            ),
+            Some(max_plans),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("analyzes")
+    }
+
+    #[test]
+    fn a_run_the_clock_stopped_is_told_to_take_longer_not_to_raise_the_cap() {
+        let varied = |cv: f64| VariedStatsJson {
+            stats: MetricStatsJson::default(),
+            cv: Some(cv),
+        };
+        let (unstable, stable) = (varied(0.5), varied(0.01));
+        let mut run = sampled_run(500);
+        run.time_limit_reached = true;
+        // Below the cap, and above it: the clock came first either way.
+        for (elapsed_ms, total_possible, stats, want) in [
+            (30_400, 144, &unstable, Some(60)),
+            (30_400, 90_000, &unstable, Some(60)),
+            (400, 144, &unstable, Some(2)),
+            (400_000, 144, &unstable, Some(MAX_ANALYSIS_TIMEOUT_SECS)),
+            // Nothing to gain, and nothing left to give.
+            (30_400, 144, &stable, None),
+            (600_100, 144, &unstable, None),
+        ] {
+            run.time_elapsed_ms = elapsed_ms;
+            run.stats.total_possible = total_possible;
+            assert_eq!(recommend_max_plans(&run, Some(stats), true), None);
+            let followups =
+                build_analysis_followups(&AnalysisView::fresh(&run), &[], Some(stats), true, false);
+            assert_eq!(followups.len(), 1, "{followups:?}");
+            let (reason, args) = (&followups[0].reason, &followups[0].suggested_args);
+            assert!(reason.contains("analysis_timeout_seconds"), "{reason}");
+            assert!(args.get("max_plans").is_none(), "{args}");
+            assert_eq!(args["analysis_timeout_seconds"].as_u64(), want, "{reason}");
+        }
+
+        // One the cap stopped is still told to raise it.
+        let mut capped = sampled_run(20);
+        capped.stats.total_possible = 90_000;
+        assert_eq!(
+            recommend_max_plans(&capped, Some(&unstable), true),
+            Some(40)
+        );
+        let followups = build_analysis_followups(
+            &AnalysisView::fresh(&capped),
+            &[],
+            Some(&unstable),
+            true,
+            false,
+        );
+        assert_eq!(followups[0].suggested_args["max_plans"], 40);
     }
 }

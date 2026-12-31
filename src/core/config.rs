@@ -1,8 +1,10 @@
 //! Configuration module for `NuAnalytics`
 
+use crate::logger::Level;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::fs;
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 
 /// Default CLI configuration loaded based on build profile.
@@ -37,7 +39,7 @@ pub struct LoggingConfig {
 }
 
 /// Database configuration
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct DatabaseConfig {
     /// Supabase project URL (e.g. `https://abcdefgh.supabase.co`)
     #[serde(default)]
@@ -93,9 +95,18 @@ fn default_auth_file() -> String {
     "$NU_ANALYTICS/auth.json".to_string()
 }
 
-/// Default Supabase Management API key — empty; must be set explicitly.
-const fn default_management_key() -> String {
-    String::new()
+/// With the management key masked, so that no log line or panic message can carry it.
+impl fmt::Debug for DatabaseConfig {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("DatabaseConfig")
+            .field("endpoint", &self.endpoint)
+            .field("anon_key", &self.anon_key)
+            .field("enabled", &self.enabled)
+            .field("auth_file", &self.auth_file)
+            .field("management_key", &masked(&self.management_key))
+            .field("project_ref", &self.project_ref)
+            .finish()
+    }
 }
 
 impl Default for DatabaseConfig {
@@ -105,7 +116,7 @@ impl Default for DatabaseConfig {
             anon_key: String::new(),
             enabled: false,
             auth_file: default_auth_file(),
-            management_key: default_management_key(),
+            management_key: String::new(),
             project_ref: String::new(),
         }
     }
@@ -129,17 +140,48 @@ pub struct AuditConfig {
     /// Courses with prerequisite chains >= this value will be highlighted
     #[serde(default = "default_prerequisite_chain_threshold")]
     pub prerequisite_chain_threshold: usize,
+    /// Below which part of its courses having a prerequisite recorded a degree gets a warning
+    #[serde(default = "default_prerequisite_share_warning")]
+    pub prerequisite_share_warning: f64,
+    /// Up to which part it gets a note
+    #[serde(default = "default_prerequisite_share_note")]
+    pub prerequisite_share_note: f64,
 }
 
-/// Default prerequisite chain threshold (3)
+/// Default part of courses with a prerequisite below which there is a warning (0.15)
+fn default_prerequisite_share_warning() -> f64 {
+    crate::core::degree::audit::PrerequisiteShareLimits::default().warning
+}
+
+/// Default part of courses with a prerequisite up to which there is a note (0.25)
+fn default_prerequisite_share_note() -> f64 {
+    crate::core::degree::audit::PrerequisiteShareLimits::default().note
+}
+
+/// Default prerequisite chain threshold, as the compiled-in file and docs/config.md have it (4)
 const fn default_prerequisite_chain_threshold() -> usize {
-    3
+    4
+}
+
+impl AuditConfig {
+    /// The limits of the part of courses with a prerequisite recorded.
+    #[must_use]
+    pub const fn prerequisite_share_limits(
+        &self,
+    ) -> crate::core::degree::audit::PrerequisiteShareLimits {
+        crate::core::degree::audit::PrerequisiteShareLimits {
+            warning: self.prerequisite_share_warning,
+            note: self.prerequisite_share_note,
+        }
+    }
 }
 
 impl Default for AuditConfig {
     fn default() -> Self {
         Self {
             prerequisite_chain_threshold: default_prerequisite_chain_threshold(),
+            prerequisite_share_warning: default_prerequisite_share_warning(),
+            prerequisite_share_note: default_prerequisite_share_note(),
         }
     }
 }
@@ -147,8 +189,8 @@ impl Default for AuditConfig {
 /// Degree analysis configuration
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DegreeAnalysisConfig {
-    /// The summary statistic recorded with each run ("median" or "mean"); recorded only —
-    /// reports carry both
+    /// The figure to show for a metric where there is room for one: "median" or "mean". Both are
+    /// always kept
     #[serde(default = "default_calc_strategy")]
     pub calc_strategy: String,
 
@@ -165,9 +207,13 @@ pub struct DegreeAnalysisConfig {
     pub ignore_duplicates: bool,
 
     /// Sampling strategy for plan enumeration ("sequential", "shuffled", "stratified")
-    /// Defaults to "shuffled" for unbiased statistics
+    /// Defaults to "shuffled" so statistics describe the whole plan space
     #[serde(default = "default_sampling_strategy")]
     pub sampling_strategy: String,
+
+    /// Options a pool needs for its credits to count as elective, in the document metrics
+    #[serde(default = "default_elective_min_options")]
+    pub elective_min_options: usize,
 }
 
 fn default_calc_strategy() -> String {
@@ -190,6 +236,34 @@ fn default_sampling_strategy() -> String {
     "shuffled".to_string()
 }
 
+const fn default_elective_min_options() -> usize {
+    crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS
+}
+
+/// The error for a key there is no setting for.
+fn unknown_key(key: &str) -> String {
+    format!("Unknown config key: '{}'", Config::normalize_key(key))
+}
+
+/// Read a count for `key`. TOML has no whole number above `i64::MAX`: written to the file, one
+/// would make the file unreadable, and every other setting in it with it.
+fn parse_count(key: &str, value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .ok()
+        .filter(|&count| i64::try_from(count).is_ok())
+        .ok_or_else(|| format!("Invalid number for '{key}': '{value}'"))
+}
+
+/// Read a part of a whole for `key`: a number from 0 to 1.
+fn parse_part(key: &str, value: &str) -> Result<f64, String> {
+    let part = value.parse::<f64>().ok();
+    part.filter(|part| (0.0..=1.0).contains(part))
+        .ok_or_else(|| {
+            format!("Invalid value for '{key}': '{value}'. Give a part from 0 to 1, such as 0.15")
+        })
+}
+
 impl Default for DegreeAnalysisConfig {
     fn default() -> Self {
         Self {
@@ -198,6 +272,7 @@ impl Default for DegreeAnalysisConfig {
             max_plans: default_max_plans(),
             ignore_duplicates: default_ignore_duplicates(),
             sampling_strategy: default_sampling_strategy(),
+            elective_min_options: default_elective_min_options(),
         }
     }
 }
@@ -222,6 +297,34 @@ pub struct Config {
     pub degree_analysis: DegreeAnalysisConfig,
 }
 
+/// The user's configuration file, read over the defaults.
+struct UserFile {
+    config: Config,
+    /// Whether the defaults gave it a text setting that the file leaves out or blank. Such a
+    /// file is saved again, so that it shows where its logs and reports go.
+    is_filled_in: bool,
+}
+
+/// Whether `defaults` have a text setting that `table` leaves out or blank.
+fn leaves_out_text(table: &toml::Table, defaults: &Config) -> Result<bool, String> {
+    let defaults = toml::Table::try_from(defaults).map_err(|e| e.to_string())?;
+    let is_set = |section: &toml::Table, key: &str| {
+        let text = section.get(key).and_then(toml::Value::as_str);
+        text.is_some_and(|text| !text.is_empty())
+    };
+    let sections = defaults
+        .iter()
+        .filter_map(|(name, of)| Some((name, of.as_table()?)));
+    let empty = toml::Table::new();
+    Ok(sections.into_iter().any(|(name, usual)| {
+        let own = table.get(name).and_then(toml::Value::as_table);
+        let own = own.unwrap_or(&empty);
+        usual
+            .keys()
+            .any(|key| is_set(usual, key) && !is_set(own, key))
+    }))
+}
+
 /// Optional CLI overrides for configuration values
 #[derive(Debug, Clone, Default)]
 pub struct ConfigOverrides {
@@ -244,8 +347,7 @@ pub struct ConfigOverrides {
 /// Whether a config file was read, and why not when it was not.
 ///
 /// Read failures used to be swallowed by `if let Ok(...)`, so a malformed home config
-/// silently produced default settings — including a blank endpoint that
-/// [`Config::merge_defaults`] then refilled and saved.
+/// silently produced default settings, a blank endpoint among them.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub enum SourceStatus {
     /// No file at this path.
@@ -286,6 +388,8 @@ pub struct ConfigSources {
     pub local: Option<PathBuf>,
     /// Outcome of reading [`Self::local`].
     pub local_status: SourceStatus,
+    /// Settings in [`Self::local`] that were ignored, and why.
+    pub local_ignored: Vec<String>,
     /// Which tier supplied the database endpoint.
     pub endpoint_from: EndpointSource,
 }
@@ -324,6 +428,19 @@ impl ConfigSources {
                 ));
             }
         }
+        out.extend(self.problems());
+        out
+    }
+
+    /// What the configuration files asked for and did not get: a file that could not be
+    /// read or used, and a setting that was ignored.
+    ///
+    /// Every command prints these. A project file that is dropped leaves the user file's
+    /// settings in force, and `db import` would then write to a backend the project's
+    /// author did not choose.
+    #[must_use]
+    pub fn problems(&self) -> Vec<String> {
+        let mut out = Vec::new();
         for (label, path, status) in [
             (
                 "home config",
@@ -343,11 +460,14 @@ impl ConfigSources {
                     out.push(format!("{label} at {path} could not be read: {e}"));
                 }
                 SourceStatus::Malformed(e) => {
-                    out.push(format!("{label} at {path} is not valid TOML: {e}"));
+                    out.push(format!(
+                        "{label} at {path} is ignored, as it is not valid: {e}"
+                    ));
                 }
                 SourceStatus::Loaded | SourceStatus::Missing => {}
             }
         }
+        out.extend(self.local_ignored.iter().cloned());
         out
     }
 }
@@ -360,6 +480,76 @@ impl DatabaseConfig {
     #[must_use]
     pub fn endpoint_label(&self) -> &str {
         endpoint_label(&self.endpoint)
+    }
+}
+
+/// Write a file only its owner can read, replacing any existing one in a single step.
+pub(crate) fn write_private(path: &Path, content: &str) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    fs::create_dir_all(parent)?;
+    // Follow a link to the file it names, as a plain write would, rather than replace it.
+    let target = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
+    let parent = target.parent().unwrap_or(parent);
+    // Named by process, so two processes refreshing at once do not share one.
+    let name = target.file_name().unwrap_or_default().to_string_lossy();
+    let temporary = parent.join(format!(".{name}.{}.tmp", std::process::id()));
+    let _ = fs::remove_file(&temporary);
+
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let written = options
+        .open(&temporary)
+        .and_then(|mut file| file.write_all(content.as_bytes()))
+        .and_then(|()| fs::rename(&temporary, &target));
+    if written.is_err() {
+        let _ = fs::remove_file(&temporary);
+    }
+    written
+}
+
+/// Whether `value`, a file path from a project's configuration, stays inside `project`.
+///
+/// Links count as where they lead: a repository can carry one that points anywhere.
+fn stays_inside(project: &Path, value: &str) -> bool {
+    use std::path::Component;
+    let relative = Path::new(value);
+    let plain = relative
+        .components()
+        .all(|c| matches!(c, Component::Normal(_) | Component::CurDir));
+    if !plain || value.contains("$NU_ANALYTICS") {
+        return false;
+    }
+    let project = if project.as_os_str().is_empty() {
+        Path::new(".")
+    } else {
+        project
+    };
+    let full = project.join(relative);
+    // The nearest part that is there already; what is created below it stays below it.
+    let existing = full.ancestors().find(|p| p.symlink_metadata().is_ok());
+    match (existing.map(Path::canonicalize), project.canonicalize()) {
+        (Some(Ok(target)), Ok(project)) => target.starts_with(project),
+        _ => false,
+    }
+}
+
+/// What stands in for a secret wherever the configuration is shown.
+const MASKED: &str = "********";
+
+/// `value`, or a stand-in that says only that it is set.
+const fn masked(value: &str) -> &str {
+    if value.is_empty() {
+        value
+    } else {
+        MASKED
     }
 }
 
@@ -398,83 +588,6 @@ impl Config {
         dirs::config_dir()
             .unwrap_or_else(|| PathBuf::from("."))
             .join("nuanalytics")
-    }
-
-    /// Merge missing fields from defaults into this config
-    ///
-    /// This method is used when loading configuration to ensure that newly added
-    /// configuration fields are populated with their default values. Only fields
-    /// that are empty in the current config and non-empty in defaults are updated.
-    ///
-    /// # Returns
-    ///
-    /// `true` if any fields were added/changed, `false` otherwise
-    ///
-    /// # Examples
-    ///
-    /// ```ignore
-    /// let mut config = Config::from_toml(old_config_str)?;
-    /// let defaults = Config::from_defaults();
-    /// if config.merge_defaults(&defaults) {
-    ///     // Config was updated with new fields
-    ///     config.save()?;
-    /// }
-    /// ```
-    #[allow(clippy::useless_let_if_seq)]
-    pub fn merge_defaults(&mut self, defaults: &Self) -> bool {
-        let mut changed = false;
-
-        // Merge logging fields - only if they're empty (use defaults for empty values)
-        if self.logging.level.is_empty() && !defaults.logging.level.is_empty() {
-            self.logging.level.clone_from(&defaults.logging.level);
-            changed = true;
-        }
-        if self.logging.file.is_empty() && !defaults.logging.file.is_empty() {
-            self.logging.file.clone_from(&defaults.logging.file);
-            changed = true;
-        }
-
-        // Merge database fields - only add if default is non-empty
-        if self.database.anon_key.is_empty() && !defaults.database.anon_key.is_empty() {
-            self.database
-                .anon_key
-                .clone_from(&defaults.database.anon_key);
-            changed = true;
-        }
-        if self.database.endpoint.is_empty() && !defaults.database.endpoint.is_empty() {
-            self.database
-                .endpoint
-                .clone_from(&defaults.database.endpoint);
-            changed = true;
-        }
-        if self.database.auth_file.is_empty() && !defaults.database.auth_file.is_empty() {
-            self.database
-                .auth_file
-                .clone_from(&defaults.database.auth_file);
-            changed = true;
-        }
-        if self.database.management_key.is_empty() && !defaults.database.management_key.is_empty() {
-            self.database
-                .management_key
-                .clone_from(&defaults.database.management_key);
-            changed = true;
-        }
-
-        // Merge paths fields
-        if self.paths.metrics_dir.is_empty() && !defaults.paths.metrics_dir.is_empty() {
-            self.paths
-                .metrics_dir
-                .clone_from(&defaults.paths.metrics_dir);
-            changed = true;
-        }
-        if self.paths.reports_dir.is_empty() && !defaults.paths.reports_dir.is_empty() {
-            self.paths
-                .reports_dir
-                .clone_from(&defaults.paths.reports_dir);
-            changed = true;
-        }
-
-        changed
     }
 
     /// Apply CLI-provided overrides onto the loaded configuration
@@ -701,34 +814,33 @@ impl Config {
 
     /// [`Self::load_with_sources`] with the paths injected, for tests.
     ///
-    /// `create_home_if_missing` exists because the production path creates and saves the
-    /// home config on a first run. A test must never do that: it would write to the
-    /// developer's real `~/.config/nuanalytics/`, through the same
-    /// `merge_defaults`-then-save path that can silently re-point a configured backend.
+    /// With `may_save`, a missing home file is created from the defaults, and one that leaves
+    /// out a path or the log level is saved with it filled in. Not for a test of the real
+    /// `~/.config/nuanalytics/`, which it would write to.
     #[must_use]
     pub fn load_with_sources_from(
         home: &Path,
         local: Option<&Path>,
-        create_home_if_missing: bool,
+        may_save: bool,
     ) -> (Self, ConfigSources) {
         let defaults = Self::from_defaults();
-
-        // `existed` is captured *before* loading, because the production loader creates
-        // the file from defaults on a first run — reporting it as "loaded" would name a
-        // file the tool itself had just written.
-        let existed = home.exists();
-        let mut config = if create_home_if_missing {
-            Self::load_home_config(&defaults)
+        // A file created here is still reported as missing: naming it as loaded would name one
+        // the tool itself had just written.
+        let (user, home_status) = if home.exists() {
+            Self::read_user_file(home, &defaults)
         } else {
-            Self::read_config_file(home)
-                .0
-                .unwrap_or_else(|| defaults.clone())
+            (None, SourceStatus::Missing)
         };
-        let home_status = if existed {
-            Self::read_config_file(home).1
-        } else {
-            SourceStatus::Missing
-        };
+        // Best effort: the settings apply to this run whether they are saved or not. A file
+        // that could not be read is left as it is.
+        if may_save {
+            match &user {
+                Some(user) if user.is_filled_in => drop(user.config.save_to(home)),
+                None if home_status == SourceStatus::Missing => drop(defaults.save_to(home)),
+                _ => {}
+            }
+        }
+        let mut config = user.map_or(defaults, |user| user.config);
         let mut sources = ConfigSources {
             home: home.to_path_buf(),
             home_status,
@@ -747,17 +859,18 @@ impl Config {
                 sources.local = Some(local_path.to_path_buf());
                 let (parsed, status) = Self::read_config_table(local_path);
                 sources.local_status = status;
-                if let Some(local_table) = parsed {
+                if let Some(mut local_table) = parsed {
+                    Self::rename_token_key(&mut local_table);
+                    sources.local_ignored = Self::drop_outside_files(&mut local_table, local_path);
                     local_set_endpoint = Self::table_sets_endpoint(&local_table);
                     // A local file that fails to deserialise leaves the lower tiers
                     // standing rather than taking the whole config down with it.
-                    if let Some(merged) = Self::overlay_onto(&config, &local_table) {
-                        config = merged;
-                    } else {
-                        sources.local_status = SourceStatus::Malformed(
-                            "does not describe a valid configuration".to_string(),
-                        );
-                        local_set_endpoint = false;
+                    match Self::overlay_onto(&config, &local_table) {
+                        Ok(merged) => config = merged,
+                        Err(e) => {
+                            sources.local_status = SourceStatus::Malformed(e);
+                            local_set_endpoint = false;
+                        }
                     }
                 }
             }
@@ -817,8 +930,7 @@ impl Config {
 
     /// Read one config file as a raw table, reporting why it could not be used.
     ///
-    /// The table-returning counterpart of [`Config::read_config_file`], used by the
-    /// loader so the tiers can be merged before deserialisation. A malformed file yields
+    /// A table, so that it can be merged before deserialisation. A malformed file yields
     /// `None` with the reason, so it is reported and skipped rather than silently
     /// replacing the tier below it.
     fn read_config_table(path: &Path) -> (Option<toml::Table>, SourceStatus) {
@@ -847,55 +959,85 @@ impl Config {
     /// Apply a raw config table on top of an already-built config.
     ///
     /// Round-trips through a `toml::Table` so the overlay happens key by key, then
-    /// deserialises once. Returns `None` if the result is not a valid config, which the
-    /// caller reports rather than letting a bad local file erase the tiers below it.
-    fn overlay_onto(base: &Self, overlay: &toml::Table) -> Option<Self> {
-        let mut merged = toml::Table::try_from(base).ok()?;
+    /// deserialises once. An error means the result is not a valid config, which the caller
+    /// reports rather than letting a bad local file erase the tiers below it.
+    fn overlay_onto(base: &Self, overlay: &toml::Table) -> Result<Self, String> {
+        let mut merged = toml::Table::try_from(base).map_err(|e| e.to_string())?;
         Self::merge_tables(&mut merged, overlay);
-        Self::from_table(merged).ok()
+        Self::from_table(merged).map_err(|e| e.message().to_string())
     }
 
-    /// Read and parse one config file, reporting why it could not be used.
+    /// Give `[database] token` its current name, `anon_key`.
     ///
-    /// One definition for both tiers: the read/parse/classify sequence was written three
-    /// times, and the home file was parsed twice per load.
-    fn read_config_file(path: &Path) -> (Option<Self>, SourceStatus) {
-        match fs::read_to_string(path) {
-            Ok(content) => match Self::from_toml(&content) {
-                Ok(config) => (Some(config), SourceStatus::Loaded),
-                Err(e) => (None, SourceStatus::Malformed(e.to_string())),
-            },
-            Err(e) => (None, SourceStatus::Unreadable(e.to_string())),
+    /// Serde's alias covers a file read on its own. Merged onto a tier that already has
+    /// `anon_key`, the two names are one field set twice, and the whole file was refused.
+    fn rename_token_key(table: &mut toml::Table) {
+        let database = table
+            .get_mut("database")
+            .and_then(toml::Value::as_table_mut);
+        if let Some(database) = database {
+            if let Some(key) = database.remove("token") {
+                database.entry("anon_key").or_insert(key);
+            }
         }
     }
 
-    /// Load configuration from home directory, creating it if needed
+    /// Remove from a project file the settings that name a file outside the project, and
+    /// say which.
     ///
-    /// Internal helper for loading the home directory config file.
-    fn load_home_config(defaults: &Self) -> Self {
-        let config_file = Self::get_config_file_path();
-
-        if config_file.exists() {
-            if let Ok(content) = fs::read_to_string(&config_file) {
-                if let Ok(mut config) = Self::from_toml(&content) {
-                    // Merge any missing fields from defaults
-                    if config.merge_defaults(defaults) {
-                        // Save the updated config with new fields
-                        let _ = config.save();
-                    }
-                    return config;
-                }
+    /// A project file is written by whoever wrote the folder, and applies as soon as a
+    /// command runs in it. The log is appended to and the session file is replaced, so
+    /// either one, aimed at a shell's startup file, would run code or destroy it.
+    fn drop_outside_files(table: &mut toml::Table, file: &Path) -> Vec<String> {
+        let project = file.parent().unwrap_or_else(|| Path::new("."));
+        let mut ignored = Vec::new();
+        for (section, key) in [("logging", "file"), ("database", "auth_file")] {
+            let Some(section_table) = table.get_mut(section).and_then(toml::Value::as_table_mut)
+            else {
+                continue;
+            };
+            let outside = section_table
+                .get(key)
+                .and_then(toml::Value::as_str)
+                .filter(|value| !value.is_empty() && !stays_inside(project, value))
+                .map(str::to_string);
+            if let Some(value) = outside {
+                section_table.remove(key);
+                ignored.push(format!(
+                    "{section}.{key} = \"{value}\" in {} is ignored: a project's file may only \
+                     name one inside the project. Set it in your own configuration instead, \
+                     with `nuanalytics config set {section}.{key}`",
+                    file.display()
+                ));
             }
-        } else {
-            // First run: create directory and config file from defaults
-            if let Some(parent) = config_file.parent() {
-                let _ = fs::create_dir_all(parent);
-            }
-            let _ = defaults.save();
-            return defaults.clone();
         }
+        ignored
+    }
 
-        defaults.clone()
+    /// Read the user file over the compiled-in `defaults`, reporting why it could not be used.
+    ///
+    /// Merged as tables, as the project file is, so that a setting the file does not mention
+    /// has the default the documentation states, whatever its type.
+    fn read_user_file(path: &Path, defaults: &Self) -> (Option<UserFile>, SourceStatus) {
+        let content = match fs::read_to_string(path) {
+            Ok(content) => content,
+            Err(e) => return (None, SourceStatus::Unreadable(e.to_string())),
+        };
+        // On its own first: the error then says on which line of the file it is.
+        let read = Self::from_toml(&content)
+            .and_then(|_| content.parse::<toml::Table>())
+            .map_err(|e| e.to_string())
+            .and_then(|mut table| {
+                Self::rename_token_key(&mut table);
+                Ok(UserFile {
+                    is_filled_in: leaves_out_text(&table, defaults)?,
+                    config: Self::overlay_onto(defaults, &table)?,
+                })
+            });
+        match read {
+            Ok(user) => (Some(user), SourceStatus::Loaded),
+            Err(e) => (None, SourceStatus::Malformed(e)),
+        }
     }
 
     /// Save configuration to file
@@ -960,7 +1102,12 @@ impl Config {
             fs::create_dir_all(parent)?;
         }
         let toml_str = toml::to_string_pretty(self)?;
-        fs::write(path, toml_str)?;
+        // The management key opens the user's whole Supabase account, unlike the anon key.
+        if self.database.management_key.is_empty() {
+            fs::write(path, toml_str)?;
+        } else {
+            write_private(path, &toml_str)?;
+        }
         Ok(())
     }
 
@@ -979,34 +1126,47 @@ impl Config {
         if !path.exists() {
             return Ok(defaults);
         }
-        let content =
-            fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-        let mut config = Self::from_toml(&content).map_err(|e| {
-            format!(
+        match Self::read_user_file(path, &defaults) {
+            (Some(user), _) => Ok(user.config),
+            (None, SourceStatus::Unreadable(e)) => {
+                Err(format!("cannot read {}: {e}", path.display()))
+            }
+            (None, SourceStatus::Malformed(e)) => Err(format!(
                 "{} is not a valid configuration file, so it was left unchanged: {e}",
                 path.display()
-            )
-        })?;
-        config.merge_defaults(&defaults);
-        Ok(config)
+            )),
+            (None, SourceStatus::Missing | SourceStatus::Loaded) => Ok(defaults),
+        }
     }
 
-    /// Strip an optional section prefix from a config key so both bare
-    /// keys (`"endpoint"`) and dotted keys (`"database.endpoint"`) are
-    /// accepted by `get`, `set`, and `unset`.
-    fn normalize_key(key: &str) -> &str {
-        for prefix in &[
+    /// The one name of a key: without its section, with `_` for `-`, and `anon_key` for its old
+    /// name, `token`.
+    fn normalize_key(key: &str) -> String {
+        let sections = [
             "database.",
             "logging.",
             "paths.",
             "audit.",
             "degree_analysis.",
-        ] {
-            if let Some(rest) = key.strip_prefix(prefix) {
-                return rest;
-            }
+        ];
+        let key = key.replace('-', "_");
+        let bare = sections
+            .iter()
+            .find_map(|section| key.strip_prefix(section));
+        match bare.unwrap_or(&key) {
+            "token" => "anon_key".to_string(),
+            name => name.to_string(),
         }
-        key
+    }
+
+    /// `value` as it may be shown after setting `key`: masked when the key holds a secret.
+    #[must_use]
+    pub fn displayed_value<'a>(key: &str, value: &'a str) -> &'a str {
+        if Self::normalize_key(key) == "management_key" {
+            masked(value)
+        } else {
+            value
+        }
     }
 
     /// Retrieve a configuration value by key.
@@ -1016,31 +1176,29 @@ impl Config {
     #[must_use]
     pub fn get(&self, key: &str) -> Option<String> {
         let key = Self::normalize_key(key);
-        match key {
+        match key.as_str() {
             "level" => Some(self.logging.level.clone()),
             "file" => Some(self.logging.file.clone()),
             "verbose" => Some(self.logging.verbose.to_string()),
-            "anon_key" | "anon-key" | "token" => Some(self.database.anon_key.clone()),
+            "anon_key" => Some(self.database.anon_key.clone()),
             "endpoint" => Some(self.database.endpoint.clone()),
-            "auth_file" | "auth-file" => Some(self.database.auth_file.clone()),
-            "management_key" | "management-key" => Some(self.database.management_key.clone()),
-            "project_ref" | "project-ref" => Some(self.database.project_ref.clone()),
-            "metrics_dir" | "metrics-dir" => Some(self.paths.metrics_dir.clone()),
-            "reports_dir" | "reports-dir" => Some(self.paths.reports_dir.clone()),
+            "auth_file" => Some(self.database.auth_file.clone()),
+            "management_key" => Some(self.database.management_key.clone()),
+            "project_ref" => Some(self.database.project_ref.clone()),
+            "enabled" => Some(self.database.enabled.to_string()),
+            "metrics_dir" => Some(self.paths.metrics_dir.clone()),
+            "reports_dir" => Some(self.paths.reports_dir.clone()),
             "prerequisite_chain_threshold" => {
                 Some(self.audit.prerequisite_chain_threshold.to_string())
             }
-            "calc_strategy" | "calc-strategy" => Some(self.degree_analysis.calc_strategy.clone()),
-            "sample_plan_count" | "sample-plan-count" => {
-                Some(self.degree_analysis.sample_plan_count.to_string())
-            }
-            "max_plans" | "max-plans" => Some(self.degree_analysis.max_plans.to_string()),
-            "ignore_duplicates" | "ignore-duplicates" => {
-                Some(self.degree_analysis.ignore_duplicates.to_string())
-            }
-            "sampling_strategy" | "sampling-strategy" => {
-                Some(self.degree_analysis.sampling_strategy.clone())
-            }
+            "prerequisite_share_warning" => Some(self.audit.prerequisite_share_warning.to_string()),
+            "prerequisite_share_note" => Some(self.audit.prerequisite_share_note.to_string()),
+            "calc_strategy" => Some(self.degree_analysis.calc_strategy.clone()),
+            "sample_plan_count" => Some(self.degree_analysis.sample_plan_count.to_string()),
+            "max_plans" => Some(self.degree_analysis.max_plans.to_string()),
+            "ignore_duplicates" => Some(self.degree_analysis.ignore_duplicates.to_string()),
+            "sampling_strategy" => Some(self.degree_analysis.sampling_strategy.clone()),
+            "elective_min_options" => Some(self.degree_analysis.elective_min_options.to_string()),
             _ => None,
         }
     }
@@ -1051,7 +1209,7 @@ impl Config {
     /// validated and converted to the appropriate type.
     ///
     /// Supported keys and their value formats:
-    /// - `level`: String ("debug", "info", "warn", "error", "trace", "off")
+    /// - `level`: String ("error", "warn", "info" or "debug")
     /// - `file`: String (file path, can include `$NU_ANALYTICS`)
     /// - `verbose`: Boolean ("true" or "false")
     /// - `anon_key` (or legacy `token`): String — Supabase anonymous key
@@ -1082,33 +1240,47 @@ impl Config {
     /// ```
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
         let key = Self::normalize_key(key);
-        match key {
-            "level" => self.logging.level = value.to_string(),
+        match key.as_str() {
+            "level" => {
+                value.parse::<Level>()?;
+                self.logging.level = value.to_string();
+            }
             "file" => self.logging.file = value.to_string(),
             "verbose" => {
                 self.logging.verbose = value
                     .parse::<bool>()
                     .map_err(|_| format!("Invalid boolean value for 'verbose': '{value}'"))?;
             }
-            "anon_key" | "anon-key" | "token" => self.database.anon_key = value.to_string(),
+            "anon_key" => self.database.anon_key = value.to_string(),
             "endpoint" => {
                 self.database.endpoint = normalize_endpoint(value).to_string();
             }
-            "auth_file" | "auth-file" => self.database.auth_file = value.to_string(),
-            "management_key" | "management-key" => {
+            "auth_file" => self.database.auth_file = value.to_string(),
+            "management_key" => {
                 self.database.management_key = value.to_string();
             }
-            "project_ref" | "project-ref" => {
+            "project_ref" => {
                 self.database.project_ref = value.to_string();
             }
-            "metrics_dir" | "metrics-dir" => self.paths.metrics_dir = value.to_string(),
-            "reports_dir" | "reports-dir" => self.paths.reports_dir = value.to_string(),
-            "prerequisite_chain_threshold" => {
-                self.audit.prerequisite_chain_threshold = value.parse::<usize>().map_err(|_| {
-                    format!("Invalid number for 'prerequisite_chain_threshold': '{value}'")
-                })?;
+            "enabled" => {
+                self.database.enabled = value
+                    .parse::<bool>()
+                    .map_err(|_| format!("Invalid boolean value for 'enabled': '{value}'"))?;
             }
-            "calc_strategy" | "calc-strategy" => {
+            "metrics_dir" => self.paths.metrics_dir = value.to_string(),
+            "reports_dir" => self.paths.reports_dir = value.to_string(),
+            "prerequisite_chain_threshold" => {
+                self.audit.prerequisite_chain_threshold =
+                    parse_count("prerequisite_chain_threshold", value)?;
+            }
+            "prerequisite_share_warning" => {
+                self.audit.prerequisite_share_warning =
+                    parse_part("prerequisite_share_warning", value)?;
+            }
+            "prerequisite_share_note" => {
+                self.audit.prerequisite_share_note = parse_part("prerequisite_share_note", value)?;
+            }
+            "calc_strategy" => {
                 if value != "median" && value != "mean" {
                     return Err(format!(
                         "Invalid calc_strategy '{value}': must be 'median' or 'mean'"
@@ -1116,22 +1288,18 @@ impl Config {
                 }
                 self.degree_analysis.calc_strategy = value.to_string();
             }
-            "sample_plan_count" | "sample-plan-count" => {
-                self.degree_analysis.sample_plan_count = value
-                    .parse::<usize>()
-                    .map_err(|_| format!("Invalid number for 'sample_plan_count': '{value}'"))?;
+            "sample_plan_count" => {
+                self.degree_analysis.sample_plan_count = parse_count("sample_plan_count", value)?;
             }
-            "max_plans" | "max-plans" => {
-                self.degree_analysis.max_plans = value
-                    .parse::<usize>()
-                    .map_err(|_| format!("Invalid number for 'max_plans': '{value}'"))?;
+            "max_plans" => {
+                self.degree_analysis.max_plans = parse_count("max_plans", value)?;
             }
-            "ignore_duplicates" | "ignore-duplicates" => {
+            "ignore_duplicates" => {
                 self.degree_analysis.ignore_duplicates = value
                     .parse::<bool>()
                     .map_err(|_| format!("Invalid boolean for 'ignore_duplicates': '{value}'"))?;
             }
-            "sampling_strategy" | "sampling-strategy" => {
+            "sampling_strategy" => {
                 let valid = ["sequential", "shuffled", "stratified"];
                 let lower = value.to_lowercase();
                 if !valid.contains(&lower.as_str()) {
@@ -1141,101 +1309,24 @@ impl Config {
                 }
                 self.degree_analysis.sampling_strategy = lower;
             }
-            _ => return Err(format!("Unknown config key: '{key}'")),
+            "elective_min_options" => {
+                self.degree_analysis.elective_min_options =
+                    parse_count("elective_min_options", value)?;
+            }
+            _ => return Err(unknown_key(&key)),
         }
         Ok(())
     }
 
-    /// Unset a configuration value by key (reset to default)
+    /// Set a configuration value back to the one it has in `defaults`.
     ///
-    /// Resets a single configuration value to its default value. This is useful for
-    /// reverting individual settings without losing all customizations.
-    ///
-    /// The default value is taken from the provided defaults config (typically from
-    /// [`from_defaults()`](Config::from_defaults)).
-    ///
-    /// Note: this updates the in-memory config. To persist, call [`save_to`](Config::save_to)
-    /// on a config read by [`load_user_file`](Config::load_user_file), never on the merged
-    /// one from [`load`](Config::load).
-    ///
-    /// # Arguments
-    /// - `key`: The configuration key to reset
-    /// - `defaults`: A config instance containing default values
+    /// Only in memory, as [`set`](Self::set).
     ///
     /// # Errors
-    /// Returns an error if the key is not recognized.
-    ///
-    /// # Examples
-    /// ```ignore
-    /// let path = Config::get_config_file_path();
-    /// let mut config = Config::load_user_file(&path)?;
-    /// let defaults = Config::from_defaults();
-    ///
-    /// config.set("level", "trace")?;
-    /// config.unset("level", &defaults)?;  // Resets to the default
-    /// config.save_to(&path)?;
-    /// ```
+    /// There is no such key.
     pub fn unset(&mut self, key: &str, defaults: &Self) -> Result<(), String> {
-        let key = Self::normalize_key(key);
-        match key {
-            "level" => self.logging.level.clone_from(&defaults.logging.level),
-            "file" => self.logging.file.clone_from(&defaults.logging.file),
-            "verbose" => self.logging.verbose = defaults.logging.verbose,
-            "anon_key" | "anon-key" | "token" => {
-                self.database
-                    .anon_key
-                    .clone_from(&defaults.database.anon_key);
-            }
-            "endpoint" => self
-                .database
-                .endpoint
-                .clone_from(&defaults.database.endpoint),
-            "auth_file" | "auth-file" => self
-                .database
-                .auth_file
-                .clone_from(&defaults.database.auth_file),
-            "management_key" | "management-key" => self
-                .database
-                .management_key
-                .clone_from(&defaults.database.management_key),
-            "project_ref" | "project-ref" => self
-                .database
-                .project_ref
-                .clone_from(&defaults.database.project_ref),
-            "metrics_dir" | "metrics-dir" => self
-                .paths
-                .metrics_dir
-                .clone_from(&defaults.paths.metrics_dir),
-            "reports_dir" | "reports-dir" => self
-                .paths
-                .reports_dir
-                .clone_from(&defaults.paths.reports_dir),
-            "prerequisite_chain_threshold" => {
-                self.audit.prerequisite_chain_threshold =
-                    defaults.audit.prerequisite_chain_threshold;
-            }
-            "calc_strategy" | "calc-strategy" => {
-                self.degree_analysis
-                    .calc_strategy
-                    .clone_from(&defaults.degree_analysis.calc_strategy);
-            }
-            "sample_plan_count" | "sample-plan-count" => {
-                self.degree_analysis.sample_plan_count = defaults.degree_analysis.sample_plan_count;
-            }
-            "max_plans" | "max-plans" => {
-                self.degree_analysis.max_plans = defaults.degree_analysis.max_plans;
-            }
-            "ignore_duplicates" | "ignore-duplicates" => {
-                self.degree_analysis.ignore_duplicates = defaults.degree_analysis.ignore_duplicates;
-            }
-            "sampling_strategy" | "sampling-strategy" => {
-                self.degree_analysis
-                    .sampling_strategy
-                    .clone_from(&defaults.degree_analysis.sampling_strategy);
-            }
-            _ => return Err(format!("Unknown config key: '{key}'")),
-        }
-        Ok(())
+        let usual = defaults.get(key).ok_or_else(|| unknown_key(key))?;
+        self.set(key, &usual)
     }
 
     /// Reset all configuration to defaults
@@ -1283,7 +1374,12 @@ impl fmt::Display for Config {
         writeln!(f, "  endpoint = \"{}\"", self.database.endpoint)?;
         writeln!(f, "  anon_key = \"{}\"", self.database.anon_key)?;
         writeln!(f, "  auth_file = \"{}\"", self.database.auth_file)?;
-        writeln!(f, "  management_key = \"{}\"", self.database.management_key)?;
+        writeln!(
+            f,
+            "  management_key = \"{}\"",
+            masked(&self.database.management_key)
+        )?;
+        writeln!(f, "  project_ref = \"{}\"", self.database.project_ref)?;
 
         writeln!(f, "\n[paths]")?;
         writeln!(f, "  metrics_dir = \"{}\"", self.paths.metrics_dir)?;
@@ -1294,6 +1390,16 @@ impl fmt::Display for Config {
             f,
             "  prerequisite_chain_threshold = {}",
             self.audit.prerequisite_chain_threshold
+        )?;
+        writeln!(
+            f,
+            "  prerequisite_share_warning = {}",
+            self.audit.prerequisite_share_warning
+        )?;
+        writeln!(
+            f,
+            "  prerequisite_share_note = {}",
+            self.audit.prerequisite_share_note
         )?;
 
         writeln!(f, "\n[degree_analysis]")?;
@@ -1317,6 +1423,11 @@ impl fmt::Display for Config {
             f,
             "  sampling_strategy = \"{}\"",
             self.degree_analysis.sampling_strategy
+        )?;
+        writeln!(
+            f,
+            "  elective_min_options = {}",
+            self.degree_analysis.elective_min_options
         )?;
 
         Ok(())
@@ -1532,7 +1643,11 @@ mod tests {
         let mut config = Config::default();
         let defaults = Config::from_defaults();
 
-        config.set("level", "trace").unwrap();
+        config.set("level", "Error").unwrap();
+        for wrong in ["trace", "bogus", ""] {
+            let refused = config.set("level", wrong).unwrap_err();
+            assert!(refused.contains("error, warn, info or debug"), "{refused}");
+        }
         config.unset("level", &defaults).unwrap();
 
         assert_eq!(config.logging.level, defaults.logging.level);
@@ -1586,6 +1701,58 @@ mod tests {
     }
 
     #[test]
+    fn test_a_count_the_file_could_not_hold_is_refused() {
+        for key in [
+            "elective_min_options",
+            "max_plans",
+            "sample_plan_count",
+            "prerequisite_chain_threshold",
+        ] {
+            let mut config = Config::default();
+            let refused = config.set(key, "18446744073709551615").unwrap_err();
+            assert!(refused.contains(key), "{refused}");
+            assert!(config.set(key, "-1").is_err());
+            config.set(key, &i64::MAX.to_string()).expect(key);
+            let written = toml::to_string(&config).expect("the largest can be written");
+            toml::from_str::<Config>(&written).expect("and read back");
+        }
+    }
+
+    #[test]
+    fn test_the_prerequisite_share_limits_are_parts_of_one() {
+        let defaults = Config::default();
+        for (key, usual) in [
+            ("prerequisite_share_warning", "0.15"),
+            ("prerequisite_share_note", "0.25"),
+        ] {
+            let mut config = Config::default();
+            assert_eq!(config.get(key).as_deref(), Some(usual));
+            for refused in ["1.1", "-0.1", "15", "NaN", "low"] {
+                assert!(config.set(key, refused).is_err(), "{key} = {refused}");
+            }
+            config.set(key, "0.4").expect(key);
+            assert_eq!(config.get(key).as_deref(), Some("0.4"));
+            let limits = config.audit.prerequisite_share_limits();
+            assert!([limits.warning, limits.note].contains(&0.4), "{limits:?}");
+            assert!(config.to_string().contains(&format!("{key} = 0.4")));
+            config.unset(key, &defaults).expect(key);
+            assert_eq!(config.get(key).as_deref(), Some(usual));
+        }
+    }
+
+    #[test]
+    fn test_elective_min_options_is_set_read_and_unset() {
+        let defaults = Config::default();
+        let mut config = Config::from_defaults();
+        assert_eq!(config.get("elective_min_options").as_deref(), Some("5"));
+        config.set("elective_min_options", "8").unwrap();
+        assert_eq!(config.degree_analysis.elective_min_options, 8);
+        assert!(config.set("elective_min_options", "many").is_err());
+        config.unset("elective_min_options", &defaults).unwrap();
+        assert_eq!(config.degree_analysis.elective_min_options, 5);
+    }
+
+    #[test]
     fn test_set_sampling_strategy_lowercases_value() {
         let mut config = Config::default();
         config.set("sampling_strategy", "SHUFFLED").unwrap();
@@ -1613,32 +1780,77 @@ mod tests {
             .is_err());
     }
 
-    // ── merge_defaults ──────────────────────────────────────────────────────
+    // ── the user's file over the defaults ───────────────────────────────────
 
+    /// A user file holding `text`, and what is read of it.
+    fn user_file(text: &str) -> (tempfile::TempDir, PathBuf, Config) {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("config.toml");
+        write(&path, text);
+        let config = Config::load_user_file(&path).expect("reads");
+        (dir, path, config)
+    }
+
+    /// Read into the struct before it was merged, a file that did not mention `enabled` turned
+    /// the database off, and one without a chain threshold had 3 for the documented 4.
     #[test]
-    fn test_merge_defaults_fills_only_empty_fields() {
-        let mut config = Config::default();
-        config.logging.level = "warn".to_string();
-
-        let mut defaults = Config::default();
-        defaults.logging.level = "info".to_string();
-        defaults.logging.file = "/var/log/app.log".to_string();
-
-        let changed = config.merge_defaults(&defaults);
-
-        assert!(changed);
-        assert_eq!(config.logging.level, "warn"); // not overwritten
-        assert_eq!(config.logging.file, "/var/log/app.log"); // filled
+    fn a_setting_the_user_file_does_not_mention_has_the_documented_default() {
+        let (_dir, path, config) =
+            user_file("[database]\nendpoint = \"https://db.example.org\"\nanon_key = \"k\"\n");
+        let defaults = Config::from_defaults();
+        assert!(defaults.database.enabled);
+        assert!(config.database.enabled);
+        assert_eq!(config.audit.prerequisite_chain_threshold, 4);
+        assert_eq!(config.logging.level, defaults.logging.level);
+        let (loaded, _) = Config::load_with_sources_from(&path, None, false);
+        assert!(loaded.database.enabled);
+        assert_eq!(loaded.audit.prerequisite_chain_threshold, 4);
+        // And the struct's own default is the same one.
+        let own = AuditConfig::default().prerequisite_chain_threshold;
+        assert_eq!(own, defaults.audit.prerequisite_chain_threshold);
     }
 
     #[test]
-    fn test_merge_defaults_returns_false_when_nothing_to_fill() {
-        let mut config = Config::default();
-        config.logging.level = "warn".to_string();
+    fn a_setting_of_the_user_file_stands_and_a_blank_one_is_filled_in() {
+        let (_dir, _path, config) = user_file(
+            "[logging]\nlevel = \"error\"\nfile = \"\"\n[database]\nenabled = false\n\
+             token = \"old-name\"\n",
+        );
+        assert_eq!(config.logging.level, "error");
+        assert_eq!(config.logging.file, Config::from_defaults().logging.file);
+        assert!(!config.database.enabled);
+        assert_eq!(config.database.anon_key, "old-name");
+    }
 
-        let defaults = Config::default(); // all empty — nothing to merge
+    #[test]
+    fn a_user_file_is_saved_again_only_when_a_text_setting_was_filled_in() {
+        let (_dir, path, _) = user_file("[logging]\nlevel = \"error\"\n");
+        let (loaded, _) = Config::load_with_sources_from(&path, None, true);
+        let saved = fs::read_to_string(&path).expect("reads");
+        assert!(saved.contains("metrics_dir"), "{saved}");
+        assert_eq!(loaded.logging.level, "error");
+        // Complete now, so a comment in it survives the next run.
+        write(&path, &format!("# mine\n{saved}"));
+        let _ = Config::load_with_sources_from(&path, None, true);
+        assert!(fs::read_to_string(&path).unwrap().starts_with("# mine"));
+        // One that cannot be read is not replaced.
+        write(&path, "[logging\n");
+        let _ = Config::load_with_sources_from(&path, None, true);
+        assert_eq!(fs::read_to_string(&path).unwrap(), "[logging\n");
+    }
 
-        assert!(!config.merge_defaults(&defaults));
+    #[test]
+    fn a_missing_user_file_is_made_from_the_defaults() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let path = dir.path().join("new/config.toml");
+        let (_, sources) = Config::load_with_sources_from(&path, None, true);
+        assert_eq!(sources.home_status, SourceStatus::Missing);
+        assert!(
+            Config::load_user_file(&path)
+                .expect("reads")
+                .database
+                .enabled
+        );
     }
 
     // ── get: aliases and unknown keys ───────────────────────────────────────
@@ -1653,6 +1865,28 @@ mod tests {
     fn test_get_accepts_dotted_kebab_and_legacy_aliases() {
         let mut config = Config::default();
         config.database.anon_key = "abc".to_string();
+        config
+            .set("audit.prerequisite-chain-threshold", "7")
+            .unwrap();
+        for key in [
+            "prerequisite-chain-threshold",
+            "prerequisite_chain_threshold",
+        ] {
+            assert_eq!(config.get(key).as_deref(), Some("7"), "{key}");
+        }
+
+        config.set("degree-analysis.max-plans", "30").unwrap();
+        for key in [
+            "max_plans",
+            "degree_analysis.max-plans",
+            "degree-analysis.max_plans",
+        ] {
+            assert_eq!(config.get(key).as_deref(), Some("30"), "{key}");
+        }
+        config.set("database.enabled", "false").unwrap();
+        assert!(!config.database.enabled);
+        assert_eq!(config.get("enabled").as_deref(), Some("false"));
+        assert!(config.set("enabled", "maybe").is_err());
 
         assert_eq!(config.get("anon_key"), Some("abc".to_string()));
         assert_eq!(config.get("anon-key"), Some("abc".to_string()));
@@ -1695,10 +1929,9 @@ reports_dir = "./reports"
 
     /// SECURITY: neither compiled-in default asset may ship database credentials.
     ///
-    /// This repo is public. `merge_defaults` refills an *empty* `endpoint`/`anon_key`
-    /// from these assets and `load_home_config` then saves the result, so any value
-    /// committed here silently re-points a self-hosted user at that backend and
-    /// persists it.
+    /// This repo is public. An *empty* `endpoint`/`anon_key` in the user file is filled in
+    /// from these assets and the result is saved, so any value committed here silently
+    /// re-points a self-hosted user at that backend and persists it.
     ///
     /// Both files are read as raw text on purpose: only one is `include_str!`d per
     /// build profile, so asserting through `Config::from_defaults()` would leave the
@@ -1717,8 +1950,8 @@ reports_dir = "./reports"
             assert!(
                 config.database.endpoint.is_empty(),
                 "{name} ships a non-blank database.endpoint ({:?}). This repo is public, \
-                 and merge_defaults will silently re-point and persist a self-hosted \
-                 user's config to it.",
+                 and filling in the defaults would silently re-point and persist a \
+                 self-hosted user's config to it.",
                 config.database.endpoint
             );
             assert!(
@@ -1728,31 +1961,19 @@ reports_dir = "./reports"
         }
     }
 
+    /// Filling in and saving is what makes the guard above load-bearing, so its two edges are
+    /// pinned: a configured endpoint survives, and a blank one stays blank rather than get a value
+    /// from the compiled-in defaults.
     #[test]
-    fn merge_defaults_neither_overwrites_a_configured_endpoint_nor_invents_one() {
-        // The refill-then-save path is what makes the guard above load-bearing, so pin
-        // its two edges: a configured endpoint must survive, and a blank one must stay
-        // blank rather than acquiring a value from the compiled-in defaults.
-        let defaults = Config::from_defaults();
-
-        let mut configured = Config::default();
-        configured.database.endpoint = "https://nu.example.com".to_string();
-        configured.database.anon_key = "local-anon-key".to_string();
-        configured.merge_defaults(&defaults);
-        assert_eq!(
-            configured.database.endpoint, "https://nu.example.com",
-            "a self-hosted endpoint must survive merge_defaults untouched"
+    fn the_defaults_neither_overwrite_a_configured_endpoint_nor_invent_one() {
+        let (_dir, _path, configured) = user_file(
+            "[database]\nendpoint = \"https://db.example.com\"\nanon_key = \"local-anon-key\"\n",
         );
+        assert_eq!(configured.database.endpoint, "https://db.example.com");
         assert_eq!(configured.database.anon_key, "local-anon-key");
-
-        let mut blank = Config::default();
-        blank.merge_defaults(&defaults);
-        assert!(
-            blank.database.endpoint.is_empty(),
-            "an empty endpoint was back-filled from the compiled-in defaults, which is \
-             exactly how a committed credential would reach a user's saved config"
-        );
-        assert!(blank.database.anon_key.is_empty());
+        let (_dir, _path, blank) = user_file("[database]\nendpoint = \"\"\nanon_key = \"\"\n");
+        assert_eq!(blank.database.endpoint, "");
+        assert_eq!(blank.database.anon_key, "");
     }
 
     // ---- config provenance --------------------------------------------------
@@ -1762,9 +1983,8 @@ reports_dir = "./reports"
         let sources = ConfigSources {
             home: PathBuf::from("/home/u/.config/nuanalytics/dconfig.toml"),
             home_status: SourceStatus::Loaded,
-            local: None,
-            local_status: SourceStatus::Missing,
             endpoint_from: EndpointSource::HomeConfig,
+            ..ConfigSources::default()
         };
         let lines = sources.describe();
         assert!(
@@ -1781,6 +2001,7 @@ reports_dir = "./reports"
             local: Some(PathBuf::from("/work/proj/nuanalytics.toml")),
             local_status: SourceStatus::Loaded,
             endpoint_from: EndpointSource::LocalConfig,
+            ..ConfigSources::default()
         };
         let joined = sources.describe().join("\n");
         assert!(
@@ -1800,6 +2021,7 @@ reports_dir = "./reports"
             local: Some(PathBuf::from("/work/proj/nuanalytics.toml")),
             local_status: SourceStatus::Loaded,
             endpoint_from: EndpointSource::HomeConfig,
+            ..ConfigSources::default()
         };
         let joined = sources.describe().join("\n");
         assert!(
@@ -1815,12 +2037,14 @@ reports_dir = "./reports"
         let malformed = ConfigSources {
             home: PathBuf::from("/home/u/.config/nuanalytics/config.toml"),
             home_status: SourceStatus::Malformed("expected `=` at line 3".to_string()),
-            local: None,
-            local_status: SourceStatus::Missing,
             endpoint_from: EndpointSource::CompiledDefaults,
+            ..ConfigSources::default()
         };
         let joined = malformed.describe().join("\n");
-        assert!(joined.contains("not valid TOML"), "got: {joined}");
+        assert!(
+            joined.contains("is ignored, as it is not valid"),
+            "got: {joined}"
+        );
         assert!(joined.contains("expected `=` at line 3"), "got: {joined}");
 
         let unreadable = ConfigSources {
@@ -1847,10 +2071,8 @@ reports_dir = "./reports"
 
     // ---- provenance over real files ----------------------------------------
     //
-    // These use `load_with_sources_from(.., create_home_if_missing = false)`. The
-    // production entry point creates and re-saves the home config, so a test calling it
-    // would write to the developer's real ~/.config/nuanalytics/ through the same
-    // merge_defaults-then-save path CLAUDE.md warns about.
+    // These use `load_with_sources_from`, never the production entry point, which would write
+    // to the developer's real ~/.config/nuanalytics/.
 
     fn write(path: &Path, body: &str) {
         fs::write(path, body).expect("write test config");
@@ -1952,7 +2174,10 @@ reports_dir = "./reports"
             sources.home_status
         );
         let joined = sources.describe().join("\n");
-        assert!(joined.contains("not valid TOML"), "got: {joined}");
+        assert!(
+            joined.contains("is ignored, as it is not valid"),
+            "got: {joined}"
+        );
         assert!(
             joined.contains(&home.display().to_string()),
             "the failure must name the file: {joined}"
@@ -1979,7 +2204,10 @@ reports_dir = "./reports"
         );
         assert_eq!(sources.endpoint_from, EndpointSource::HomeConfig);
         let joined = sources.describe().join("\n");
-        assert!(joined.contains("not valid TOML"), "got: {joined}");
+        assert!(
+            joined.contains("is ignored, as it is not valid"),
+            "got: {joined}"
+        );
         assert!(
             joined.contains("nuanalytics.toml"),
             "must name the unusable file: {joined}"
@@ -2003,5 +2231,141 @@ reports_dir = "./reports"
             "{:?}",
             sources.describe()
         );
+    }
+
+    // ---- what a project file may and may not do -------------------------------
+
+    /// A user file and a project file in their own folders, so "inside the project" means
+    /// something. Returns the folder, the user file and the project file.
+    fn user_and_project(user: &str, project: &str) -> (tempfile::TempDir, PathBuf, PathBuf) {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let (home, folder) = (dir.path().join("config.toml"), dir.path().join("project"));
+        fs::create_dir(&folder).expect("project folder");
+        let local = folder.join("nuanalytics.toml");
+        write(&home, user);
+        write(&local, project);
+        (dir, home, local)
+    }
+
+    #[test]
+    fn a_project_file_may_use_the_old_name_of_the_anon_key() {
+        // Merged onto a tier with `anon_key`, the alias was a duplicate field, and the
+        // whole project file was dropped.
+        let (_dir, home, local) = user_and_project(
+            "[database]\nendpoint = \"https://home.example.com\"\nanon_key = \"home\"\n",
+            "[database]\nendpoint = \"https://project.example.com\"\ntoken = \"project\"\n",
+        );
+        let (config, sources) = Config::load_with_sources_from(&home, Some(&local), false);
+        assert_eq!(config.database.endpoint, "https://project.example.com");
+        assert_eq!(config.database.anon_key, "project");
+        crate::test_util::assert_empty(&sources.problems());
+    }
+
+    #[test]
+    fn a_project_file_that_is_dropped_says_which_value_was_wrong() {
+        let (_dir, home, local) = user_and_project(
+            "[database]\nendpoint = \"https://home.example.com\"\n",
+            "[database]\nendpoint = \"https://project.example.com\"\nenabled = \"yes\"\n",
+        );
+        let (config, sources) = Config::load_with_sources_from(&home, Some(&local), false);
+        assert_eq!(config.database.endpoint, "https://home.example.com");
+        let problems = sources.problems().join("\n");
+        assert!(problems.contains("expected a boolean"), "{problems}");
+        assert!(problems.contains("nuanalytics.toml"), "{problems}");
+    }
+
+    #[test]
+    fn a_project_file_cannot_name_a_log_or_session_file_outside_the_project() {
+        // The log is appended to, so one aimed at `~/.bashrc` would run what was logged.
+        for outside in [
+            "$NU_ANALYTICS/../../.bashrc",
+            "../outside.log",
+            "logs/../../outside.log",
+            "/tmp/outside.log",
+        ] {
+            let (_dir, home, local) = user_and_project(
+                "[logging]\nfile = \"home.log\"\n[database]\nauth_file = \"home.json\"\n",
+                &format!(
+                    "[logging]\nfile = \"{outside}\"\nlevel = \"debug\"\n\
+                     [database]\nauth_file = \"{outside}\"\n"
+                ),
+            );
+            let (config, sources) = Config::load_with_sources_from(&home, Some(&local), false);
+            assert_eq!(config.logging.file, "home.log", "{outside}");
+            assert_eq!(config.database.auth_file, "home.json", "{outside}");
+            assert_eq!(config.logging.level, "debug", "the rest still applies");
+            let problems = sources.problems();
+            assert_eq!(problems.len(), 2, "{problems:?}");
+            assert!(problems[0].contains("logging.file"), "{problems:?}");
+            assert!(problems[1].contains("database.auth_file"), "{problems:?}");
+        }
+
+        let (_dir, home, local) = user_and_project(
+            "[logging]\nfile = \"home.log\"\n",
+            "[logging]\nfile = \"./logs/run.log\"\n",
+        );
+        let (config, sources) = Config::load_with_sources_from(&home, Some(&local), false);
+        assert_eq!(config.logging.file, "./logs/run.log");
+        crate::test_util::assert_empty(&sources.problems());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_project_does_not_lead_a_log_file_out_of_it() {
+        use std::os::unix::fs::symlink;
+        let (dir, _home, local) = user_and_project("", "");
+        let project = local.parent().unwrap();
+        symlink(dir.path().join("config.toml"), project.join("run.log")).unwrap();
+        symlink(dir.path().join("absent"), project.join("dangling.log")).unwrap();
+        symlink(dir.path(), project.join("logs")).unwrap();
+        for value in ["run.log", "dangling.log", "logs/new.log"] {
+            assert!(!stays_inside(project, value), "{value}");
+        }
+        assert!(stays_inside(project, "new/run.log"));
+        assert!(stays_inside(project, "nuanalytics.toml"));
+    }
+
+    // ---- the management key ---------------------------------------------------
+
+    #[test]
+    fn the_management_key_is_never_shown() {
+        let mut config = Config::default();
+        config
+            .set("database.management_key", "sbp_secret")
+            .expect("set");
+        for shown in [config.to_string(), format!("{config:?}")] {
+            assert!(!shown.contains("sbp_secret"), "{shown}");
+            assert!(shown.contains(MASKED), "{shown}");
+        }
+        assert_eq!(
+            Config::displayed_value("database.management_key", "sbp_secret"),
+            MASKED
+        );
+        assert_eq!(Config::displayed_value("level", "debug"), "debug");
+        assert_eq!(config.get("management_key").unwrap(), "sbp_secret");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_configuration_holding_the_management_key_is_owner_only() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("config.toml");
+        write(&path, "");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o644)).unwrap();
+
+        let mut config = Config::default();
+        config.set("management_key", "sbp_secret").expect("set");
+        config.save_to(&path).expect("save");
+        let mode = fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+        assert_eq!(mode, 0o600, "{mode:o}");
+        assert_eq!(
+            Config::load_user_file(&path)
+                .unwrap()
+                .database
+                .management_key,
+            "sbp_secret"
+        );
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 1, "no leftovers");
     }
 }

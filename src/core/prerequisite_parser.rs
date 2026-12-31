@@ -22,7 +22,27 @@
 //! - `CS101[B] & CS102[C]` - With grade requirements (stripped)
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
+
+/// Deepest parenthesis nesting an expression may have. No catalog comes near it.
+///
+/// The parsers recurse once per level, so without a limit a file of nothing but parentheses
+/// overflows the stack and aborts the process.
+pub const MAX_NESTING_DEPTH: usize = 64;
+
+/// Whether `raw` nests parentheses deeper than [`MAX_NESTING_DEPTH`].
+///
+/// Reading a degree refuses such an expression, naming the course. The parsers here check
+/// too, for callers that build a course themselves, and read it as no prerequisites.
+#[must_use]
+pub fn exceeds_max_nesting(raw: &str) -> bool {
+    let mut depth = 0usize;
+    raw.chars().any(|c| {
+        depth = level_after(depth, c);
+        depth > MAX_NESTING_DEPTH
+    })
+}
 
 /// AND/OR tree form of a prerequisite expression.
 ///
@@ -61,6 +81,10 @@ impl PrereqExpr {
                         Self::Any(inner) if inner.len() > 1 => {
                             format!("({})", child.to_expression_string())
                         }
+                        // So does an item that is an expression itself: some documents
+                        // write `{"and": ["A", "B | C"]}`, and without them that was read
+                        // as "A and B, or C".
+                        Self::Course(text) if contains_at_level(text, '|') => format!("({text})"),
                         _ => child.to_expression_string(),
                     })
                     .collect::<Vec<_>>()
@@ -81,6 +105,25 @@ impl PrereqExpr {
                     .collect::<Vec<_>>()
                     .join(" | ")
             }
+        }
+    }
+
+    /// The courses it names, in order, one as often as it is named.
+    #[must_use]
+    pub fn courses(&self) -> Vec<&str> {
+        match self {
+            Self::Course(course) => vec![course],
+            Self::All(parts) | Self::Any(parts) => parts.iter().flat_map(Self::courses).collect(),
+        }
+    }
+
+    /// What it takes to meet it, where a course takes `of` and an expression as much as its
+    /// longest part, or its shortest when one part is enough.
+    pub fn length(&self, of: &mut dyn FnMut(&str) -> usize) -> usize {
+        match self {
+            Self::Course(course) => of(course),
+            Self::All(parts) => parts.iter().map(|part| part.length(of)).max().unwrap_or(0),
+            Self::Any(parts) => parts.iter().map(|part| part.length(of)).min().unwrap_or(0),
         }
     }
 
@@ -179,8 +222,9 @@ impl<'de> Deserialize<'de> for PrereqExpr {
 
 /// Parse a prerequisite expression into a structural AND/OR tree.
 ///
-/// Returns `None` for empty input. Operator precedence matches
-/// [`parse_to_dnf`]: `&` binds tighter than `|`, parens override.
+/// Returns `None` for empty input and for one nested too deep ([`exceeds_max_nesting`]).
+/// Operator precedence matches [`parse_to_dnf`]: `&` binds tighter than `|`, parens
+/// override.
 ///
 /// # Examples
 /// ```
@@ -194,6 +238,9 @@ impl<'de> Deserialize<'de> for PrereqExpr {
 /// ```
 #[must_use]
 pub fn parse_to_ast(raw: &str) -> Option<PrereqExpr> {
+    if exceeds_max_nesting(raw) {
+        return None;
+    }
     let cleaned = remove_grade_requirements(raw);
     parse_ast_recursive(&cleaned)
 }
@@ -247,7 +294,8 @@ fn parse_ast_recursive(s: &str) -> Option<PrereqExpr> {
 /// * `raw` - The raw prerequisite expression string
 ///
 /// # Returns
-/// A vector of paths, where each path is a vector of course keys
+/// A vector of paths, where each path is a vector of course keys; none for an expression
+/// nested too deep ([`exceeds_max_nesting`])
 ///
 /// # Examples
 /// ```
@@ -260,6 +308,9 @@ fn parse_ast_recursive(s: &str) -> Option<PrereqExpr> {
 /// ```
 #[must_use]
 pub fn parse_to_dnf(raw: &str) -> Vec<Vec<String>> {
+    if exceeds_max_nesting(raw) {
+        return Vec::new();
+    }
     let cleaned = remove_grade_requirements(raw);
     parse_dnf_recursive(&cleaned)
 }
@@ -305,10 +356,13 @@ pub fn parse_to_edges(raw: &str) -> Vec<(String, bool, Option<usize>)> {
 ///
 /// `(MATH124 & MATH126) | MATH127` is one OR-group of three edges whose branches are
 /// `[MATH124, MATH126]` and `[MATH127]`: the edges alone would read as "any one of the
-/// three".
+/// three". An expression nested too deep ([`exceeds_max_nesting`]) has neither.
 #[must_use]
 pub fn parse_prerequisites(raw: &str) -> ParsedPrerequisites {
     let mut result = ParsedPrerequisites::default();
+    if exceeds_max_nesting(raw) {
+        return result;
+    }
     let mut or_group_counter = 0;
 
     let cleaned = remove_grade_requirements(raw);
@@ -383,8 +437,9 @@ fn push_or_group(result: &mut ParsedPrerequisites, expr: &str, group: usize) {
             continue;
         }
         if contains_at_level(unwrapped, '&') || contains_at_level(unwrapped, '|') {
-            for course in extract_all_courses(unwrapped) {
-                result.edges.push((course, true, Some(group)));
+            let courses = parse_ast_recursive(unwrapped);
+            for course in courses.iter().flat_map(PrereqExpr::courses) {
+                result.edges.push((course.to_string(), true, Some(group)));
             }
         } else {
             let course = clean_course_key(unwrapped);
@@ -441,36 +496,10 @@ pub fn extract_strict_prerequisites(raw: &str) -> HashSet<String> {
     strict
 }
 
-/// Extract all course keys mentioned in a prerequisite expression
-///
-/// This returns all courses, regardless of AND/OR logic.
-///
-/// # Arguments
-/// * `raw` - The raw prerequisite expression string
-///
-/// # Returns
-/// A set of all course keys found in the expression
-#[must_use]
-pub fn extract_all_courses(raw: &str) -> Vec<String> {
-    let mut courses = Vec::new();
-    let cleaned = raw.replace(['(', ')', '&', '|', '[', ']'], " ");
-
-    for part in cleaned.split_whitespace() {
-        let key = part.trim();
-        // Filter out grade requirements (single letters)
-        if !key.is_empty() && key.len() > 1 {
-            courses.push(key.to_string());
-        }
-    }
-
-    courses
-}
-
 // ============================================================================
 // Private Helper Functions
 // ============================================================================
 
-/// Recursively parse prerequisite expression into DNF
 /// Hard cap on the number of DNF paths produced for a single prerequisite
 /// expression. DNF is an OR-of-ANDs, so an `(A|B) & (C|D) & …` expression with
 /// `n` two-way OR groups expands to `2^n` paths — a pathological scrape (~30
@@ -481,6 +510,75 @@ pub fn extract_all_courses(raw: &str) -> Vec<String> {
 /// course from each AND part), we just stop enumerating further alternatives.
 const MAX_DNF_PATHS: usize = 1024;
 
+/// The most courses that all paths of one prerequisite name together, which bounds what a long
+/// one takes: 1,024 paths of 2,000 courses each are two million names. Real ones have 3,600 at most.
+const MAX_DNF_NAMES: usize = 65_536;
+
+/// As many of `paths` from the start as stay within the two limits, and the first in any case.
+fn bounded_paths(mut paths: Vec<Vec<String>>) -> Vec<Vec<String>> {
+    let mut names = 0;
+    let kept = paths.iter().take(MAX_DNF_PATHS).take_while(|path| {
+        names += path.len();
+        names <= MAX_DNF_NAMES
+    });
+    let kept = kept.count().max(1);
+    paths.truncate(kept);
+    paths
+}
+
+/// Every way to take one path of each part, the first part changing slowest. A way is kept as a
+/// link to the one it extends until the end, as copying it at every part takes the square of its
+/// length.
+fn paths_of_all(parts: &[Vec<Vec<String>>]) -> Vec<Vec<String>> {
+    struct Way {
+        extends: usize,
+        part: usize,
+        path: usize,
+    }
+    // The first is the empty way.
+    let mut ways = vec![Way {
+        extends: 0,
+        part: 0,
+        path: 0,
+    }];
+    let mut newest = 0..1;
+    for (part, paths) in parts.iter().enumerate() {
+        let from = ways.len();
+        let extended = newest.flat_map(|extends| {
+            (0..paths.len()).map(move |path| Way {
+                extends,
+                part,
+                path,
+            })
+        });
+        let extended: Vec<Way> = extended.take(MAX_DNF_PATHS).collect();
+        ways.extend(extended);
+        newest = from..ways.len();
+    }
+    let mut names = 0;
+    let mut written = Vec::new();
+    for mut way in newest {
+        let mut parts_taken = Vec::with_capacity(parts.len());
+        while way > 0 {
+            let Way {
+                extends,
+                part,
+                path,
+            } = &ways[way];
+            parts_taken.push(&parts[*part][*path]);
+            way = *extends;
+        }
+        let path: Vec<String> = parts_taken.into_iter().rev().flatten().cloned().collect();
+        names += path.len();
+        if names > MAX_DNF_NAMES && !written.is_empty() {
+            break;
+        }
+        written.push(path);
+    }
+    written
+}
+
+/// The ways to meet an expression, each as the courses it takes.
 fn parse_dnf_recursive(s: &str) -> Vec<Vec<String>> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -493,45 +591,26 @@ fn parse_dnf_recursive(s: &str) -> Vec<Vec<String>> {
     if contains_at_level(unwrapped, '|') {
         let or_parts = split_at_level(unwrapped, '|');
         let mut result = Vec::new();
+        let mut names = 0;
         for part in or_parts {
-            result.extend(parse_dnf_recursive(part.trim()));
-            if result.len() >= MAX_DNF_PATHS {
-                result.truncate(MAX_DNF_PATHS);
+            let paths = parse_dnf_recursive(part.trim());
+            names += paths.iter().map(Vec::len).sum::<usize>();
+            result.extend(paths);
+            if result.len() >= MAX_DNF_PATHS || names >= MAX_DNF_NAMES {
                 break;
             }
         }
-        return result;
+        return bounded_paths(result);
     }
 
     // Check for top-level AND
     if contains_at_level(unwrapped, '&') {
         let and_parts = split_at_level(unwrapped, '&');
-        let mut current_paths: Vec<Vec<String>> = vec![vec![]];
-
-        for part in and_parts {
-            let part_dnf = parse_dnf_recursive(part.trim());
-            if part_dnf.is_empty() {
-                continue;
-            }
-
-            // Cartesian product, bounded at MAX_DNF_PATHS so a pathological
-            // AND-of-ORs can't explode. Stop pushing once the cap is hit; the
-            // paths kept so far each still span every AND part processed.
-            let mut new_paths = Vec::new();
-            'product: for existing in &current_paths {
-                for new_part in &part_dnf {
-                    let mut combined = existing.clone();
-                    combined.extend(new_part.clone());
-                    new_paths.push(combined);
-                    if new_paths.len() >= MAX_DNF_PATHS {
-                        break 'product;
-                    }
-                }
-            }
-            current_paths = new_paths;
-        }
-
-        return current_paths;
+        let paths = and_parts
+            .iter()
+            .map(|part| parse_dnf_recursive(part.trim()));
+        let paths: Vec<_> = paths.filter(|paths| !paths.is_empty()).collect();
+        return paths_of_all(&paths);
     }
 
     // Single course
@@ -541,6 +620,77 @@ fn parse_dnf_recursive(s: &str) -> Vec<Vec<String>> {
     } else {
         vec![vec![course]]
     }
+}
+
+/// `raw` with each bundle written out: `[A, B]` is both, as in a course list, so `(A & B)`.
+///
+/// Brackets right after a course are its minimum grade, `CS101[C]`, and stay. Read as a grade,
+/// a bundle was removed, and its course lost the prerequisite without a word.
+#[must_use]
+pub fn with_bundles_written_out(raw: &str) -> Cow<'_, str> {
+    if !raw.contains('[') {
+        return Cow::Borrowed(raw);
+    }
+    let mut written = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('[') {
+        let (before, bracket) = rest.split_at(start);
+        written.push_str(before);
+        let end = closing_bracket(bracket).unwrap_or(bracket.len());
+        let (bracket, after) = bracket.split_at(end);
+        let is_grade = written
+            .trim_end()
+            .ends_with(|c| !matches!(c, '(' | '&' | '|'));
+        let courses = bracket
+            .trim_start_matches('[')
+            .strip_suffix(']')
+            .unwrap_or("");
+        let courses: Vec<&str> = courses
+            .split(',')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .collect();
+        let names_courses = courses.len() > 1
+            || courses
+                .iter()
+                .any(|c| c.contains(|c: char| c.is_ascii_digit()));
+        if !is_grade && names_courses {
+            written.push('(');
+            written.push_str(&courses.join(" & "));
+            written.push(')');
+        } else {
+            written.push_str(bracket);
+        }
+        rest = after;
+    }
+    written.push_str(rest);
+    Cow::Owned(written)
+}
+
+/// Where the bracket that `text` opens with is closed, which can hold others: a bundle's
+/// courses have grades too.
+fn closing_bracket(text: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (at, c) in text.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// How many minimum grades, such as the `[C]` of `CS165[C]`, a prerequisite asks for.
+#[must_use]
+pub fn minimum_grades(raw: &str) -> usize {
+    // The other use of brackets is a bundle.
+    with_bundles_written_out(raw).matches('[').count()
 }
 
 /// Remove grade requirements like `[B]` or `[C]` from an expression
@@ -565,18 +715,12 @@ fn remove_grade_requirements(s: &str) -> String {
 fn split_at_level(s: &str, delimiter: char) -> Vec<String> {
     let mut parts = Vec::new();
     let mut current = String::new();
-    let mut level: i32 = 0;
+    let mut level = 0usize;
 
     for c in s.chars() {
-        if c == '(' {
-            level += 1;
-            current.push(c);
-        } else if c == ')' {
-            level = level.saturating_sub(1);
-            current.push(c);
-        } else if c == delimiter && level == 0 {
-            parts.push(current.clone());
-            current.clear();
+        level = level_after(level, c);
+        if c == delimiter && level == 0 {
+            parts.push(std::mem::take(&mut current));
         } else {
             current.push(c);
         }
@@ -591,39 +735,45 @@ fn split_at_level(s: &str, delimiter: char) -> Vec<String> {
 
 /// Check if a delimiter exists at top level (not in parentheses)
 fn contains_at_level(s: &str, delimiter: char) -> bool {
-    let mut level: i32 = 0;
-
-    for c in s.chars() {
-        if c == '(' {
-            level += 1;
-        } else if c == ')' {
-            level = level.saturating_sub(1);
-        } else if c == delimiter && level == 0 {
-            return true;
-        }
-    }
-
-    false
+    let mut level = 0usize;
+    s.chars().any(|c| {
+        level = level_after(level, c);
+        c == delimiter && level == 0
+    })
 }
 
-/// Unwrap outer parentheses if they wrap the entire string
+/// The parenthesis level after reading `c` at `level`.
+///
+/// A `)` with nothing open leaves the level at zero. Going below it would hide every later
+/// operator from the top-level tests, and `CS101) & CS102` would read as one course.
+const fn level_after(level: usize, c: char) -> usize {
+    match c {
+        '(' => level + 1,
+        ')' => level.saturating_sub(1),
+        _ => level,
+    }
+}
+
+/// Unwrap outer parentheses, however many pairs wrap the entire string
 fn unwrap_parens(s: &str) -> &str {
-    let trimmed = s.trim();
-    if trimmed.starts_with('(') && trimmed.ends_with(')') {
-        let mut level = 0;
-        for (i, c) in trimmed.chars().enumerate() {
-            if c == '(' {
-                level += 1;
-            } else if c == ')' {
-                level -= 1;
-                if level == 0 && i < trimmed.len() - 1 {
-                    return trimmed;
-                }
-            }
-        }
-        return &trimmed[1..trimmed.len() - 1];
+    let mut trimmed = s.trim();
+    while let Some(inner) = strip_outer_pair(trimmed) {
+        trimmed = inner.trim();
     }
     trimmed
+}
+
+/// The inside of `s` when its first `(` is closed by its last `)`.
+fn strip_outer_pair(s: &str) -> Option<&str> {
+    let inner = s.strip_prefix('(')?.strip_suffix(')')?;
+    let mut level = 1usize;
+    for c in inner.chars() {
+        level = level_after(level, c);
+        if level == 0 {
+            return None;
+        }
+    }
+    Some(inner)
 }
 
 /// Clean a course key (remove parens, trim whitespace)
@@ -634,6 +784,59 @@ fn clean_course_key(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The paths as the definition has them, each part's copied onto every path so far.
+    fn copied(parts: &[Vec<Vec<String>>]) -> Vec<Vec<String>> {
+        let mut paths: Vec<Vec<String>> = vec![vec![]];
+        for part in parts {
+            let longer = paths.iter().flat_map(|path| {
+                part.iter()
+                    .map(|more| [path.as_slice(), more.as_slice()].concat())
+            });
+            paths = longer.take(MAX_DNF_PATHS).collect();
+        }
+        paths
+    }
+
+    #[test]
+    fn paths_that_are_linked_are_those_that_are_copied() {
+        let mut state = 7_u64;
+        let mut below = |most: u64| {
+            state = state
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            usize::try_from((state >> 33) % most).expect("small")
+        };
+        for _ in 0..300 {
+            let parts: Vec<Vec<Vec<String>>> = (0..below(14))
+                .map(|_| {
+                    let paths = 1 + below(3);
+                    let path = |below: &mut dyn FnMut(u64) -> usize| {
+                        (0..=below(2)).map(|_| format!("C{}", below(50))).collect()
+                    };
+                    (0..paths).map(|_| path(&mut below)).collect()
+                })
+                .collect();
+            assert_eq!(paths_of_all(&parts), copied(&parts));
+        }
+    }
+
+    /// Paths are 1,024 at most, and what they name together is bounded too: this has nine choices
+    /// and 8,000 more courses, and took minutes.
+    #[test]
+    fn a_long_prerequisite_with_choices_takes_no_time() {
+        let started = std::time::Instant::now();
+        let raw = [vec!["(A|B)"; 9], vec!["C"; 8_000]].concat().join("&");
+        let paths = parse_to_dnf(&raw);
+        assert_eq!((paths.len(), paths[0].len()), (8, 8_009));
+        assert_eq!((paths[0][8].as_str(), paths[1][8].as_str()), ("A", "B"));
+        // One that is longer than all paths may be together is there all the same.
+        assert_eq!(parse_to_dnf(&vec!["C"; 70_000].join("&")).len(), 1);
+        let either = vec![vec!["C"; 40_000].join("&"); 3].join("|");
+        assert_eq!(parse_to_dnf(&either).len(), 1);
+        let took = started.elapsed();
+        assert!(took.as_secs() < 20, "{took:?}");
+    }
 
     #[test]
     fn test_parse_to_dnf_simple() {
@@ -655,6 +858,64 @@ mod tests {
         // Round-trips losslessly
         let back: PrereqExpr = serde_json::from_str(&json).unwrap();
         assert_eq!(back, expr);
+    }
+
+    /// `{"and": ["A", "B | C"]}` means what `{"and": ["A", {"or": ["B", "C"]}]}` does.
+    #[test]
+    fn test_an_item_that_is_an_expression_keeps_its_meaning() {
+        for (json, text) in [
+            (r#"{"and":["A","B | C"]}"#, "A & (B | C)"),
+            (r#"{"and":["A | B","C | D","E"]}"#, "(A | B) & (C | D) & E"),
+            (r#"{"and":["A","(B | C)"]}"#, "A & (B | C)"),
+            (r#"{"and":["A","(B | C) | D"]}"#, "A & ((B | C) | D)"),
+            (r#"{"and":["A[C]","B[C] | C[C]"]}"#, "A[C] & (B[C] | C[C])"),
+            (r#"{"and":["A","B & C"]}"#, "A & B & C"),
+            (r#"{"and":["A | B"]}"#, "A | B"),
+            (r#"{"or":["A & B","C | D"]}"#, "A & B | C | D"),
+            (r#"{"or":[{"and":["A","B | C"]},"D"]}"#, "A & (B | C) | D"),
+            (r#""A & B | C""#, "A & B | C"),
+        ] {
+            let expression: PrereqExpr = serde_json::from_str(json).expect(json);
+            assert_eq!(expression.to_expression_string(), text, "{json}");
+        }
+        // Read, and written as a tree again, both forms are one.
+        let tree = |json: &str| {
+            let read: PrereqExpr = serde_json::from_str(json).expect(json);
+            parse_to_ast(&read.to_expression_string()).expect(json)
+        };
+        assert_eq!(
+            tree(r#"{"and":["A","B | C"]}"#),
+            tree(r#"{"and":["A",{"or":["B","C"]}]}"#)
+        );
+    }
+
+    #[test]
+    fn test_a_bundle_is_all_of_its_courses_and_a_grade_stays_one() {
+        for (raw, written) in [
+            ("[A, B]", "(A & B)"),
+            ("[A, B] | C", "(A & B) | C"),
+            ("C & [A, B]", "C & (A & B)"),
+            (
+                "([CS1, CS1L] | [CS2, CS2L]) & MA1",
+                "((CS1 & CS1L) | (CS2 & CS2L)) & MA1",
+            ),
+            ("[CS101[C], CS102]", "(CS101[C] & CS102)"),
+            ("[CS101]", "(CS101)"),
+            ("  [ A ,B, ] ", "  (A & B) "),
+            // Grades, one of them set apart from its course.
+            ("CS101[C] & CS102[C-]", "CS101[C] & CS102[C-]"),
+            ("(CS101[C] | CS102[B])", "(CS101[C] | CS102[B])"),
+            ("CS101 [C]", "CS101 [C]"),
+            ("CS101 & [C]", "CS101 & [C]"),
+            ("CS101", "CS101"),
+            ("", ""),
+            // Never closed: left as it is.
+            ("[A, B", "[A, B"),
+            ("CS101 | [", "CS101 | ["),
+            ("CS1] | [CS2, CS3]", "CS1] | (CS2 & CS3)"),
+        ] {
+            assert_eq!(with_bundles_written_out(raw), written, "{raw}");
+        }
     }
 
     #[test]
@@ -754,26 +1015,56 @@ mod tests {
         assert!(!result.contains("CS103"));
     }
 
+    /// A name can hold a space or a point, and is one course in the edges and the branches alike.
     #[test]
-    fn test_extract_all() {
-        let result = extract_all_courses("(CS101 & CS102) | CS103");
-        assert_eq!(result.len(), 3);
-        assert!(result.contains(&"CS101".to_string()));
-        assert!(result.contains(&"CS102".to_string()));
-        assert!(result.contains(&"CS103".to_string()));
+    fn test_the_courses_of_an_expression_are_its_names_as_written() {
+        let courses = |raw: &str| {
+            let expression = parse_to_ast(raw).expect("parses");
+            let courses = expression.courses().into_iter().map(str::to_string);
+            courses.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            courses("(CS101 & CS102) | CS101"),
+            ["CS101", "CS102", "CS101"]
+        );
+        assert_eq!(
+            courses("CS-101 & CS_102[A] | CS.103"),
+            ["CS-101", "CS_102", "CS.103"]
+        );
+
+        let parsed = parse_prerequisites("(CS 101 & CS 102) | CS 103");
+        let edges: Vec<&str> = parsed
+            .edges
+            .iter()
+            .map(|(course, ..)| course.as_str())
+            .collect();
+        assert_eq!(edges, ["CS 101", "CS 102", "CS 103"]);
+        let branches: Vec<_> = parsed.branches.values().flatten().flatten().collect();
+        assert_eq!(branches, edges.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn test_an_expression_is_as_long_as_its_longest_part_or_its_shortest_alternative() {
+        let length = |raw: &str| {
+            let expression = parse_to_ast(raw).expect("parses");
+            expression.length(&mut |course| course.len())
+        };
+        assert_eq!(length("A & BB & CCC"), 3);
+        assert_eq!(length("AA | B | CCC"), 1);
+        assert_eq!(length("AAAA & (BB | C)"), 4);
     }
 
     // Edge case tests
     #[test]
     fn test_parse_empty_string() {
         let result = parse_to_dnf("");
-        assert!(result.is_empty());
+        crate::test_util::assert_empty(&result);
     }
 
     #[test]
     fn test_parse_whitespace_only() {
         let result = parse_to_dnf("   ");
-        assert!(result.is_empty());
+        crate::test_util::assert_empty(&result);
     }
 
     #[test]
@@ -811,8 +1102,55 @@ mod tests {
     fn test_parse_malformed_parens() {
         // Extra closing paren - should still parse what it can
         let result = parse_to_dnf("CS101)");
-        assert!(!result.is_empty());
+        assert!(!result.is_empty(), "expected at least one entry");
         assert!(result[0].contains(&"CS101".to_string()));
+    }
+
+    /// A stray `)` closes nothing, so the operator after it still splits the expression.
+    #[test]
+    fn test_an_unmatched_closing_paren_does_not_hide_later_operators() {
+        let both = strings(&["CS101", "CS102"]);
+        assert_eq!(parse_to_dnf("CS101) & CS102"), vec![both.clone()]);
+        assert_eq!(edge_shape("CS101) & CS102"), (both, Vec::new()));
+        assert_eq!(edge_shape("CS101) | CS102").1.len(), 1);
+    }
+
+    /// Parentheses are matched by position, so a character of more than one byte (here a
+    /// no-break space pasted from a web page) does not stop the outer pair coming off.
+    #[test]
+    fn test_outer_parens_come_off_around_non_ascii_text_and_when_doubled() {
+        let both = strings(&["CS101", "CS102"]);
+        for raw in ["(CS101\u{a0}& CS102)", "((CS101 & CS102))"] {
+            assert_eq!(parse_to_dnf(raw), vec![both.clone()], "{raw}");
+            assert_eq!(edge_shape(raw).0, both, "{raw}");
+        }
+    }
+
+    /// Every parser recurses once per parenthesis level, so an expression of nothing but
+    /// parentheses is refused before it can overflow the stack.
+    #[test]
+    fn test_nesting_past_the_limit_is_refused_by_every_parser() {
+        let nested = |depth: usize| {
+            let open = "(CS102 | (CS103 & ".repeat(depth / 2);
+            format!("{open}CS101{}", ")".repeat(depth / 2 * 2))
+        };
+        let deepest = nested(MAX_NESTING_DEPTH);
+        assert!(!exceeds_max_nesting(&deepest));
+        assert!(parse_to_ast(&deepest).is_some());
+
+        let hostile = [
+            nested(MAX_NESTING_DEPTH + 2),
+            format!("{}CS101{}", "(".repeat(100_000), ")".repeat(100_000)),
+            nested(100_000),
+            "(".repeat(100_000),
+        ];
+        for raw in &hostile {
+            assert!(exceeds_max_nesting(raw));
+            assert_eq!(parse_to_ast(raw), None);
+            crate::test_util::assert_empty(&parse_to_dnf(raw));
+            assert_eq!(parse_prerequisites(raw), ParsedPrerequisites::default());
+            assert!(extract_strict_prerequisites(raw).is_empty());
+        }
     }
 
     #[test]
@@ -833,7 +1171,7 @@ mod tests {
     fn test_parse_with_numbers_only() {
         let result = parse_to_dnf("CS101 & 123");
         // Parser will attempt to parse "123" as a course
-        assert!(!result.is_empty());
+        assert!(!result.is_empty(), "expected at least one entry");
         assert!(result[0].contains(&"CS101".to_string()));
         // The number "123" might be included since it's > 1 char
         // This is expected behavior - parser doesn't validate course format
@@ -1143,13 +1481,6 @@ mod tests {
     }
 
     #[test]
-    fn test_extract_all_with_special_chars() {
-        let result = extract_all_courses("CS-101 & CS_102[A] | CS.103");
-        // Should extract courses even with special chars
-        assert!(!result.is_empty());
-    }
-
-    #[test]
     fn test_dnf_bounds_pathological_and_of_ors() {
         // `(A0|B0) & (A1|B1) & … & (A29|B29)` is 2^30 ≈ 1.07e9 DNF paths
         // unbounded — the exact explosion that hung render_plan_graph. The cap
@@ -1192,6 +1523,6 @@ mod tests {
             .join(" | ");
         let paths = parse_to_dnf(&expr);
         assert!(paths.len() <= MAX_DNF_PATHS, "wide OR must be capped");
-        assert!(!paths.is_empty());
+        assert!(!paths.is_empty(), "expected at least one path");
     }
 }

@@ -7,9 +7,10 @@
 //! the pool will contain before committing to the requirement definition.
 
 use crate::core::degree::audit::extract_course_level;
-use crate::core::degree::{parse_degree_auto, DegreeParseError, RequirementResolver};
+use crate::core::degree::{parse_degree_auto, RequirementResolver};
+use crate::core::json::error_code;
 use crate::core::models::degree::FromClause;
-use crate::mcp::tools::shared::DegreeSourceArgs;
+use crate::mcp::tools::shared::{format_degree_parse_error, DegreeSourceArgs};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
@@ -55,12 +56,15 @@ pub struct MatchedCourse {
 }
 
 /// Response for `find_courses_matching`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct FindCoursesMatchingResponse {
     /// True when the YAML parsed and the pool was resolved (even if empty).
     pub success: bool,
     /// Error message when `success` is false.
     pub error: Option<String>,
+    /// Why, when the cause is known: see [`error_code`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
     /// Patterns echoed back from the request for correlation.
     pub patterns: Vec<String>,
     /// Patterns / course keys echoed back from the `exclude` field.
@@ -87,18 +91,21 @@ pub fn execute(
     exclude: Vec<String>,
 ) -> FindCoursesMatchingResponse {
     if patterns.is_empty() {
-        return error_response(
-            patterns,
-            exclude,
-            "Provide at least one pattern (e.g. \"CS:300+\").",
-        );
+        return FindCoursesMatchingResponse {
+            code: Some(error_code::BAD_ARGUMENTS),
+            ..error_response(
+                patterns,
+                exclude,
+                "Provide at least one pattern (e.g. \"CS:300+\").",
+            )
+        };
     }
 
     // YAML or unified JSON, as every other degree tool accepts: a stored program's
     // document arrives as JSON.
     let program = match parse_degree_auto(yaml_content) {
         Ok((p, _warnings)) => p,
-        Err(e) => return error_response(patterns, exclude, format_parse_error(&e)),
+        Err(e) => return error_response(patterns, exclude, format_degree_parse_error(&e)),
     };
 
     // Drive the existing resolver via a synthesised FromClause; same path
@@ -140,6 +147,7 @@ pub fn execute(
     FindCoursesMatchingResponse {
         success: true,
         error: None,
+        code: None,
         patterns,
         exclude,
         match_count,
@@ -165,18 +173,11 @@ fn error_response(
     error: impl Into<String>,
 ) -> FindCoursesMatchingResponse {
     FindCoursesMatchingResponse {
-        success: false,
         error: Some(error.into()),
         patterns,
         exclude,
-        match_count: 0,
-        matched: Vec::new(),
-        note: None,
+        ..FindCoursesMatchingResponse::default()
     }
-}
-
-fn format_parse_error(e: &DegreeParseError) -> String {
-    crate::mcp::tools::shared::format_degree_parse_error(e)
 }
 
 // ============================================================================
@@ -323,5 +324,12 @@ courses:
         assert_eq!(cs300.title.as_deref(), Some("Algorithms"));
         assert_eq!(cs300.prefix.as_deref(), Some("CS"));
         assert_eq!(cs300.level, Some(300));
+    }
+
+    #[test]
+    fn no_pattern_is_a_bad_argument() {
+        let response = execute(TEST_YAML, Vec::new(), Vec::new());
+        assert!(!response.success);
+        assert_eq!(response.code, Some(error_code::BAD_ARGUMENTS));
     }
 }

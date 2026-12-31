@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use crate::core::database::{tables, DbClient, QueryFilters};
-use crate::core::json::{parse_json_array, to_json_pretty};
+use crate::core::json::{cut_to, error_code, parse_json_array, to_json_pretty};
 use serde::{Deserialize, Serialize};
 
 /// Request parameters for `search_cip_codes`
@@ -47,6 +47,9 @@ struct CipCodeResult {
 #[derive(Debug, Serialize)]
 struct SearchCipCodesResponse {
     count: usize,
+    /// That more match than are listed.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    truncated: bool,
     cip_codes: Vec<CipCodeResult>,
 }
 
@@ -55,6 +58,7 @@ pub async fn execute_json(client: &Arc<DbClient>, req: SearchCipCodesRequest) ->
     if req.query.is_none() && req.prefix.is_none() {
         return serde_json::json!({
             "error": "Provide at least one of: query (title keyword) or prefix (CIP code prefix)",
+            "code": error_code::BAD_ARGUMENTS,
             "examples": {
                 "query": "search_cip_codes {\"query\": \"computer science\"}",
                 "prefix": "search_cip_codes {\"prefix\": \"11.\"}",
@@ -71,17 +75,60 @@ pub async fn execute_json(client: &Arc<DbClient>, req: SearchCipCodesRequest) ->
         .ilike("title", req.query.as_deref());
 
     let result = match client
-        .select(tables::CIP_CODES, "cip_code,title", &filters, Some(limit))
+        .select(
+            tables::CIP_CODES,
+            "cip_code,title",
+            &filters,
+            Some(limit + 1),
+        )
         .await
     {
         Ok(v) => v,
-        Err(e) => return e.to_json("searching CIP codes"),
+        Err(e) => return e.to_json("searching CIP codes", client.endpoint()),
     };
 
-    let cip_codes: Vec<CipCodeResult> = parse_json_array(&result);
+    let mut cip_codes: Vec<CipCodeResult> = parse_json_array(&result);
+    let truncated = cut_to(&mut cip_codes, limit);
 
     to_json_pretty(&SearchCipCodesResponse {
         count: cip_codes.len(),
+        truncated,
         cip_codes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_search_that_stops_at_its_limit_says_that_there_is_more() {
+        for (there, is_cut) in [(2, false), (3, true)] {
+            let row = serde_json::json!({ "cip_code": "11.0701", "title": "t" });
+            let rows = serde_json::to_string(&vec![row; there]).unwrap();
+            let backend =
+                crate::core::database::test_backend::routed(vec![("limit=3", rows)]).await;
+            let request = serde_json::json!({ "prefix": "11.", "limit": 2 });
+            let request = serde_json::from_value(request).unwrap();
+            let found = execute_json(&Arc::new(backend.client), request).await;
+            assert!(found.contains("\"count\": 2"), "{found}");
+            assert_eq!(found.contains("\"truncated\": true"), is_cut, "{found}");
+        }
+    }
+
+    #[tokio::test]
+    async fn neither_query_nor_prefix_is_a_bad_argument_and_reaches_no_backend() {
+        let client = Arc::new(crate::core::database::test_backend::unreachable());
+        let out = execute_json(
+            &client,
+            SearchCipCodesRequest {
+                query: None,
+                prefix: None,
+                limit: None,
+            },
+        )
+        .await;
+        let out: serde_json::Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(out["code"], error_code::BAD_ARGUMENTS, "{out}");
+    }
 }

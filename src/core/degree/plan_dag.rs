@@ -8,10 +8,11 @@
 //! lengthen paths and widen fan-out, so the two paths reported complexity roughly 19%
 //! apart on one degree.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 
 use crate::core::models::course_graph::CourseGraph;
 use crate::core::models::DAG;
+use crate::core::report::inputs::Equivalences;
 
 /// Build the DAG induced by `courses`, keeping only edges between courses in the plan.
 ///
@@ -38,7 +39,7 @@ use crate::core::models::DAG;
 pub fn build_plan_dag(
     courses: &[String],
     graph: &CourseGraph,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     include_courses: &HashSet<String>,
 ) -> DAG {
     let plan: HashSet<&str> = courses.iter().map(String::as_str).collect();
@@ -175,9 +176,8 @@ pub(crate) fn select_or_group_branch<'b>(
 /// How many courses in the plan, other than `excluding`, list `course` as a prerequisite
 /// or corequisite.
 ///
-/// References of every kind count, not just required ones — that is the *counting rule*
-/// the CLI used, and tightening it would move edge selection, so it is left alone here
-/// and tracked in `docs/clean-up-analysis-todo.md`.
+/// References of every kind count, not just required ones. Counting only those would move edge
+/// selection, and with it stored figures.
 ///
 /// `CourseNode::dependents` is the reverse index the graph already maintains;
 /// `break_cycles` prunes it alongside the forward edges, so it cannot name an edge that
@@ -206,28 +206,25 @@ fn in_plan_references(
 /// CS4820 itself; the self-loop made the plan's metrics fail and the plan was discarded
 /// (614 of 9,978 plans for the BA, 1,033 of 5,922 for Miami's BS).
 ///
-/// `pub(crate)` for one other caller: `report::visualization::curriculum_graph`, which
-/// draws the graph. The picture and the metrics must resolve an equivalence to the same
-/// course, and two implementations that agree only by comment is the failure mode this
-/// module exists to end.
+/// `pub(crate)` for one other caller: `plan_validation`. The check of a plan and its metrics
+/// must resolve an equivalence to the same course, and two implementations that agree only by
+/// comment is the failure mode this module exists to end.
 ///
-/// Lexicographic minimum rather than the first hit: `equivalences` values are `HashSet`s,
+/// Lexicographic minimum rather than the first hit: the groups of `equivalences` are `HashSet`s,
 /// so `find_map` would pick whichever the per-process hash order yielded. That choice
 /// becomes a DAG edge, shifts delay factors, and moves the scheduled term — an observed
 /// source of run-to-run variation.
 pub(crate) fn equivalent_in_plan<'a>(
     course: &str,
     dependent: &str,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     plan: &HashSet<&'a str>,
 ) -> Option<&'a str> {
-    equivalences.get(course).and_then(|equivs| {
-        equivs
-            .iter()
-            .filter(|eq| eq.as_str() != dependent)
-            .filter_map(|eq| plan.get(eq.as_str()).copied())
-            .min()
-    })
+    equivalences
+        .of(course)
+        .filter(|eq| *eq != dependent)
+        .filter_map(|eq| plan.get(eq).copied())
+        .min()
 }
 
 // ============================================================================
@@ -239,11 +236,15 @@ mod tests {
     use super::*;
     use crate::core::models::course_graph::{CourseNode, PrerequisiteEdge, PrerequisiteType};
 
+    /// One group of courses that stand in for each other.
+    fn interchangeable(group: &[&str]) -> Equivalences {
+        std::iter::once(group.iter().map(ToString::to_string).collect()).collect()
+    }
+
     /// A course with the given prerequisite edges.
     fn node(key: &str, edges: Vec<(&str, PrerequisiteType, Option<usize>)>) -> CourseNode {
         CourseNode {
             key: key.to_string(),
-            has_course_data: true,
             prerequisites: edges
                 .into_iter()
                 .map(|(p, t, g)| PrerequisiteEdge {
@@ -279,8 +280,7 @@ mod tests {
     fn ordered_deps<'a>(dag: &'a DAG, course: &str) -> Vec<&'a str> {
         dag.dependencies
             .get(course)
-            .map(|v| v.iter().map(String::as_str).collect())
-            .unwrap_or_default()
+            .map_or_default(|v| v.iter().map(String::as_str).collect())
     }
 
     /// CSU's MATH156: `(MATH124 & MATH126) | MATH127`, built as the analysis builds it.
@@ -288,7 +288,12 @@ mod tests {
 
     fn math156_deps(courses: &[&str], include: &[&str]) -> Vec<String> {
         let include: HashSet<String> = include.iter().map(ToString::to_string).collect();
-        let dag = build_plan_dag(&plan(courses), &math156_graph(), &HashMap::new(), &include);
+        let dag = build_plan_dag(
+            &plan(courses),
+            &math156_graph(),
+            &Equivalences::default(),
+            &include,
+        );
         deps(&dag, "MATH156")
             .into_iter()
             .map(str::to_string)
@@ -342,7 +347,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["CS101", "CS102", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(
@@ -373,7 +378,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["A1", "A2", "B1", "B2", "TARGET"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(
@@ -400,7 +405,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["M1", "M2", "CS300"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(deps(&dag, "CS300"), ["M1", "M2"]);
@@ -424,7 +429,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["CS101", "CS102", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &forced,
         );
         assert_eq!(deps(&dag, "CS201"), ["CS102"]);
@@ -450,7 +455,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["ZCS101", "ACS102", "CS250", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(deps(&dag, "CS201"), ["ZCS101"]);
@@ -465,7 +470,12 @@ mod tests {
                 ("CS102", PrerequisiteType::Optional, Some(0)),
             ],
         )]);
-        let dag = build_plan_dag(&plan(&["CS201"]), &g, &HashMap::new(), &HashSet::new());
+        let dag = build_plan_dag(
+            &plan(&["CS201"]),
+            &g,
+            &Equivalences::default(),
+            &HashSet::new(),
+        );
         assert!(
             deps(&dag, "CS201").is_empty(),
             "expected no edge on CS201, got {:?}",
@@ -486,7 +496,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["LAB101", "PHY101"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert!(
@@ -502,11 +512,7 @@ mod tests {
             node("MATH241", vec![]),
             node("CS201", vec![("MATH140", PrerequisiteType::Required, None)]),
         ]);
-        let mut equivs = HashMap::new();
-        equivs.insert(
-            "MATH140".to_string(),
-            std::iter::once("MATH241".to_string()).collect::<HashSet<_>>(),
-        );
+        let equivs = interchangeable(&["MATH140", "MATH241"]);
         let dag = build_plan_dag(&plan(&["MATH241", "CS201"]), &g, &equivs, &HashSet::new());
         assert_eq!(deps(&dag, "CS201"), ["MATH241"]);
     }
@@ -519,12 +525,7 @@ mod tests {
             node("CS4820", vec![("CS2800", PrerequisiteType::Required, None)]),
             node("CS9000", vec![]),
         ]);
-        let group: HashSet<String> = ["CS2800", "CS4820", "CS9000"]
-            .into_iter()
-            .map(String::from)
-            .collect();
-        let equivs: HashMap<String, HashSet<String>> =
-            group.iter().map(|c| (c.clone(), group.clone())).collect();
+        let equivs = interchangeable(&["CS2800", "CS4820", "CS9000"]);
         let cases: [(&[&str], &[&str]); 3] = [
             // The self-loop that made the plan's metrics fail.
             (&["CS4820"], &[]),
@@ -562,9 +563,9 @@ mod tests {
             ),
         ]);
         let courses = plan(&["A1", "A2", "A3", "B1", "B2", "T"]);
-        let first = build_plan_dag(&courses, &g, &HashMap::new(), &HashSet::new());
+        let first = build_plan_dag(&courses, &g, &Equivalences::default(), &HashSet::new());
         for i in 0..50 {
-            let again = build_plan_dag(&courses, &g, &HashMap::new(), &HashSet::new());
+            let again = build_plan_dag(&courses, &g, &Equivalences::default(), &HashSet::new());
             assert_eq!(
                 ordered_deps(&first, "T"),
                 ordered_deps(&again, "T"),
@@ -595,7 +596,12 @@ mod tests {
         ] {
             let group = (t == PrerequisiteType::Optional).then_some(0);
             let g = graph_of(vec![node("P", vec![]), node("C", vec![("P", t, group)])]);
-            let dag = build_plan_dag(&plan(&["P", "C"]), &g, &HashMap::new(), &HashSet::new());
+            let dag = build_plan_dag(
+                &plan(&["P", "C"]),
+                &g,
+                &Equivalences::default(),
+                &HashSet::new(),
+            );
             assert_eq!(
                 deps(&dag, "C").len(),
                 expected_edges(t),
@@ -616,7 +622,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["CS101", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert!(
@@ -644,7 +650,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["ZCS101", "ACS102", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(deps(&dag, "CS201"), ["ACS102"]);
@@ -672,7 +678,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["ZCS101", "ACS102", "CS250", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &forced,
         );
         assert_eq!(deps(&dag, "CS201"), ["ACS102"]);
@@ -706,7 +712,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["ACS101", "BCS103", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &forced,
         );
         assert_eq!(deps(&dag, "CS201"), ["ACS101"]);
@@ -731,11 +737,7 @@ mod tests {
                 ],
             ),
         ]);
-        let mut equivs = HashMap::new();
-        equivs.insert(
-            "MATH140".to_string(),
-            std::iter::once("MATH241".to_string()).collect::<HashSet<_>>(),
-        );
+        let equivs = interchangeable(&["MATH140", "MATH241"]);
         let dag = build_plan_dag(&plan(&["MATH241", "CS201"]), &g, &equivs, &HashSet::new());
         assert!(
             deps(&dag, "CS201").is_empty(),
@@ -746,7 +748,7 @@ mod tests {
 
     #[test]
     fn the_lexicographically_smallest_equivalent_in_the_plan_is_chosen() {
-        // `equivalences` values are `HashSet`s. Taking the first hit would pick whichever
+        // the groups of `equivalences` are `HashSet`s. Taking the first hit would pick whichever
         // the per-process hash order yielded, and that choice becomes a DAG edge. Three
         // candidates over 50 builds, so a wrong pick cannot stay lucky.
         let g = graph_of(vec![
@@ -760,14 +762,7 @@ mod tests {
             // Rebuilt every iteration on purpose. A `HashSet` allocated once keeps one
             // iteration order for the life of the process, so hoisting this would sample
             // a single order 50 times and a first-hit implementation could pass by luck.
-            let mut equivs = HashMap::new();
-            equivs.insert(
-                "MATH140".to_string(),
-                ["MATH241", "MATH152", "MATH999"]
-                    .into_iter()
-                    .map(String::from)
-                    .collect::<HashSet<_>>(),
-            );
+            let equivs = interchangeable(&["MATH140", "MATH241", "MATH152", "MATH999"]);
             let dag = build_plan_dag(&courses, &g, &equivs, &HashSet::new());
             assert_eq!(deps(&dag, "CS201"), ["MATH152"], "build {i}");
         }
@@ -782,11 +777,7 @@ mod tests {
             node("MATH241", vec![]),
             node("CS201", vec![("MATH140", PrerequisiteType::Required, None)]),
         ]);
-        let mut equivs = HashMap::new();
-        equivs.insert(
-            "MATH140".to_string(),
-            std::iter::once("MATH241".to_string()).collect::<HashSet<_>>(),
-        );
+        let equivs = interchangeable(&["MATH140", "MATH241"]);
         let dag = build_plan_dag(
             &plan(&["MATH140", "MATH241", "CS201"]),
             &g,
@@ -802,14 +793,10 @@ mod tests {
             node("CS101", vec![]),
             node("CS201", vec![("MATH140", PrerequisiteType::Required, None)]),
         ]);
-        let mut equivs = HashMap::new();
-        equivs.insert(
-            "MATH140".to_string(),
-            std::iter::once("MATH241".to_string()).collect::<HashSet<_>>(),
-        );
+        let equivs = interchangeable(&["MATH140", "MATH241"]);
         for (label, e) in [
             ("with an unrelated equivalence", &equivs),
-            ("with no equivalences", &HashMap::new()),
+            ("with no equivalences", &Equivalences::default()),
         ] {
             let dag = build_plan_dag(&plan(&["CS101", "CS201"]), &g, e, &HashSet::new());
             assert!(
@@ -828,7 +815,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["CS101", "ELEC_01"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert!(
@@ -865,7 +852,7 @@ mod tests {
             ),
         ]);
         let courses = plan(&["ZREQ", "AREQ", "BOPT", "AOPT", "T"]);
-        let dag = build_plan_dag(&courses, &g, &HashMap::new(), &HashSet::new());
+        let dag = build_plan_dag(&courses, &g, &Equivalences::default(), &HashSet::new());
         assert_eq!(
             ordered_deps(&dag, "T"),
             ["ZREQ", "AREQ", "AOPT", "BOPT"],
@@ -899,7 +886,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["ZCS101", "ACS102", "CS250", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(deps(&dag, "CS201"), ["ZCS101"]);
@@ -928,7 +915,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["ZCS101", "ACS102", "CS201"]),
             &g,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(deps(&dag, "CS201"), ["ACS102"]);
@@ -953,7 +940,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["AOPT", "ZOPT", "CS250", "CS201"]),
             &referenced,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(
@@ -975,7 +962,7 @@ mod tests {
         let dag = build_plan_dag(
             &plan(&["AOPT", "ZOPT", "CS201"]),
             &unreferenced,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashSet::new(),
         );
         assert_eq!(

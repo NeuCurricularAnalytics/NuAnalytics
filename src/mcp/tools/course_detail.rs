@@ -11,11 +11,12 @@
 //! read only when `include_analysis` is true (default).
 
 use crate::core::degree::audit::extract_course_level;
-use crate::core::degree::{parse_degree_auto, DegreeParseError};
+use crate::core::degree::parse_degree_auto;
+use crate::core::json::error_code;
 use crate::core::models::CourseGraph;
 use crate::core::DegreeProgram;
 use crate::mcp::tools::analyze::{metric_stats_json, MetricStatsJson};
-use crate::mcp::tools::shared::DegreeSourceArgs;
+use crate::mcp::tools::shared::{format_degree_parse_error, DegreeSourceArgs};
 use crate::mcp::tools::view::AnalysisView;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -46,7 +47,7 @@ pub struct GetCourseDetailRequest {
     pub course_id: String,
 
     /// When true (default), also run the analysis pipeline and include
-    /// `analysis` with per-course metric medians + plan-level term placement.
+    /// `analysis` with the course's metrics over the plans and its term in each selected plan.
     /// Set false to skip plan generation entirely.
     #[schemars(
         description = "Include analysis-derived stats + term placement per selected plan (default true). Set false to skip the analysis pass (~10x faster, static data only)."
@@ -75,7 +76,8 @@ pub struct PlanPlacement {
 pub struct CourseAnalysis {
     /// Complexity contribution distribution.
     pub complexity: MetricStatsJson,
-    /// Centrality (incoming + outgoing edge count) distribution.
+    /// Centrality (total length of the full prerequisite paths through the course). In a run
+    /// stored before 0.9, `median` is the mean of this and the metrics below.
     pub centrality: MetricStatsJson,
     /// Delay-factor distribution.
     pub delay: MetricStatsJson,
@@ -86,12 +88,15 @@ pub struct CourseAnalysis {
 }
 
 /// Complete response for `get_course_detail`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct CourseDetailResponse {
     /// True when the YAML parsed and the requested course was found.
     pub success: bool,
     /// Error message when `success` is false (parse error or unknown course).
     pub error: Option<String>,
+    /// Why, when the cause is known: see [`error_code`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
 
     /// Echoed back from the request so callers can correlate responses.
     pub course_id: String,
@@ -143,14 +148,12 @@ pub fn execute(
 ) -> CourseDetailResponse {
     let program = match parse_degree_auto(yaml_content) {
         Ok((p, _warnings)) => p,
-        Err(e) => return error_response(course_id, format_parse_error(&e)),
+        Err(e) => return error_response(course_id, format_degree_parse_error(&e)),
     };
 
-    if !program.courses.contains_key(course_id) {
-        return error_response(
-            course_id,
-            format!("Course {course_id:?} is not defined in this degree's `courses:` map."),
-        );
+    // Before the analysis, which a course that is not there would waste.
+    if let Some(refusal) = refuse_unknown_course(course_id, &program) {
+        return refusal;
     }
 
     if include_analysis {
@@ -201,7 +204,7 @@ fn populate_static_fields(
         .unwrap_or_default();
 
     let level = extract_course_level(course_id);
-    let in_major_subjects = is_major_subject(course_id, program);
+    let in_major_subjects = program.is_of_major(course_id).unwrap_or(false);
 
     let (direct_prerequisites, dependents) = graph.get(course_id).map_or_else(
         || (Vec::new(), Vec::new()),
@@ -217,14 +220,14 @@ fn populate_static_fields(
 
     let transitive_prerequisites = graph
         .structured_prerequisite_chain(course_id)
-        .map(|chain| chain.branches)
-        .unwrap_or_default();
+        .map_or_default(|chain| chain.branches);
 
     let requirements_referencing = find_requirements_referencing(program, course_id);
 
     CourseDetailResponse {
         success: true,
         error: None,
+        code: None,
         course_id: course_id.to_string(),
         title,
         prefix,
@@ -249,6 +252,10 @@ pub(crate) fn present_json(course_id: &str, view: &AnalysisView<'_>) -> String {
 
 /// The response for one course of an analysis, fresh or stored.
 fn build_response_with_analysis(course_id: &str, view: &AnalysisView<'_>) -> CourseDetailResponse {
+    // A stored run arrives here without passing [`execute`]'s own check.
+    if let Some(refusal) = refuse_unknown_course(course_id, view.program) {
+        return refusal;
+    }
     let analysis = course_analysis(course_id, view);
     populate_static_fields(course_id, view.program, view.graph, Some(analysis))
 }
@@ -273,30 +280,11 @@ fn course_analysis(course_id: &str, view: &AnalysisView<'_>) -> CourseAnalysis {
         })
         .collect();
 
-    let (complexity, centrality, delay, blocking) = stats.map_or_else(
-        || {
-            (
-                MetricStatsJson::default(),
-                MetricStatsJson::default(),
-                MetricStatsJson::default(),
-                MetricStatsJson::default(),
-            )
-        },
-        |s| {
-            (
-                metric_stats_json(&s.complexity),
-                metric_stats_json(&s.centrality),
-                metric_stats_json(&s.delay),
-                metric_stats_json(&s.blocking),
-            )
-        },
-    );
-
     CourseAnalysis {
-        complexity,
-        centrality,
-        delay,
-        blocking,
+        complexity: stats.map_or_default(|s| metric_stats_json(&s.complexity)),
+        centrality: stats.map_or_default(|s| metric_stats_json(&s.centrality)),
+        delay: stats.map_or_default(|s| metric_stats_json(&s.delay)),
+        blocking: stats.map_or_default(|s| metric_stats_json(&s.blocking)),
         appears_in_selected_plans,
     }
 }
@@ -321,43 +309,23 @@ fn find_requirements_referencing(program: &DegreeProgram, course_id: &str) -> Ve
     hits
 }
 
-/// Case-insensitive check that `course_id`'s prefix is in
-/// `degree.major_subjects`. Returns false when no `major_subjects` is set.
-fn is_major_subject(course_id: &str, program: &DegreeProgram) -> bool {
-    let Some(subjects) = program.degree.major_subjects.as_ref() else {
-        return false;
-    };
-    let digit_pos = course_id.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
-    if digit_pos == 0 {
-        return false;
-    }
-    let prefix = &course_id[..digit_pos];
-    subjects.iter().any(|s| s.eq_ignore_ascii_case(prefix))
+/// The refusal for a course the degree does not define; `None` when it does.
+fn refuse_unknown_course(course_id: &str, program: &DegreeProgram) -> Option<CourseDetailResponse> {
+    (!program.courses.contains_key(course_id)).then(|| CourseDetailResponse {
+        code: Some(error_code::SOURCE_NOT_FOUND),
+        ..error_response(
+            course_id,
+            format!("Course {course_id:?} is not defined in this degree's `courses:` map."),
+        )
+    })
 }
 
 fn error_response(course_id: &str, error: impl Into<String>) -> CourseDetailResponse {
     CourseDetailResponse {
-        success: false,
         error: Some(error.into()),
         course_id: course_id.to_string(),
-        title: None,
-        prefix: None,
-        number: None,
-        credits: 0.0,
-        level: None,
-        in_major_subjects: false,
-        raw_prerequisites: None,
-        direct_prerequisites: Vec::new(),
-        transitive_prerequisites: Vec::new(),
-        dependents: Vec::new(),
-        cross_listed_as: Vec::new(),
-        requirements_referencing: Vec::new(),
-        analysis: None,
+        ..CourseDetailResponse::default()
     }
-}
-
-fn format_parse_error(e: &DegreeParseError) -> String {
-    crate::mcp::tools::shared::format_degree_parse_error(e)
 }
 
 // ============================================================================
@@ -452,6 +420,7 @@ courses:
         assert!(!response.success);
         let err = response.error.expect("error must be populated");
         assert!(err.contains("NOPE999"));
+        assert_eq!(response.code, Some(error_code::SOURCE_NOT_FOUND));
     }
 
     #[test]
@@ -480,7 +449,7 @@ courses:
     #[test]
     fn test_cross_listed_field_is_empty_when_absent() {
         let response = execute(TEST_YAML, "CS101", false, None);
-        assert!(response.cross_listed_as.is_empty());
+        crate::test_util::assert_empty(&response.cross_listed_as);
     }
 
     #[test]

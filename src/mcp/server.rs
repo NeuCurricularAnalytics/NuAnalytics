@@ -7,6 +7,7 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 
 use crate::core::config::DatabaseConfig;
+use crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS;
 use crate::mcp::tools::{
     analyze, audit, convert, course_detail, match_courses, plan_graph, reference, report, samples,
     shared, trim, validate, AnalyzeDegreeRequest, AuditDegreeRequest, ConvertDegreeRequest,
@@ -16,7 +17,7 @@ use crate::mcp::tools::{
 };
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{ServerCapabilities, ServerInfo},
+    model::{JsonObject, ServerCapabilities, ServerInfo},
     tool, tool_handler, tool_router,
     transport::stdio,
     ServerHandler, ServiceExt,
@@ -149,8 +150,8 @@ impl NuAnalyticsMcpServer {
 
     /// Convert a degree between formats
     #[tool(
-        description = "Convert a degree between formats: any source — YAML, unified JSON, or an ai-landscape program or cluster JSON — out as unified JSON (default) or YAML. For a cluster file, omit program to list its programs. output_path writes the result instead of returning it, which is how a stored program is exported.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        description = "Convert a degree between formats: any source — YAML, unified JSON, or an ai-landscape program or cluster JSON — out as unified JSON (default) or YAML. For a cluster file, omit program to list its programs. output_path (a .json, .yaml or .yml file) writes the result instead of returning it, which is how a stored program is exported, unchanged; it refuses to replace a file unless overwrite=true. Elsewhere, free electives that only fill the total are marked; fills_to_total_set_on names them.",
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn convert_degree(&self, Parameters(req): Parameters<ConvertDegreeRequest>) -> String {
         let format = req.format.unwrap_or_default();
@@ -158,7 +159,7 @@ impl NuAnalyticsMcpServer {
         let output_path = req.output_path;
         let overwrite = req.overwrite.unwrap_or(false);
         let pretty = req.pretty.unwrap_or(true);
-        self.run_yaml_tool("convert_degree", req.source, move |text, _| {
+        self.run_yaml_tool("convert_degree", req.source, move |text, origin| {
             convert::execute_json(
                 text,
                 &convert::ConvertOptions {
@@ -167,6 +168,7 @@ impl NuAnalyticsMcpServer {
                     pretty,
                     output_path: output_path.as_deref(),
                     overwrite,
+                    is_stored: origin.program_key.is_some(),
                 },
             )
         })
@@ -191,69 +193,58 @@ impl NuAnalyticsMcpServer {
 
     /// Audit a degree program YAML
     #[tool(
-        description = "Audit a degree beyond validity: upper-level courses missing prerequisites, and deep prerequisite chains, each given as structured branches. chain_threshold sets the depth that counts as deep.",
+        description = "Audit a degree beyond validity: upper-level courses missing prerequisites, and deep prerequisite chains, each given as structured branches. chain_threshold sets the depth that counts as deep. findings lists what looks like a mistake in the document, with a severity (3 likely wrong, 2 needs checking, 1 note); score adds up their squares, to rank documents by which to look at first.",
         annotations(read_only_hint = true)
     )]
     fn audit_degree(&self, Parameters(req): Parameters<AuditDegreeRequest>) -> String {
         let chain_threshold = req.chain_threshold;
         let include_missing_intermediate = req.include_missing_intermediate_prereqs.unwrap_or(true);
+        let limits = match req.prerequisite_share_limits().checked() {
+            Ok(limits) => limits,
+            Err(why) => return shared::bad_arguments(why),
+        };
         self.run_yaml_tool("audit_degree", req.source, move |yaml, _| {
-            audit::execute_json(yaml, chain_threshold, include_missing_intermediate)
+            audit::execute_json(yaml, chain_threshold, include_missing_intermediate, limits)
         })
     }
 
     /// Analyze a degree program YAML
     #[tool(
-        description = "A degree's plan metrics: complexity, delay and credits as five-number summaries, plus curated selected_plans (shortest, longest, random samples). A stored program is read from its stored run (variant, default full) and nothing is enumerated; any other source, or fresh=true, enumerates plans afresh, bounded by max_plans and analysis_timeout_seconds. is_full_population says whether every plan was seen, and tool_followups suggest a stable cutoff for large degrees.",
+        description = "A degree's plan metrics: complexity, delay and credits as summaries with a coefficient of variation (cv), blocking_share, and selected_plans (shortest, longest, random samples). A stored program is read from its stored run (variant, default full); any other source, or fresh=true, enumerates plans afresh, up to max_plans. is_full_population says whether every plan was seen. document_metrics (elective_share, effective_choice_ways, usable_options, …) come from the requirements, not the plans.",
         annotations(read_only_hint = true)
     )]
     fn analyze_degree(&self, Parameters(req): Parameters<AnalyzeDegreeRequest>) -> String {
         let include_courses = req
             .include_courses
             .map(|s| crate::core::json::parse_comma_list(&s));
-        let include_per_course_metrics = req.include_per_course_metrics.unwrap_or(false);
-        let include_placeholder_metrics = req.include_placeholder_metrics.unwrap_or(false);
-        let random_seed = req.random_seed;
-        let analysis_timeout_seconds = req.analysis_timeout_seconds;
-        let max_plans = req.max_plans;
-        let target_course = req.target_course;
+        let options = analyze::AnalyzeOptions {
+            max_plans: req.max_plans,
+            include_courses: include_courses.as_deref(),
+            include_per_course_metrics: req.include_per_course_metrics.unwrap_or(false),
+            include_placeholder_metrics: req.include_placeholder_metrics.unwrap_or(false),
+            random_seed: req.random_seed,
+            analysis_timeout_seconds: req.analysis_timeout_seconds,
+            target_course: req.target_course.as_deref(),
+            elective_min_options: req.elective_min_options,
+        };
         let generation = [
-            ("max_plans", max_plans.is_some()),
-            ("include_courses", include_courses.is_some()),
-            ("random_seed", random_seed.is_some()),
+            ("max_plans", options.max_plans.is_some()),
+            ("include_courses", options.include_courses.is_some()),
+            ("random_seed", options.random_seed.is_some()),
             (
                 "analysis_timeout_seconds",
-                analysis_timeout_seconds.is_some(),
+                options.analysis_timeout_seconds.is_some(),
             ),
             // Never stored: where one course lands is computed during enumeration.
-            ("target_course", target_course.is_some()),
+            ("target_course", options.target_course.is_some()),
         ];
         self.run_analysis_tool(
             "analyze_degree",
             req.source,
             &req.run,
             &generation,
-            |view| {
-                analyze::view_json(
-                    view,
-                    include_per_course_metrics,
-                    include_placeholder_metrics,
-                )
-            },
-            move |yaml, _| {
-                analyze::execute_json(
-                    yaml,
-                    &analyze::AnalyzeOptions {
-                        max_plans,
-                        include_courses: include_courses.as_deref(),
-                        include_per_course_metrics,
-                        include_placeholder_metrics,
-                        random_seed,
-                        analysis_timeout_seconds,
-                        target_course: target_course.as_deref(),
-                    },
-                )
-            },
+            |view, _| analyze::view_json(view, &options),
+            |yaml, _| analyze::execute_json(yaml, &options),
         )
     }
 
@@ -283,15 +274,15 @@ impl NuAnalyticsMcpServer {
             req.source,
             &req.run,
             &[("max_plans", max_plans.is_some())],
-            |view| course_detail::present_json(&stored_course, view),
+            |view, _| course_detail::present_json(&stored_course, view),
             move |yaml, _| course_detail::execute_json(yaml, &course_id, true, max_plans),
         )
     }
 
     /// Trim a degree program YAML to a single shortest-entry-path variant
     #[tool(
-        description = "Collapse a degree's prerequisite alternatives and select lists to one shortest entry path per course, except inside protected subjects (its major_subjects plus keep_all). Returns the trimmed YAML and trimmed_degree, a reference later calls take as degree; output_path also writes it, never over the input.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        description = "Collapse a degree's prerequisite alternatives and select lists to one shortest entry path per course, except inside protected subjects (its major_subjects plus keep_all). Returns the trimmed YAML and trimmed_degree, a reference later calls take as degree; output_path (a .yaml, .yml or .json file) also writes it, never over the input, and over another file only with overwrite=true.",
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn trim_degree(&self, Parameters(req): Parameters<TrimDegreeRequest>) -> String {
         let keep_all = req.keep_all.unwrap_or_default();
@@ -315,13 +306,34 @@ impl NuAnalyticsMcpServer {
 
     /// Generate the full HTML degree report (plus optional CSV / JSONL / index artifacts)
     #[tool(
-        description = "Render the full HTML degree report — the report `degree analyze` writes. A stored program's comes from its stored run, the page render_stored_report renders, unless fresh=true; any other source is computed afresh. output_dir writes it, with plan CSVs, a JSONL summary and index.csv, and refuses to replace an existing report unless overwrite=true; without it the HTML (a few hundred KB) is returned inline.",
+        description = "Render the full HTML degree report — the report `degree analyze` writes. A stored program's comes from its stored run, the page render_stored_report renders, unless fresh=true; any other source is computed afresh. output_dir writes it, with plan CSVs, a JSONL summary and index.csv, and refuses to replace an existing report unless overwrite=true; without it the HTML (a few hundred KB) is returned inline. include_demographics adds who graduates.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn render_degree_report(
         &self,
         Parameters(req): Parameters<RenderDegreeReportRequest>,
     ) -> String {
+        // A report that cannot have what was asked for is not analyzed first.
+        let demographics = match req.demographics.wanted() {
+            Ok(Some(school)) => match self.get_db("render_degree_report") {
+                Ok(db) => Some((db, school)),
+                Err(e) => return e,
+            },
+            Ok(None) => None,
+            Err(refusal) => return refusal,
+        };
+        let graduates = |degree: &crate::core::models::Degree, origin: &SourceInfo| {
+            let Some((db, school)) = &demographics else {
+                return Ok(None);
+            };
+            let asked = block_on(|| {
+                let key = origin.program_key.as_deref();
+                crate::core::query::graduates::for_degree(db, degree, *school, key)
+            });
+            asked
+                .map(Some)
+                .map_err(|error| error.to_json(db.endpoint()))
+        };
         let max_plans = req.max_plans;
         let include_courses = req
             .include_courses
@@ -343,14 +355,35 @@ impl NuAnalyticsMcpServer {
             write_index_csv,
             return_html_inline,
             overwrite,
+            graduates: None,
         };
         self.run_analysis_tool(
             "render_degree_report",
             req.source,
             &req.run,
             &generation,
-            |view| report::present_json(view, &out),
-            |yaml, _| report::execute_json(yaml, max_plans, include_courses.as_deref(), &out),
+            |view, origin| match graduates(&view.program.degree, origin) {
+                Ok(asked) => {
+                    let graduates = asked.as_ref();
+                    report::present_json(view, &report::ReportOutput { graduates, ..out })
+                }
+                Err(payload) => payload,
+            },
+            |yaml, origin| {
+                // One that does not parse is refused by the analysis, with the reason.
+                let asked = match crate::core::degree::parse_degree_auto(yaml) {
+                    Ok((program, _)) => graduates(&program.degree, origin),
+                    Err(_) => Ok(None),
+                };
+                match asked {
+                    Ok(asked) => {
+                        let graduates = asked.as_ref();
+                        let out = report::ReportOutput { graduates, ..out };
+                        report::execute_json(yaml, max_plans, include_courses.as_deref(), &out)
+                    }
+                    Err(payload) => payload,
+                }
+            },
         )
     }
 
@@ -377,8 +410,7 @@ impl NuAnalyticsMcpServer {
         let exclude = req
             .exclude
             .as_deref()
-            .map(crate::core::json::parse_comma_list)
-            .unwrap_or_default();
+            .map_or_default(crate::core::json::parse_comma_list);
         self.run_yaml_tool("find_courses_matching", req.source, move |yaml, _| {
             match_courses::execute_json(yaml, patterns, exclude)
         })
@@ -387,7 +419,7 @@ impl NuAnalyticsMcpServer {
     /// Render the curriculum graph for one selected plan in a single call
     #[tool(
         description = "Render one selected plan of a degree as a curriculum graph — from a stored program's stored run unless fresh=true, afresh for any other source: choose it with plan_category, sample_index or plan_index. output_path writes the HTML to a file (refusing to replace one unless overwrite=true) instead of returning about 100 KB inline.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn render_plan_graph(&self, Parameters(req): Parameters<RenderPlanGraphRequest>) -> String {
         let plan_category = req.plan_category;
@@ -423,7 +455,7 @@ impl NuAnalyticsMcpServer {
             req.source,
             &req.run,
             &generation,
-            |view| plan_graph::present_json(view, &opts, output),
+            |view, _| plan_graph::present_json(view, &opts, output),
             |yaml, _| plan_graph::execute_json(yaml, &opts, output),
         )
     }
@@ -470,7 +502,7 @@ impl NuAnalyticsMcpServer {
 
     /// Completion demographics at the grouping the caller names
     #[tool(
-        description = "IPEDS completion demographics (race and gender of graduates) with representation ratios, 1.0 = parity, against the whole graduating population — pooled for total, each school's own otherwise. group_by: total aggregates the matched schools, school ranks them, cip lists one school's CIP codes (needs unitid). cip_prefix=\"11.\" is computing; the year defaults to the latest with data.",
+        description = "IPEDS completion demographics: graduates by gender and race, each group's representation ratio (1.0 = parity with the graduates of every field), normalized_pct for women and men (50 = parity), uptake_pct (% of its graduates who took the field), and last a pooled URM row, to leave out of sums. group_by: total aggregates the matched schools, school ranks them, cip lists one school's CIP codes (needs unitid). cip_prefix=\"11.\" is computing; the year defaults to the latest with data.",
         annotations(read_only_hint = true)
     )]
     fn get_completion_demographics(
@@ -506,7 +538,7 @@ impl NuAnalyticsMcpServer {
 
     /// Compare degrees side by side
     #[tool(
-        description = "Compare degrees side by side: each source is {label?, degree | content | path}. By default a stored program's metrics are its newest stored run of variant and any other source's are enumerated afresh; each entry's metrics_from says which. metrics=\"fresh\" enumerates every degree afresh, \"stored\" reads stored runs only, \"none\" gives identity only. The degrees themselves are not echoed back.",
+        description = "Compare degrees side by side: each source is {label?, degree | content | path}. By default a stored program's metrics are its newest stored run of variant and any other source's are enumerated afresh, as metrics_from says. metrics=\"fresh\" enumerates every degree, \"stored\" reads stored runs only, \"none\" gives neither. Every entry has document_metrics from its requirements (elective_share, effective_choice_bits, …). warnings names degrees with too few prerequisites recorded to compare.",
         annotations(read_only_hint = true)
     )]
     fn compare_degrees(&self, Parameters(req): Parameters<CompareDegreesRequest>) -> String {
@@ -517,9 +549,13 @@ impl NuAnalyticsMcpServer {
             Ok(loaded) => loaded,
             Err(e) => return e,
         };
-        // The rule the other analysis tools follow: a fresh-run setting is refused where
-        // nothing would be enumerated with it, rather than silently ignored.
-        if let Some(refusal) = compare::refuse_fresh_settings(req.max_plans, req.metrics, &loaded) {
+        // The rule the other analysis tools follow: a setting is refused where nothing would
+        // be enumerated, or read, with it, rather than silently ignored.
+        let refusal =
+            compare::refuse_fresh_settings(req.max_plans, req.metrics, &loaded).or_else(|| {
+                compare::refuse_unread_variant(req.variant.as_deref(), req.metrics, &loaded)
+            });
+        if let Some(refusal) = refusal {
             return refusal;
         }
         let stored = self.stored_run_lookup(
@@ -527,8 +563,11 @@ impl NuAnalyticsMcpServer {
                 .unwrap_or_else(|| crate::core::database::variants::FULL.to_string()),
         );
         let (mode, max_plans) = (req.metrics, req.max_plans);
+        let elective_min_options = req
+            .elective_min_options
+            .unwrap_or(DEFAULT_ELECTIVE_MIN_OPTIONS);
         guard_panics("compare_degrees", || {
-            compare::compare_json(loaded, mode, max_plans, &stored)
+            compare::compare_json(loaded, mode, max_plans, elective_min_options, &stored)
         })
     }
 
@@ -545,18 +584,23 @@ impl NuAnalyticsMcpServer {
 
     /// Render the HTML report for a stored analysis run
     #[tool(
-        description = "Render the HTML report for a stored program's newest analysis run, or one variant's — the page `db report` writes, from the stored run rather than a fresh enumeration, so it is reproducible. output_path writes it, refusing to replace a file unless overwrite=true; without it the HTML (a few hundred KB) is returned inline.",
+        description = "Render the HTML report for a stored program's newest analysis run, or one variant's — the page `db report` writes, from the stored run rather than a fresh enumeration, so it is reproducible. output_path writes it, refusing to replace a file unless overwrite=true; without it the HTML (a few hundred KB) is returned inline. include_demographics adds who graduates.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn render_stored_report(
         &self,
         Parameters(req): Parameters<report::RenderStoredReportRequest>,
     ) -> String {
+        let demographics = match req.demographics.wanted() {
+            Ok(demographics) => demographics,
+            Err(refusal) => return refusal,
+        };
         self.call_db("render_stored_report", |db| async move {
             let rendered = match crate::core::query::report_source::render_reference(
                 &db,
                 &req.degree,
                 req.variant.as_deref(),
+                demographics,
             )
             .await
             {
@@ -588,7 +632,7 @@ impl NuAnalyticsMcpServer {
             use crate::core::query::sql;
             match sql::execute_request(&db, &req, sql::RowLimits::AGENT).await {
                 Ok(rows) => crate::core::json::to_json_pretty(&rows),
-                Err(e) => e.to_json_value().to_string(),
+                Err(e) => e.to_json_value(db.endpoint()).to_string(),
             }
         })
     }
@@ -645,10 +689,10 @@ impl NuAnalyticsMcpServer {
             .variant
             .clone()
             .unwrap_or_else(|| crate::core::database::variants::FULL.to_string());
-        let (program_key, report) = block_on(move || async move {
+        let (program_key, report) = block_on(|| async {
             crate::core::query::report_source::load_reference(&db, &reference, Some(&variant)).await
         })
-        .map_err(stored_load_refusal)?;
+        .map_err(|error| stored_load_refusal(error, db.endpoint()))?;
         let stored = StoredAnalysis::new(report);
         let origin = SourceInfo {
             program_key: Some(program_key),
@@ -666,12 +710,12 @@ impl NuAnalyticsMcpServer {
         source: shared::DegreeSourceArgs,
         run: &shared::StoredRunArgs,
         generation: &[(&str, bool)],
-        present: impl FnOnce(&AnalysisView<'_>) -> String,
+        present: impl FnOnce(&AnalysisView<'_>, &SourceInfo) -> String,
         fresh: impl FnOnce(&str, &SourceInfo) -> String,
     ) -> String {
         match self.stored_analysis(tool, &source, run, generation) {
             Ok(Some((stored, origin))) => {
-                let raw = guard_panics(tool, || present(&stored.view()));
+                let raw = guard_panics(tool, || present(&stored.view(), &origin));
                 inject_source(&raw, &origin)
             }
             Ok(None) => self.run_yaml_tool(tool, source, fresh),
@@ -836,7 +880,10 @@ fn refuse_fresh_run_settings(reference: &str, generation: &[(&str, bool)]) -> Re
 /// The payload for a stored run that could not be read. A program with no run of the
 /// variant is `source_not_found` and names `fresh=true`; any other failure is reported as
 /// it is, with the program it was for.
-fn stored_load_refusal(error: crate::core::query::report_source::ReferenceError) -> String {
+fn stored_load_refusal(
+    error: crate::core::query::report_source::ReferenceError,
+    endpoint: &str,
+) -> String {
     use crate::core::query::report_source::{LoadError, ReferenceError};
     match error {
         ReferenceError::Load {
@@ -847,7 +894,7 @@ fn stored_load_refusal(error: crate::core::query::report_source::ReferenceError)
             format_args!("{message}. fresh=true enumerates the program's degree afresh instead."),
         )
         .to_string(),
-        other => other.into_payload(),
+        other => other.into_payload(endpoint),
     }
 }
 
@@ -1027,31 +1074,71 @@ impl NuAnalyticsMcpServer {
     ///
     /// Serde ignores a field it does not know, so without this a misspelt filter
     /// (`school` for `unitid`) returns unfiltered results that look like an answer. Checked
-    /// against the tool's own input schema, which includes the flattened degree source.
+    /// against the tool's own input schema, which includes the flattened degree source, and
+    /// inside a list of objects too: `variant` on one of `compare_degrees`' sources would
+    /// otherwise compare a program's full run with itself.
     fn refuse_unknown_arguments(
         &self,
         request: &rmcp::model::CallToolRequestParams,
     ) -> Option<String> {
         let tool = self.tool_router.get(&request.name)?;
         let accepted = tool.input_schema.get("properties")?.as_object()?;
-        let mut unknown: Vec<&str> = request
-            .arguments
-            .as_ref()?
-            .keys()
-            .map(String::as_str)
-            .filter(|k| !accepted.contains_key(*k))
-            .collect();
-        if unknown.is_empty() {
-            return None;
+        let arguments = request.arguments.as_ref()?;
+        let refuse = |unknown: &[String], accepted: &JsonObject| {
+            let mut payload = crate::core::json::coded_error(
+                crate::core::json::error_code::BAD_ARGUMENTS,
+                format_args!("{} does not take {}", request.name, unknown.join(", ")),
+            );
+            payload["accepted"] = accepted.keys().cloned().collect::<Vec<_>>().into();
+            payload.to_string()
+        };
+        let unknown = unknown_keys(arguments, accepted);
+        if !unknown.is_empty() {
+            return Some(refuse(&unknown, accepted));
         }
-        unknown.sort_unstable();
-        let mut payload = crate::core::json::coded_error(
-            crate::core::json::error_code::BAD_ARGUMENTS,
-            format_args!("{} does not take {}", request.name, unknown.join(", ")),
-        );
-        payload["accepted"] = accepted.keys().cloned().collect::<Vec<_>>().into();
-        Some(payload.to_string())
+        // Then inside each argument that is a list of objects, such as `sources`.
+        arguments.iter().find_map(|(name, value)| {
+            let fields = item_properties(&tool.input_schema, accepted.get(name)?)?;
+            let unknown: Vec<String> = value
+                .as_array()?
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| Some((i, unknown_keys(item.as_object()?, fields))))
+                .flat_map(|(i, keys)| {
+                    keys.into_iter()
+                        .map(move |key| format!("{name}[{i}].{key}"))
+                })
+                .collect();
+            (!unknown.is_empty()).then(|| refuse(&unknown, fields))
+        })
     }
+}
+
+/// The keys of `given` that `accepted` does not have, sorted.
+fn unknown_keys(given: &JsonObject, accepted: &JsonObject) -> Vec<String> {
+    let mut unknown: Vec<String> = given
+        .keys()
+        .filter(|k| !accepted.contains_key(*k))
+        .cloned()
+        .collect();
+    unknown.sort_unstable();
+    unknown
+}
+
+/// The fields of `property`'s items, when it is a list of objects with declared fields.
+/// `schema` is the tool's whole input schema, where a named item type is defined.
+fn item_properties<'a>(
+    schema: &'a JsonObject,
+    property: &'a serde_json::Value,
+) -> Option<&'a JsonObject> {
+    let items = property.get("items")?;
+    let items = match items.get("$ref").and_then(serde_json::Value::as_str) {
+        Some(reference) => schema
+            .get("$defs")?
+            .get(reference.strip_prefix("#/$defs/")?)?,
+        None => items,
+    };
+    items.get("properties")?.as_object()
 }
 
 /// Database access helpers.
@@ -1158,9 +1245,7 @@ pub fn tool_list(allow_writes: bool) -> Vec<(String, String)> {
         .map(|t| {
             (
                 t.name.into_owned(),
-                t.description
-                    .map(std::borrow::Cow::into_owned)
-                    .unwrap_or_default(),
+                t.description.map_or_default(std::borrow::Cow::into_owned),
             )
         })
         .collect();
@@ -1300,6 +1385,9 @@ fn render_instructions(db_status: &str, serves: &dyn Fn(&str) -> bool) -> String
 // `router = self.tool_router`, not the macro's default `Self::tool_router()`: the default
 // builds the full router on every call, so `tools/list` would advertise the write tools a
 // read-only server has removed from its own router.
+//
+// The `list_tools` the macro generates is `async` without awaiting; it is not ours to fix.
+#[allow(clippy::unused_async_trait_impl)]
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for NuAnalyticsMcpServer {
     /// Dispatch as the generated handler would, then turn a failed tool's JSON into a
@@ -1493,6 +1581,70 @@ mod tests {
     }
 
     #[test]
+    fn graduates_need_the_database_and_are_asked_for_by_name() {
+        let server = NuAnalyticsMcpServer::new();
+        let render = |more: serde_json::Value| {
+            let mut args = serde_json::json!({ "degree": "sample:csu", "max_plans": 2 });
+            for (key, value) in more.as_object().expect("arguments") {
+                args[key] = value.clone();
+            }
+            let answer =
+                server.render_degree_report(Parameters(serde_json::from_value(args).unwrap()));
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap()
+        };
+        let refused = render(serde_json::json!({ "include_demographics": true }));
+        assert_eq!(refused["code"], "db_unavailable", "{refused}");
+        assert!(refused["html_content"].is_null());
+        let refused = render(serde_json::json!({ "demographics_unitid": 5 }));
+        assert_eq!(refused["code"], "bad_arguments", "{refused}");
+        for without in [
+            serde_json::json!({}),
+            serde_json::json!({ "include_demographics": false }),
+        ] {
+            let page = render(without)["html_content"]
+                .as_str()
+                .expect("a page")
+                .to_string();
+            assert!(!page.contains("<h2>Graduates</h2>"));
+        }
+    }
+
+    /// The degree names school 7, and 5 is asked for: the page and the warning are about that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fresh_report_has_the_graduates_of_the_school_asked_for() {
+        let backend = crate::core::database::test_backend::routed(vec![
+            (
+                "/institutions?",
+                r#"[{"unitid":5,"name":"Example University"}]"#.to_string(),
+            ),
+            (
+                "/institution_completion_totals",
+                r#"[{"year":2025}]"#.to_string(),
+            ),
+            (
+                "/rpc/",
+                r#"[{"unitid":5,"name":"E","year":2025,"rows":[]}]"#.to_string(),
+            ),
+        ])
+        .await;
+        let server = NuAnalyticsMcpServer::with_db(Arc::new(backend.client));
+        let degree = r#"{"degree":{"id":"t","name":"T","degree_type":"BS","unitid":7,"system_type":"semester","cip_code":"11.0701"},"requirements":{"core":{"type":"all","courses":["CS1"]}},"courses":{"CS1":{"name":"C","prefix":"CS","number":"1","credit_hours":3}}}"#;
+        let args = serde_json::json!({
+            "content": degree, "include_demographics": true, "demographics_unitid": 5,
+        });
+        let args = Parameters(serde_json::from_value(args).unwrap());
+        let answer: serde_json::Value =
+            serde_json::from_str(&server.render_degree_report(args)).unwrap();
+        let page = answer["html_content"].as_str().expect("a page");
+        assert!(page.contains("no graduates of Example University under CIP 11.0701"));
+        let warning = answer["demographics_warning"].as_str().expect("a warning");
+        assert!(
+            warning.contains("(5), and the degree is of the school 7"),
+            "{warning}"
+        );
+    }
+
+    #[test]
     fn a_sample_reference_resolves_without_a_database() {
         let server = NuAnalyticsMcpServer::new();
         let (yaml, origin) = server
@@ -1622,6 +1774,15 @@ mod tests {
                 &serde_json::json!({"degree": "sample:csu"}),
             ),
             call("list_sample_degrees", &serde_json::json!({})),
+            call(
+                "compare_degrees",
+                &serde_json::json!({"sources": [{"label": "a", "degree": "sample:csu"}, {"path": "b.yaml"}]}),
+            ),
+            // `params` is the caller's own object: any key goes.
+            call(
+                "query_sql",
+                &serde_json::json!({"sql": "SELECT 1", "params": {"anything": 1}}),
+            ),
         ] {
             assert_eq!(
                 server.refuse_unknown_arguments(&fine),
@@ -1630,6 +1791,31 @@ mod tests {
                 fine.name
             );
         }
+    }
+
+    /// `variant` is an argument of the whole comparison. On one source it was ignored, and
+    /// a program's full run was compared with itself.
+    #[test]
+    fn an_unknown_field_of_a_compared_source_is_refused_by_name() {
+        let server = NuAnalyticsMcpServer::new();
+        let refusal = server
+            .refuse_unknown_arguments(&call(
+                "compare_degrees",
+                &serde_json::json!({"sources": [
+                    {"degree": "prog:1"}, {"degree": "prog:1", "variant": "trimmed"}
+                ]}),
+            ))
+            .expect("variant is not a field of a source");
+        let v: serde_json::Value = serde_json::from_str(&refusal).unwrap();
+        assert_eq!(v["code"], "bad_arguments");
+        assert_eq!(
+            v["error"],
+            "compare_degrees does not take sources[1].variant"
+        );
+        assert_eq!(
+            v["accepted"],
+            serde_json::json!(["content", "degree", "label", "path"])
+        );
     }
 
     #[test]
@@ -1641,6 +1827,12 @@ mod tests {
             serde_json::from_str(&server.compare_degrees(req(serde_json::json!({"sources": []}))))
                 .unwrap();
         assert_eq!(empty["code"], "bad_arguments");
+        let unread: serde_json::Value =
+            serde_json::from_str(&server.compare_degrees(req(serde_json::json!({
+                "sources": [{"degree": "sample:uhm"}], "variant": "trimmed", "metrics": "none"
+            }))))
+            .unwrap();
+        assert_eq!(unread["code"], "bad_arguments", "{unread}");
 
         let out: serde_json::Value =
             serde_json::from_str(&server.compare_degrees(req(serde_json::json!({
@@ -1814,12 +2006,13 @@ mod tests {
     fn a_missing_stored_run_is_source_not_found_and_a_failed_read_is_not() {
         use crate::core::query::report_source::{LoadError, ReferenceError};
         let json = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+        let refusal = |error| stored_load_refusal(error, "https://db.example.org");
         let load = |error| ReferenceError::Load {
             program_key: "prog:1".to_string(),
             error,
         };
 
-        let missing = json(stored_load_refusal(load(LoadError::NoRun(
+        let missing = json(refusal(load(LoadError::NoRun(
             "no `trimmed` analysis run stored for prog:1".to_string(),
         ))));
         assert_eq!(missing["code"], "source_not_found");
@@ -1827,9 +2020,7 @@ mod tests {
             .as_str()
             .is_some_and(|m| m.contains("trimmed") && m.contains("fresh=true")));
 
-        let failed = json(stored_load_refusal(load(LoadError::Failed(
-            "timed out".to_string(),
-        ))));
+        let failed = json(refusal(load(LoadError::Failed("timed out".to_string()))));
         assert_ne!(failed["code"], "source_not_found");
         assert_eq!(failed["program_key"], "prog:1");
         assert_eq!(failed["error"], "timed out");
@@ -1840,19 +2031,22 @@ mod tests {
 
         // A backend failure keeps its kind, which the envelope makes the error code
         // (`envelope::tests` pins that step).
-        let unreachable = json(stored_load_refusal(load(LoadError::Backend {
+        let unreachable = json(refusal(load(LoadError::Backend {
             op: "reading the stored runs of prog:1".to_string(),
             error: crate::core::database::DatabaseError::ConnectionError("timed out".to_string()),
         })));
         assert_eq!(unreachable["kind"], "unreachable", "{unreachable}");
         assert_eq!(unreachable["program_key"], "prog:1");
+        assert!(unreachable["next_steps"]
+            .to_string()
+            .contains("could not reach https://db.example.org"));
         assert!(unreachable["error"]
             .as_str()
             .is_some_and(|m| m.starts_with("reading the stored runs of prog:1: ")));
 
         let unresolved = r#"{"error":"no stored program","code":"source_not_found"}"#;
         assert_eq!(
-            stored_load_refusal(ReferenceError::Unresolved(unresolved.to_string())),
+            refusal(ReferenceError::Unresolved(unresolved.to_string())),
             unresolved,
             "the resolution's own payload is returned as is"
         );
@@ -1888,11 +2082,11 @@ mod db_unavailable_tests {
         // be reported as "config is incomplete or you're not signed in" for the whole
         // process lifetime. It must now say what actually happened.
         let error = DatabaseError::ConnectionError("connection refused".to_string());
-        let reason = DbUnavailable::from_error(&error, "https://nu.example.com");
+        let reason = DbUnavailable::from_error(&error, "https://db.example.com");
         let json = db_not_configured_response("query_institutions", Some(&reason));
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
 
-        assert_eq!(v["backend"], "https://nu.example.com");
+        assert_eq!(v["backend"], "https://db.example.com");
         assert_eq!(v["reason"], "unreachable");
         assert_eq!(v["tool"], "query_institutions");
         assert!(
@@ -1939,7 +2133,7 @@ mod db_unavailable_tests {
 
         let not_authed = DbUnavailable::from_error(
             &DatabaseError::NotAuthenticated("auth file missing".to_string()),
-            "https://nu.example.com",
+            "https://db.example.com",
         );
         let v2: serde_json::Value =
             serde_json::from_str(&db_not_configured_response("t", Some(&not_authed)))
@@ -1948,7 +2142,7 @@ mod db_unavailable_tests {
         let steps2 = v2["next_steps"].to_string();
         assert!(steps2.contains("db login"), "got: {steps2}");
         assert!(
-            steps2.contains("nu.example.com"),
+            steps2.contains("db.example.com"),
             "must name which backend to log in to: {steps2}"
         );
     }
@@ -1968,7 +2162,7 @@ mod db_unavailable_tests {
         // silently fall back to "no_client" and still pass.
         let server = NuAnalyticsMcpServer::with_db_error(
             &DatabaseError::ConnectionError("connection refused".to_string()),
-            "https://nu.example.com",
+            "https://db.example.com",
         );
         let response = server
             .get_db("query_institutions")
@@ -1978,7 +2172,7 @@ mod db_unavailable_tests {
             v["reason"], "unreachable",
             "the startup reason must reach the tool, not be replaced by no_client: {v}"
         );
-        assert_eq!(v["backend"], "https://nu.example.com");
+        assert_eq!(v["backend"], "https://db.example.com");
         assert_eq!(v["tool"], "query_institutions");
     }
 
@@ -2195,6 +2389,18 @@ mod capability_tests {
                 "{} must set read_only_hint",
                 tool.name
             );
+        }
+    }
+
+    #[test]
+    fn a_tool_that_can_replace_a_file_is_marked_destructive() {
+        // `overwrite` is how a tool is asked to replace one.
+        for tool in NuAnalyticsMcpServer::tool_router().list_all() {
+            let replaces = tool.input_schema["properties"].get("overwrite").is_some();
+            let destructive = tool.annotations.as_ref().and_then(|a| a.destructive_hint);
+            if replaces {
+                assert_eq!(destructive, Some(true), "{}", tool.name);
+            }
         }
     }
 

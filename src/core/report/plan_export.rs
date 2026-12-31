@@ -7,33 +7,20 @@
 //! multiple degree analyses.
 
 use crate::core::degree::placeholder::ELECTIVE_PREFIX;
+use crate::core::degree::plan_dag::build_plan_dag;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
-use crate::core::models::{Course, Degree, Plan, School};
-use crate::core::prerequisite_parser::parse_to_dnf;
+use crate::core::metrics_export::{scaled, scaled_total};
+use crate::core::models::{Course, CourseGraph, Degree, School, DAG};
+use crate::core::planner::csv_format::{field, quoted};
+use crate::core::report::inputs::Equivalences;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::statistics::aggregator::{AggregatedDegreeStats, MetricStats};
+use crate::core::untrusted::{is_steering, refuse_link};
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::Write;
 use std::path::Path;
-
-/// Configuration for plan CSV export
-#[derive(Debug, Clone)]
-pub struct PlanExportConfig {
-    /// Base directory for exports
-    pub base_dir: String,
-    /// Whether to create parent directories
-    pub create_dirs: bool,
-}
-
-impl Default for PlanExportConfig {
-    fn default() -> Self {
-        Self {
-            base_dir: "metrics/plans".to_string(),
-            create_dirs: true,
-        }
-    }
-}
 
 /// Export selected plans to CSV files
 ///
@@ -43,7 +30,8 @@ impl Default for PlanExportConfig {
 /// * `school` - School containing course catalog
 /// * `degree` - Degree being analyzed
 /// * `selected` - Selected plans to export
-/// * `config` - Export configuration
+/// * `graph` - What their prerequisites are read from
+/// * `base_dir` - Where the folder of the degree goes
 ///
 /// # Errors
 /// Returns an error if directory creation or file writing fails
@@ -51,17 +39,11 @@ pub fn export_selected_plans(
     school: &School,
     degree: &Degree,
     selected: &SelectedPlans,
-    config: &PlanExportConfig,
+    graph: PlanGraphSource<'_>,
+    base_dir: &Path,
 ) -> Result<Vec<String>, Box<dyn Error>> {
-    let degree_dir = format!(
-        "{}/{}",
-        config.base_dir,
-        sanitize_filename(&degree.degree_id())
-    );
-
-    if config.create_dirs {
-        fs::create_dir_all(&degree_dir)?;
-    }
+    let degree_dir = base_dir.join(sanitize_filename(&degree.degree_id()));
+    fs::create_dir_all(&degree_dir)?;
 
     let mut exported_files = Vec::new();
     let mut sample_index = 0;
@@ -75,9 +57,9 @@ pub fn export_selected_plans(
             _ => format!("{}.csv", category.file_name()),
         };
 
-        let path = format!("{degree_dir}/{filename}");
-        export_plan_csv(school, degree, plan, &category, &path)?;
-        exported_files.push(path);
+        let path = degree_dir.join(filename);
+        export_plan_csv(school, degree, plan, graph, &category, &path)?;
+        exported_files.push(path.to_string_lossy().into_owned());
     }
 
     Ok(exported_files)
@@ -89,6 +71,7 @@ pub fn export_selected_plans(
 /// * `school` - School containing course catalog
 /// * `degree` - Degree being analyzed
 /// * `plan` - Scored plan to export
+/// * `graph` - What its prerequisites are read from
 /// * `category` - Plan category for metadata
 /// * `output_path` - Path to write CSV file
 ///
@@ -98,9 +81,11 @@ pub fn export_plan_csv(
     school: &School,
     degree: &Degree,
     plan: &ScoredPlan,
+    graph: PlanGraphSource<'_>,
     category: &PlanCategory,
-    output_path: &str,
+    output_path: &Path,
 ) -> Result<(), Box<dyn Error>> {
+    refuse_link(output_path)?;
     let mut file = File::create(output_path)?;
 
     let institution = &school.name;
@@ -110,27 +95,28 @@ pub fn export_plan_csv(
     let scale_factor = degree.complexity_scale_factor();
 
     // Header section
-    writeln!(
-        file,
-        "Curriculum,{} - {}",
-        degree.name,
-        category.display_name()
-    )?;
-    writeln!(file, "Institution,{institution}")?;
-    writeln!(file, "Degree Type,\"{degree_type}\"")?;
-    writeln!(file, "System Type,{system_type}")?;
-    writeln!(file, "CIP,\"{cip_code}\"")?;
+    let curriculum = format!("{} - {}", degree.name, category.display_name());
+    writeln!(file, "Curriculum,{}", field(&curriculum))?;
+    writeln!(file, "Institution,{}", field(institution))?;
+    writeln!(file, "Degree Type,{}", quoted(degree_type))?;
+    writeln!(file, "System Type,{}", field(system_type))?;
+    writeln!(file, "CIP,{}", quoted(cip_code))?;
 
     // Plan-specific summary
-    #[allow(clippy::cast_precision_loss)]
-    let scaled_complexity = plan.score.total_complexity as f64 * scale_factor;
-    writeln!(file, "Total Structural Complexity,{scaled_complexity:.1}")?;
+    let total = if plan.course_metrics.is_empty() {
+        // A stored run keeps only the sum.
+        scaled(plan.score.total_complexity, scale_factor)
+    } else {
+        let complexities = plan.course_metrics.values().map(|m| m.complexity);
+        scaled_total(complexities, scale_factor)
+    };
+    writeln!(file, "Total Structural Complexity,{total:.1}")?;
     writeln!(file, "Longest Delay,{}", plan.score.longest_delay)?;
 
     // Output longest delay chain if available
     if !plan.score.longest_delay_chain.is_empty() {
         let chain_str = plan.score.longest_delay_chain.join(" → ");
-        writeln!(file, "Longest Delay Chain,\"{chain_str}\"")?;
+        writeln!(file, "Longest Delay Chain,{}", quoted(&chain_str))?;
     }
 
     writeln!(file, "Terms Required,{}", plan.score.terms_required)?;
@@ -142,24 +128,19 @@ pub fn export_plan_csv(
         "Course ID,Course Name,Prefix,Number,Prerequisites,Corequisites,Strict-Corequisites,Credit Hours,Institution,Canonical Name,Complexity,Blocking,Delay,Centrality"
     )?;
 
-    // Sort courses by term, then alphabetically
     let mut courses: Vec<_> = plan.variant.courses.iter().collect();
     courses.sort();
 
     // Build course key to row ID mapping (1-indexed for CSV output)
-    let course_to_row: std::collections::HashMap<&str, usize> = courses
+    let course_to_row: HashMap<&str, usize> = courses
         .iter()
         .enumerate()
         .map(|(idx, key)| (key.as_str(), idx + 1))
         .collect();
 
-    // Build a set of courses in this plan for filtering prerequisites
-    let plan_courses: std::collections::HashSet<&str> =
-        plan.variant.courses.iter().map(String::as_str).collect();
-
+    let plan_dag = graph.of(plan);
     for (idx, course_key) in courses.iter().enumerate() {
         let course = school.get_course(course_key);
-        let metrics = plan.course_metrics.get(*course_key);
 
         // Determine course type and properties based on key pattern
         let course_info = classify_course_key(course_key, course);
@@ -168,159 +149,87 @@ pub fn export_plan_csv(
             .and_then(|c| c.canonical_name.as_deref())
             .unwrap_or("");
 
-        // Filter prerequisites to only include courses that are in this plan
-        // and convert to row IDs for CSV output
-        let prereqs = filter_prerequisites_for_plan_as_ids(course, &plan_courses, &course_to_row);
-        let coreqs = filter_coreqs_for_plan_as_ids(course, &plan_courses, &course_to_row);
+        // The rows of what it needs in this plan
+        let prereqs = prerequisite_rows(course_key, &plan_dag, &course_to_row);
+        let coreqs = corequisite_rows(course.map(|c| &c.corequisites), &course_to_row);
         let strict_coreqs =
-            filter_strict_coreqs_for_plan_as_ids(course, &plan_courses, &course_to_row);
+            corequisite_rows(course.map(|c| &c.strict_corequisites), &course_to_row);
 
-        let (complexity, blocking, delay, centrality) = metrics.map_or((0, 0, 0, 0), |m| {
-            (m.complexity, m.blocking, m.delay, m.centrality)
-        });
-
-        #[allow(clippy::cast_precision_loss)]
-        let scaled_complexity = complexity as f64 * scale_factor;
+        // Empty for a stored run, which does not keep them: a 0 would read as the number.
+        let measured = plan.course_metrics.get(*course_key).map_or_else(
+            || ",,,".to_string(),
+            |m| {
+                let complexity = scaled(m.complexity, scale_factor);
+                format!(
+                    "{complexity:.1},{},{},{}",
+                    m.blocking, m.delay, m.centrality
+                )
+            },
+        );
 
         writeln!(
             file,
-            "{},\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",\"{}\",{:.1},{},{},{}",
+            "{},{},{},{},{},{},{},{},{},{},{measured}",
             idx + 1,
-            csv_escape(&course_info.name),
-            course_info.prefix,
-            course_info.number,
-            prereqs,
-            coreqs,
-            strict_coreqs,
+            quoted(&course_info.name),
+            quoted(&course_info.prefix),
+            quoted(&course_info.number),
+            quoted(&prereqs),
+            quoted(&coreqs),
+            quoted(&strict_coreqs),
             course_info.credits,
-            institution,
-            canonical,
-            scaled_complexity,
-            blocking,
-            delay,
-            centrality
+            quoted(institution),
+            quoted(canonical)
         )?;
     }
 
     Ok(())
 }
 
-/// Filter prerequisites to only include courses that are in the plan
-/// and convert to row IDs for CSV output.
-///
-/// This uses DNF (Disjunctive Normal Form) parsing to properly handle OR prerequisites.
-/// For OR groups, only ONE satisfying option is included (the first one found in the plan).
-/// For AND groups, all prerequisites are included.
-///
-/// This ensures the CSV shows the actual prerequisites used in this specific plan,
-/// not all possible prerequisite options from the YAML.
-fn filter_prerequisites_for_plan_as_ids(
-    course: Option<&Course>,
-    plan_courses: &std::collections::HashSet<&str>,
-    course_to_row: &std::collections::HashMap<&str, usize>,
-) -> String {
-    let Some(c) = course else {
-        return String::new();
-    };
-
-    let raw = match &c.prerequisites_raw {
-        Some(r) if !r.is_empty() => r.clone(),
-        _ if !c.prerequisites.is_empty() => c.prerequisites.join(" & "),
-        _ => return String::new(),
-    };
-
-    // Parse to DNF form: Vec<Vec<String>> where outer is OR, inner is AND
-    let dnf_paths = parse_to_dnf(&raw);
-
-    if dnf_paths.is_empty() {
-        return String::new();
-    }
-
-    // Find the first path (AND group) where ALL courses are in the plan
-    // This gives us the actual prerequisites used
-    let mut selected_prereqs: Vec<&str> = Vec::new();
-
-    for path in &dnf_paths {
-        let all_in_plan = path
-            .iter()
-            .all(|prereq| plan_courses.contains(prereq.as_str()));
-        if all_in_plan {
-            selected_prereqs = path.iter().map(String::as_str).collect();
-            break;
-        }
-    }
-
-    // If no complete path found, find the path with the most courses in the plan
-    // and use only the courses that ARE in the plan from that path
-    if selected_prereqs.is_empty() {
-        let mut best_path: Vec<&str> = Vec::new();
-        let mut best_count = 0;
-
-        for path in &dnf_paths {
-            let in_plan: Vec<&str> = path
-                .iter()
-                .map(String::as_str)
-                .filter(|prereq| plan_courses.contains(*prereq))
-                .collect();
-            if in_plan.len() > best_count {
-                best_count = in_plan.len();
-                best_path = in_plan;
-            }
-        }
-        selected_prereqs = best_path;
-    }
-
-    // Convert to row IDs
-    let filtered: Vec<String> = selected_prereqs
-        .into_iter()
-        .filter_map(|prereq| course_to_row.get(prereq).map(usize::to_string))
-        .collect();
-
-    filtered.join(";")
+/// What says which prerequisites a plan's courses have in that plan, as its metrics took them.
+#[derive(Debug, Clone, Copy)]
+pub struct PlanGraphSource<'a> {
+    /// The degree's course graph, cycles broken.
+    pub graph: &'a CourseGraph,
+    /// Every course's equivalents.
+    pub equivalences: &'a Equivalences,
+    /// Courses the run took into every plan.
+    pub include_courses: &'a [String],
 }
 
-/// Filter corequisites to only include courses that are in the plan
-/// and convert to row IDs for CSV output.
-fn filter_coreqs_for_plan_as_ids(
-    course: Option<&Course>,
-    plan_courses: &std::collections::HashSet<&str>,
-    course_to_row: &std::collections::HashMap<&str, usize>,
-) -> String {
-    let Some(c) = course else {
-        return String::new();
-    };
-
-    let filtered: Vec<String> = c
-        .corequisites
-        .iter()
-        .map(String::as_str)
-        .filter(|coreq| plan_courses.contains(coreq))
-        .filter_map(|coreq| course_to_row.get(coreq).map(usize::to_string))
-        .collect();
-
-    filtered.join(";")
+impl PlanGraphSource<'_> {
+    /// The graph of one plan: where a course has alternatives, the one its metrics used.
+    #[must_use]
+    pub fn of(&self, plan: &ScoredPlan) -> DAG {
+        let include: HashSet<String> = self.include_courses.iter().cloned().collect();
+        build_plan_dag(
+            &plan.variant.courses,
+            self.graph,
+            self.equivalences,
+            &include,
+        )
+    }
 }
 
-/// Filter strict corequisites to only include courses that are in the plan
-/// and convert to row IDs for CSV output.
-fn filter_strict_coreqs_for_plan_as_ids(
-    course: Option<&Course>,
-    plan_courses: &std::collections::HashSet<&str>,
-    course_to_row: &std::collections::HashMap<&str, usize>,
-) -> String {
-    let Some(c) = course else {
-        return String::new();
-    };
-
-    let filtered: Vec<String> = c
-        .strict_corequisites
-        .iter()
-        .map(String::as_str)
-        .filter(|coreq| plan_courses.contains(coreq))
-        .filter_map(|coreq| course_to_row.get(coreq).map(usize::to_string))
+/// The rows of a course's prerequisites in the plan.
+fn prerequisite_rows(course: &str, plan_dag: &DAG, rows: &HashMap<&str, usize>) -> String {
+    let prerequisites = plan_dag.dependencies.get(course).into_iter().flatten();
+    let mut rows: Vec<usize> = prerequisites
+        .filter_map(|prerequisite| rows.get(prerequisite.as_str()).copied())
         .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    let rows: Vec<String> = rows.iter().map(usize::to_string).collect();
+    rows.join(";")
+}
 
-    filtered.join(";")
+/// The rows of the corequisites that are in the plan.
+fn corequisite_rows(corequisites: Option<&Vec<String>>, rows: &HashMap<&str, usize>) -> String {
+    let corequisites = corequisites.into_iter().flatten();
+    let rows: Vec<String> = corequisites
+        .filter_map(|corequisite| rows.get(corequisite.as_str()).map(usize::to_string))
+        .collect();
+    rows.join(";")
 }
 
 /// Classification info for a course (real or placeholder)
@@ -336,18 +245,9 @@ struct CourseInfo {
 /// Handles:
 /// - Real courses from the catalog
 /// - ELEC### placeholder electives
-/// - Requirement placeholder courses (e.g., WRTC01 for `writing_composition`)
+/// - Requirement placeholder courses, named by the initials of the requirement (e.g., WC01 for
+///   `writing_composition`)
 fn classify_course_key(course_key: &str, course: Option<&Course>) -> CourseInfo {
-    // Check for ELEC### pattern (free electives)
-    if let Some(suffix) = course_key.strip_prefix(ELECTIVE_PREFIX) {
-        return CourseInfo {
-            name: "Free Elective".to_string(),
-            prefix: ELECTIVE_PREFIX.to_string(),
-            number: suffix.to_string(),
-            credits: crate::core::degree::placeholder::placeholder_credits(course_key),
-        };
-    }
-
     // Check if it's a real course from the catalog
     if let Some(c) = course {
         return CourseInfo {
@@ -358,8 +258,18 @@ fn classify_course_key(course_key: &str, course: Option<&Course>) -> CourseInfo 
         };
     }
 
+    // Check for ELEC### pattern (free electives)
+    if let Some(suffix) = course_key.strip_prefix(ELECTIVE_PREFIX) {
+        return CourseInfo {
+            name: "Free Elective".to_string(),
+            prefix: ELECTIVE_PREFIX.to_string(),
+            number: suffix.to_string(),
+            credits: crate::core::degree::placeholder::placeholder_credits(course_key),
+        };
+    }
+
     // Check for requirement placeholder pattern (uppercase letters followed by digits)
-    // e.g., WRTC01, AUCC01S, etc.
+    // e.g., WC01, FE03S, etc.
     let prefix: String = course_key
         .chars()
         .take_while(|c| c.is_alphabetic())
@@ -370,7 +280,13 @@ fn classify_course_key(course_key: &str, course: Option<&Course>) -> CourseInfo 
         .collect();
 
     if !prefix.is_empty() && !number.is_empty() {
-        let name = humanize_placeholder_prefix(&prefix);
+        // `free_electives` is what a degree calls its own. What other initials stand for
+        // differs from one school to the next.
+        let name = if prefix == "FE" {
+            "Free Elective".to_string()
+        } else {
+            format!("{prefix} Elective")
+        };
         return CourseInfo {
             credits: crate::core::degree::placeholder::placeholder_credits(course_key),
             name,
@@ -388,97 +304,17 @@ fn classify_course_key(course_key: &str, course: Option<&Course>) -> CourseInfo 
     }
 }
 
-/// Convert a placeholder prefix back to a human-readable name
-///
-/// Maps common prefixes to descriptive names
-fn humanize_placeholder_prefix(prefix: &str) -> String {
-    match prefix {
-        ELECTIVE_PREFIX | "FE" => "Free Elective".to_string(),
-        "WRTC" | "WC" => "Writing/Composition".to_string(),
-        "AUCC" | "AC" => "Gen Ed Citizenship".to_string(),
-        "AW" => "Advanced Writing".to_string(),
-        "NS" => "Natural Science".to_string(),
-        "SB" => "Social/Behavioral Science".to_string(),
-        "HP" => "Historical Perspectives".to_string(),
-        _ => format!("{prefix} Elective"),
-    }
-}
-
-/// Export a plan as a Plan model for use with existing reporters
-///
-/// # Arguments
-/// * `scored_plan` - The scored plan to convert
-/// * `degree` - Degree for the plan
-/// * `category` - Plan category for naming
-///
-/// # Returns
-/// A Plan model compatible with existing report infrastructure
+/// Replace the characters of `s` that a path would read as something else, spaces and control
+/// characters with `_`, so it can be used as a filename component.
 #[must_use]
-pub fn scored_plan_to_model(
-    scored_plan: &ScoredPlan,
-    degree: &Degree,
-    category: &PlanCategory,
-) -> Plan {
-    let name = format!("{} - {}", degree.name, category.display_name());
-    let mut plan = Plan::new(name, degree.degree_id());
-
-    for course in &scored_plan.variant.courses {
-        plan.add_course(course.clone());
-    }
-
-    plan
-}
-
-/// Sanitize a string for use as a filename
-///
-/// Replaces characters that are invalid in filenames with underscores.
-/// Replace filesystem-hostile characters in `s` with `_` so it can be used as a
-/// filename component. Shared across report exporters.
-pub(crate) fn sanitize_filename(s: &str) -> String {
+pub fn sanitize_filename(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ' ' => '_',
+            c if is_steering(c) => '_',
             _ => c,
         })
         .collect()
-}
-
-/// Export summary statistics to a CSV file
-///
-/// # Arguments
-/// * `degree` - Degree being analyzed
-/// * `selected` - Selected plans
-/// * `output_path` - Path to write summary CSV
-///
-/// # Errors
-/// Returns an error if file writing fails
-pub fn export_summary_csv(
-    degree: &Degree,
-    selected: &SelectedPlans,
-    output_path: &Path,
-) -> Result<(), Box<dyn Error>> {
-    let mut file = File::create(output_path)?;
-
-    writeln!(file, "Degree Analysis Summary")?;
-    writeln!(file, "Degree,{}", degree.name)?;
-    writeln!(file, "Degree ID,{}", degree.degree_id())?;
-    writeln!(file, "Total Plans Analyzed,{}", selected.total_plans_seen)?;
-    writeln!(file)?;
-
-    writeln!(file, "Plan Category,Terms,Complexity,Longest Delay")?;
-
-    for (category, plan) in selected.iter() {
-        writeln!(
-            file,
-            "{},{},{},{}",
-            category.display_name(),
-            plan.score.terms_required,
-            plan.score.total_complexity,
-            plan.score.longest_delay
-        )?;
-    }
-
-    Ok(())
 }
 
 /// Degree summary data for JSONL export
@@ -570,15 +406,15 @@ impl DegreeSummary {
     /// Returns an error if serialization fails
     pub fn to_json_line(&self) -> Result<String, Box<dyn Error>> {
         Ok(format!(
-            r#"{{"degree_id":"{}","degree_name":"{}","degree_type":"{}","institution":"{}","cip_code":{},"system_type":"{}","plans_analyzed":{},"stats":{},"selected_plans":{},"timestamp":"{}"}}"#,
-            escape_json(&self.degree_id),
-            escape_json(&self.degree_name),
-            escape_json(&self.degree_type),
-            escape_json(&self.institution),
+            r#"{{"degree_id":{},"degree_name":{},"degree_type":{},"institution":{},"cip_code":{},"system_type":{},"plans_analyzed":{},"stats":{},"selected_plans":{},"timestamp":"{}"}}"#,
+            json_string(&self.degree_id),
+            json_string(&self.degree_name),
+            json_string(&self.degree_type),
+            json_string(&self.institution),
             self.cip_code
                 .as_ref()
-                .map_or_else(|| "null".to_string(), |c| format!("\"{}\"", escape_json(c))),
-            escape_json(&self.system_type),
+                .map_or_else(|| "null".to_string(), |code| json_string(code)),
+            json_string(&self.system_type),
             self.plans_analyzed,
             metric_stats_to_json(&self.stats),
             plans_to_json(&self.selected_plans),
@@ -612,8 +448,8 @@ fn plans_to_json(plans: &[PlanSummary]) -> String {
         .iter()
         .map(|p| {
             format!(
-                r#"{{"category":"{}","terms_required":{},"total_complexity":{},"longest_delay":{},"is_calc_ready":{}}}"#,
-                escape_json(&p.category),
+                r#"{{"category":{},"terms_required":{},"total_complexity":{},"longest_delay":{},"is_calc_ready":{}}}"#,
+                json_string(&p.category),
                 p.terms_required,
                 p.total_complexity,
                 p.longest_delay,
@@ -624,13 +460,9 @@ fn plans_to_json(plans: &[PlanSummary]) -> String {
     format!("[{}]", items.join(","))
 }
 
-/// Escape JSON string characters
-fn escape_json(s: &str) -> String {
-    s.replace('\\', "\\\\")
-        .replace('"', "\\\"")
-        .replace('\n', "\\n")
-        .replace('\r', "\\r")
-        .replace('\t', "\\t")
+/// `text` as a JSON string, with its quotes.
+fn json_string(text: &str) -> String {
+    serde_json::Value::from(text).to_string()
 }
 
 /// Export degree summary to JSONL format
@@ -673,42 +505,40 @@ pub fn export_degree_summary_jsonl(
         fs::create_dir_all(parent)?;
     }
 
+    refuse_link(&output_path)?;
     let mut file = File::create(&output_path)?;
     writeln!(file, "{json_line}")?;
 
     Ok(output_path)
 }
 
-/// Append degree summary to an existing JSONL file
+/// Add `line` to the end of a file that other processes may be writing too, creating it if
+/// need be. A `header` goes above it when the file is empty.
 ///
-/// Useful for building up a combined analysis file across multiple degrees.
-///
-/// # Arguments
-/// * `school` - School containing course catalog
-/// * `degree` - Degree being analyzed
-/// * `stats` - The run's reduced statistics
-/// * `selected` - Selected plans
-/// * `output_path` - Path to JSONL file to append to
-///
-/// # Errors
-/// Returns an error if file writing fails
-pub fn append_degree_summary_jsonl(
-    school: &School,
-    degree: &Degree,
-    stats: &ReportStats,
-    selected: &SelectedPlans,
-    output_path: &Path,
-) -> Result<(), Box<dyn Error>> {
-    let summary = DegreeSummary::from_analysis(school, degree, stats, selected);
-    let json_line = summary.to_json_line()?;
-
+/// The file is locked meanwhile, so that only one writer finds it empty. Everything goes in
+/// one write, which on a local disk keeps rows whole even without the lock.
+fn append_line(path: &Path, header: Option<&str>, line: &str) -> std::io::Result<()> {
+    refuse_link(path)?;
+    // Read access as well, because Windows cannot lock a file opened only to append.
     let mut file = std::fs::OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
-        .open(output_path)?;
+        .open(path)?;
+    lock_if_possible(&file);
+    let header = header.filter(|_| file.metadata().is_ok_and(|m| m.len() == 0));
+    let text: String = header
+        .into_iter()
+        .chain([line])
+        .flat_map(|l| [l, "\n"])
+        .collect();
+    file.write_all(text.as_bytes())
+}
 
-    writeln!(file, "{json_line}")?;
-    Ok(())
+/// Hold a file's lock until it is closed. Some network file systems have no locks, and
+/// writing without one is better than failing.
+fn lock_if_possible(file: &File) {
+    let _ = file.lock();
 }
 
 /// Index CSV header for multi-degree analysis
@@ -745,31 +575,17 @@ pub fn export_index_csv(
         fs::create_dir_all(parent)?;
     }
 
-    // Check if file exists to determine if we need header
-    let needs_header = !output_path.exists();
-
-    let mut file = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(&output_path)?;
-
-    if needs_header {
-        writeln!(file, "{INDEX_CSV_HEADER}")?;
-    }
-
     let row = format_index_csv_row(school, degree, stats, selected);
-    writeln!(file, "{row}")?;
+    append_line(&output_path, Some(INDEX_CSV_HEADER), &row)?;
 
     Ok(output_path)
 }
 
 /// (Re)create `index.csv` in `output_dir` containing only the header row.
 ///
-/// Used by parallel batch runners to write the header once up front so that
-/// concurrent [`export_index_csv`] calls (which only append a row when the file
-/// already exists) don't each race to write their own header. For typical row
-/// sizes, an `O_APPEND` write stays under `PIPE_BUF` and so lands atomically on
-/// POSIX; a pathologically long row could in principle interleave.
+/// A batch runner calls it once before its workers start, to drop the rows of an earlier
+/// batch. A batch that is still running keeps adding its own. [`export_index_csv`] writes the
+/// header itself when nobody has.
 ///
 /// # Errors
 /// Returns an error if the file cannot be created or written.
@@ -778,8 +594,17 @@ pub fn write_index_csv_header(output_dir: &Path) -> Result<std::path::PathBuf, B
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let mut file = File::create(&output_path)?;
-    writeln!(file, "{INDEX_CSV_HEADER}")?;
+    refuse_link(&output_path)?;
+    // Emptied under the lock and not on opening: a row added between the two would be
+    // overwritten. Not opened to append, because Windows cannot shorten such a file.
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(false)
+        .open(&output_path)?;
+    lock_if_possible(&file);
+    file.set_len(0)?;
+    file.write_all(format!("{INDEX_CSV_HEADER}\n").as_bytes())?;
     Ok(output_path)
 }
 
@@ -803,13 +628,13 @@ fn format_index_csv_row(
     });
 
     format!(
-        "\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{},{},{},\"{}\"",
-        csv_escape(&degree.degree_id()),
-        csv_escape(&degree.name),
-        csv_escape(&degree.degree_type),
-        csv_escape(&school.name),
-        degree.cip_code.as_deref().unwrap_or(""),
-        csv_escape(&degree.system_type),
+        "{},{},{},{},{},{},{},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{:.1},{},{},{},{},{}",
+        quoted(&degree.degree_id()),
+        quoted(&degree.name),
+        quoted(&degree.degree_type),
+        quoted(&school.name),
+        quoted(degree.cip_code.as_deref().unwrap_or("")),
+        quoted(&degree.system_type),
         plans_analyzed,
         stats.total_complexity.min,
         stats.total_complexity.max,
@@ -829,13 +654,8 @@ fn format_index_csv_row(
         shortest_complexity,
         longest_terms,
         longest_complexity,
-        timestamp
+        quoted(&timestamp)
     )
-}
-
-/// Escape a string for CSV (double quotes inside)
-fn csv_escape(s: &str) -> String {
-    s.replace('"', "\"\"")
 }
 
 #[cfg(test)]
@@ -846,7 +666,7 @@ mod tests {
     use crate::core::metrics::CourseMetrics;
     use crate::core::models::Course;
     use crate::core::report::term_scheduler::TermPlan;
-    use crate::core::statistics::aggregator::{AggregatorConfig, MetricsAggregator};
+    use crate::core::statistics::aggregator::MetricsAggregator;
     use std::collections::HashMap;
     use tempfile::TempDir;
 
@@ -871,6 +691,23 @@ mod tests {
         )
     }
 
+    /// A degree whose courses need nothing.
+    #[derive(Default)]
+    struct NoGraph {
+        graph: CourseGraph,
+        equivalences: Equivalences,
+    }
+
+    impl NoGraph {
+        const fn source(&self) -> PlanGraphSource<'_> {
+            PlanGraphSource {
+                graph: &self.graph,
+                equivalences: &self.equivalences,
+                include_courses: &[],
+            }
+        }
+    }
+
     fn create_test_plan() -> ScoredPlan {
         let mut metrics = HashMap::new();
         metrics.insert(
@@ -893,8 +730,9 @@ mod tests {
                 longest_delay_chain: Vec::new(),
                 is_calc_ready: false,
                 avg_chain_length: 0.0,
+                parts: None,
             },
-            schedule: TermPlan::new(8, false, 15.0),
+            schedule: TermPlan::new(8, false),
             course_metrics: metrics,
         }
     }
@@ -910,14 +748,39 @@ mod tests {
         }
     }
 
+    /// A folder that someone else made can have links where the results go.
+    #[test]
+    #[cfg(unix)]
+    fn no_result_is_written_through_a_link() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("a folder");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "mine").expect("writes");
+        let index = dir.path().join("index.csv");
+        symlink(&victim, &index).expect("links");
+        let refused = append_line(&index, Some("header"), "row").expect_err("a link");
+        assert!(refused.to_string().contains("is a link"), "{refused}");
+        assert!(write_index_csv_header(dir.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&victim).expect("reads"), "mine");
+        std::fs::remove_file(&index).expect("removes");
+        write_index_csv_header(dir.path()).expect("writes its own");
+    }
+
     #[test]
     fn test_sanitize_filename() {
         assert_eq!(sanitize_filename("CS BS 2024"), "CS_BS_2024");
         assert_eq!(sanitize_filename("a/b\\c:d"), "a_b_c_d");
+        assert_eq!(
+            sanitize_filename("Computer Science (BS): A/B"),
+            "Computer_Science_(BS)__A_B"
+        );
+        assert_eq!(sanitize_filename("CS-BS_2024"), "CS-BS_2024");
     }
 
     #[test]
     fn test_export_plan_csv() {
+        let no_graph = NoGraph::default();
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("test.csv");
 
@@ -929,8 +792,9 @@ mod tests {
             &school,
             &degree,
             &plan,
+            no_graph.source(),
             &PlanCategory::Shortest,
-            path.to_str().unwrap(),
+            &path,
         );
         assert!(result.is_ok());
 
@@ -942,17 +806,15 @@ mod tests {
 
     #[test]
     fn test_export_selected_plans() {
+        let no_graph = NoGraph::default();
         let tmp = TempDir::new().unwrap();
-        let config = PlanExportConfig {
-            base_dir: tmp.path().to_str().unwrap().to_string(),
-            create_dirs: true,
-        };
 
         let school = create_test_school();
         let degree = create_test_degree();
         let selected = create_test_selected();
 
-        let result = export_selected_plans(&school, &degree, &selected, &config);
+        let result =
+            export_selected_plans(&school, &degree, &selected, no_graph.source(), tmp.path());
         assert!(result.is_ok());
 
         let files = result.unwrap();
@@ -960,42 +822,8 @@ mod tests {
         assert!(Path::new(&files[0]).exists());
     }
 
-    #[test]
-    fn test_scored_plan_to_model() {
-        let degree = create_test_degree();
-        let scored = create_test_plan();
-
-        let plan = scored_plan_to_model(&scored, &degree, &PlanCategory::Shortest);
-
-        assert!(plan.name.contains("Shortest Path"));
-        assert!(plan.courses.contains(&"CS1000".to_string()));
-    }
-
-    #[test]
-    fn test_export_summary_csv() {
-        let tmp = TempDir::new().unwrap();
-        let path = tmp.path().join("summary.csv");
-
-        let degree = create_test_degree();
-        let selected = create_test_selected();
-
-        let result = export_summary_csv(&degree, &selected, &path);
-        assert!(result.is_ok());
-
-        let contents = fs::read_to_string(&path).unwrap();
-        assert!(contents.contains("Degree Analysis Summary"));
-        assert!(contents.contains("Total Plans Analyzed"));
-    }
-
-    #[test]
-    fn test_default_config() {
-        let config = PlanExportConfig::default();
-        assert!(config.base_dir.contains("metrics/plans"));
-        assert!(config.create_dirs);
-    }
-
     fn create_test_stats() -> ReportStats {
-        let mut agg = MetricsAggregator::new(AggregatorConfig::default());
+        let mut agg = MetricsAggregator::default();
         let mut metrics = HashMap::new();
         metrics.insert(
             "CS1000".to_string(),
@@ -1011,18 +839,152 @@ mod tests {
         ReportStats::from_aggregator(&agg)
     }
 
+    /// A name with a control character made a line that no JSON reader takes.
     #[test]
-    fn test_escape_json() {
-        assert_eq!(escape_json("hello"), "hello");
-        assert_eq!(escape_json("hello\"world"), "hello\\\"world");
-        assert_eq!(escape_json("line1\nline2"), "line1\\nline2");
-        assert_eq!(escape_json("tab\there"), "tab\\there");
+    fn a_summary_line_is_json_whatever_a_name_has() {
+        let mut degree = create_test_degree();
+        degree.name = "A\u{b}\"B\"\n\tC\\ é".to_string();
+        let summary = DegreeSummary::from_analysis(
+            &create_test_school(),
+            &degree,
+            &create_test_stats(),
+            &create_test_selected(),
+        );
+        let line = summary.to_json_line().unwrap();
+        let read: serde_json::Value = serde_json::from_str(&line).expect("is JSON");
+        assert_eq!(read["degree_name"], degree.name);
+        assert_eq!(read["selected_plans"][0]["category"], "Shortest Path");
     }
 
+    /// The rows of an exported plan, below its header.
+    fn exported_rows(degree: &Degree, plan: &ScoredPlan) -> (String, Vec<Vec<String>>) {
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("plan.csv");
+        export_plan_csv(
+            &create_test_school(),
+            degree,
+            plan,
+            NoGraph::default().source(),
+            &PlanCategory::Shortest,
+            &path,
+        )
+        .unwrap();
+        let text = fs::read_to_string(&path).unwrap();
+        let total = text
+            .lines()
+            .find_map(|line| line.strip_prefix("Total Structural Complexity,"))
+            .expect("a total");
+        let rows = text
+            .lines()
+            .skip_while(|line| !line.starts_with("Course ID"));
+        let rows = rows
+            .skip(1)
+            .map(crate::core::planner::csv_format::split_line);
+        (total.to_string(), rows.collect())
+    }
+
+    /// A stored run does not keep the metrics of each course. They were written as 0, under
+    /// the complexity of the whole plan.
     #[test]
-    fn test_csv_escape() {
-        assert_eq!(csv_escape("hello"), "hello");
-        assert_eq!(csv_escape("hello\"world"), "hello\"\"world");
+    fn metrics_that_are_not_known_are_empty_and_not_zero() {
+        let mut plan = create_test_plan();
+        let (_, rows) = exported_rows(&create_test_degree(), &plan);
+        assert_eq!(rows[0][10..], ["10.0", "2", "3", "5"]);
+        plan.course_metrics.clear();
+        let (total, rows) = exported_rows(&create_test_degree(), &plan);
+        assert_eq!(rows[0][10..], ["", "", "", ""]);
+        assert_eq!(total, "100.0");
+    }
+
+    /// Two thirds of 1 is 0.7 in each row, so three of them are 2.1, as in the planner's file.
+    #[test]
+    fn the_total_of_a_quarter_plan_is_the_sum_of_its_rows() {
+        let mut degree = create_test_degree();
+        degree.system_type = "quarter".to_string();
+        let mut plan = create_test_plan();
+        let one = CourseMetrics {
+            complexity: 1,
+            ..plan.course_metrics["CS1000"].clone()
+        };
+        let courses = ["AA1", "BB1", "CC1"].map(str::to_string);
+        plan.course_metrics = courses.iter().map(|c| (c.clone(), one.clone())).collect();
+        plan.variant = PlanVariant::from_parts(courses.to_vec(), HashMap::new(), 9.0);
+        let (total, rows) = exported_rows(&degree, &plan);
+        assert_eq!(total, "2.1");
+        assert!(rows.iter().all(|row| row[10] == "0.7"), "{rows:?}");
+    }
+
+    /// `applied_computing` gives `AC01`, which was exported under the name of another school's
+    /// requirement.
+    #[test]
+    fn a_placeholder_is_named_after_no_schools_requirement() {
+        for (key, name) in [
+            ("AC01", "AC Elective"),
+            ("NS02S", "NS Elective"),
+            ("FE03S", "Free Elective"),
+            ("ELEC001", "Free Elective"),
+        ] {
+            assert_eq!(classify_course_key(key, None).name, name, "{key}");
+        }
+    }
+
+    /// The planner reads what this writes. A name with a comma used to shift every column
+    /// after it, and an institution with one lost what followed.
+    #[test]
+    fn test_an_exported_plan_reads_back_with_commas_and_quotes_in_its_names() {
+        let no_graph = NoGraph::default();
+        let mut school = School::new("University of California, Berkeley".to_string());
+        let mut course = Course::new(
+            "Creativity, Innovation, and \"Value\" Creation".to_string(),
+            "CS".to_string(),
+            "1000".to_string(),
+            3.0,
+        );
+        course.canonical_name = Some("Creativity, Innovation".to_string());
+        school.add_course(course.clone());
+        let mut degree = create_test_degree();
+        degree.name = "Business, Technology".to_string();
+
+        let tmp = TempDir::new().unwrap();
+        let path = tmp.path().join("plan.csv");
+        export_plan_csv(
+            &school,
+            &degree,
+            &create_test_plan(),
+            no_graph.source(),
+            &PlanCategory::Shortest,
+            &path,
+        )
+        .unwrap();
+
+        let read = crate::core::planner::parse_curriculum_csv(&path).unwrap();
+        assert_eq!(read.name, school.name);
+        assert_eq!(read.plans[0].name, "Business, Technology - Shortest Path");
+        let read_course = read.get_course("CS1000").expect("CS1000");
+        assert_eq!(read_course.name, course.name);
+        assert_eq!(read_course.canonical_name, course.canonical_name);
+        assert!((read_course.credit_hours - 3.0).abs() < f32::EPSILON);
+    }
+
+    /// Every text column of the batch index is quoted, the CIP code included.
+    #[test]
+    fn test_index_csv_row_quotes_every_text_column() {
+        let mut degree = create_test_degree();
+        degree.cip_code = Some("11.0701, \"inferred\"".to_string());
+        let row = format_index_csv_row(
+            &create_test_school(),
+            &degree,
+            &create_test_stats(),
+            &create_test_selected(),
+        );
+        assert!(
+            row.contains(r#","11.0701, ""inferred""","semester","#),
+            "{row}"
+        );
+        assert_eq!(
+            crate::core::planner::csv_format::split_line(&row).len(),
+            INDEX_CSV_HEADER.split(',').count()
+        );
     }
 
     #[test]
@@ -1038,7 +1000,7 @@ mod tests {
         assert_eq!(summary.degree_type, "BS");
         assert_eq!(summary.institution, "Test University");
         assert_eq!(summary.plans_analyzed, 1);
-        assert!(!summary.timestamp.is_empty());
+        assert_ne!(summary.timestamp, "");
     }
 
     #[test]
@@ -1078,24 +1040,6 @@ mod tests {
         let contents = fs::read_to_string(&path).unwrap();
         assert!(contents.contains("\"degree_id\":"));
         assert!(contents.ends_with('\n'));
-    }
-
-    #[test]
-    fn test_append_degree_summary_jsonl() {
-        let tmp = TempDir::new().unwrap();
-        let output_path = tmp.path().join("combined.jsonl");
-
-        let school = create_test_school();
-        let degree = create_test_degree();
-        let stats = create_test_stats();
-        let selected = create_test_selected();
-
-        // Append twice
-        append_degree_summary_jsonl(&school, &degree, &stats, &selected, &output_path).unwrap();
-        append_degree_summary_jsonl(&school, &degree, &stats, &selected, &output_path).unwrap();
-
-        let contents = fs::read_to_string(&output_path).unwrap();
-        assert_eq!(contents.lines().count(), 2);
     }
 
     #[test]
@@ -1143,6 +1087,99 @@ mod tests {
             1,
             "Header should appear exactly once"
         );
+    }
+
+    #[test]
+    fn test_export_index_csv_keeps_rows_whole_when_workers_share_the_file() {
+        const WORKERS: usize = 8;
+        const ROWS_EACH: usize = 200;
+        let tmp = TempDir::new().unwrap();
+        write_index_csv_header(tmp.path()).unwrap();
+        std::thread::scope(|scope| {
+            for _ in 0..WORKERS {
+                scope.spawn(|| {
+                    let (school, degree) = (create_test_school(), create_test_degree());
+                    let (stats, selected) = (create_test_stats(), create_test_selected());
+                    for _ in 0..ROWS_EACH {
+                        export_index_csv(&school, &degree, &stats, &selected, tmp.path()).unwrap();
+                    }
+                });
+            }
+        });
+        let contents = fs::read_to_string(tmp.path().join("index.csv")).unwrap();
+        let columns = INDEX_CSV_HEADER.split(',').count();
+        let broken = contents
+            .lines()
+            .filter(|line| line.split(',').count() != columns)
+            .count();
+        assert_eq!(broken, 0, "rows run together or are blank");
+        assert_eq!(contents.lines().count(), 1 + WORKERS * ROWS_EACH);
+    }
+
+    #[test]
+    fn test_workers_sharing_a_new_folder_write_one_header_first() {
+        // `scripts/analyze-batch.sh` runs one process a file and nothing writes the header.
+        let (school, degree) = (create_test_school(), create_test_degree());
+        let (stats, selected) = (create_test_stats(), create_test_selected());
+        for round in 0..200 {
+            let tmp = TempDir::new().unwrap();
+            let start = std::sync::Barrier::new(4);
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        start.wait();
+                        export_index_csv(&school, &degree, &stats, &selected, tmp.path()).unwrap();
+                    });
+                }
+            });
+            let contents = fs::read_to_string(tmp.path().join("index.csv")).unwrap();
+            assert!(
+                contents.starts_with(INDEX_CSV_HEADER),
+                "round {round}: {contents}"
+            );
+            assert_eq!(contents.matches("degree_id,").count(), 1, "round {round}");
+            assert_eq!(contents.lines().count(), 5, "round {round}");
+        }
+    }
+
+    #[test]
+    fn test_starting_the_index_again_leaves_no_broken_rows() {
+        // A second batch into the same folder empties the index while the first is still
+        // adding to it.
+        let (school, degree) = (create_test_school(), create_test_degree());
+        let (stats, selected) = (create_test_stats(), create_test_selected());
+        // The rows are the same but for the time in their last column.
+        let row = format_index_csv_row(&school, &degree, &stats, &selected);
+        let same = &row[..=row.rfind(',').unwrap()];
+        for round in 0..50 {
+            let tmp = TempDir::new().unwrap();
+            let index = write_index_csv_header(tmp.path()).unwrap();
+            let header_only = fs::metadata(&index).unwrap().len();
+            std::thread::scope(|scope| {
+                for _ in 0..4 {
+                    scope.spawn(|| {
+                        for _ in 0..50 {
+                            export_index_csv(&school, &degree, &stats, &selected, tmp.path())
+                                .unwrap();
+                        }
+                    });
+                }
+                let give_up = std::time::Instant::now() + std::time::Duration::from_secs(10);
+                while fs::metadata(&index).unwrap().len() <= header_only {
+                    assert!(std::time::Instant::now() < give_up, "no row was written");
+                    std::thread::yield_now();
+                }
+                write_index_csv_header(tmp.path()).unwrap();
+            });
+            let contents = fs::read_to_string(&index).unwrap();
+            assert!(
+                contents.starts_with(INDEX_CSV_HEADER),
+                "round {round}: {contents}"
+            );
+            for line in contents.lines().skip(1) {
+                assert!(line.starts_with(same), "round {round}: {line}");
+            }
+        }
     }
 
     #[test]

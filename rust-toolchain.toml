@@ -1,0 +1,12 @@
+# The toolchain CI and local builds both use. Pinned so a new stable release
+# cannot break the `-D warnings` gate on unchanged code: new clippy lints
+# arrive when this line is raised, on purpose, not on whatever day stable
+# moves. Raise it together with `rust-version` in Cargo.toml.
+#
+# `minimal` keeps a machine's own rustup profile (e.g. `complete`, which asks
+# for components stable releases do not ship) from failing the install.
+# `rust-src` is there for rust-analyzer, which needs it to read std.
+[toolchain]
+channel = "1.100"
+profile = "minimal"
+components = ["clippy", "rustfmt", "rust-src"]

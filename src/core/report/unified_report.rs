@@ -13,11 +13,14 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 use serde_json::{json, Value};
 
-use crate::core::degree::json_parser::to_unified_value;
+use crate::core::degree::document_metrics::DocumentMetrics;
+use crate::core::degree::json_parser::{to_unified_value, unified_value_to_string};
+use crate::core::metrics::{ComplexityParts, ComplexityPartsReport};
 use crate::core::models::DegreeProgram;
 use crate::core::report::plan_export::sanitize_filename;
-use crate::core::statistics::aggregator::{MetricStats, MetricsAggregator};
+use crate::core::statistics::aggregator::{ComplexityStats, MetricsAggregator, VariedStats};
 use crate::core::statistics::DescriptiveStats;
+use crate::core::untrusted::refuse_link;
 
 /// One term of a selected plan's schedule (mirrors the MCP `analyze_degree`
 /// term shape so consumers can reuse the same rendering).
@@ -44,6 +47,9 @@ struct SelectedPlanReport {
     total_complexity: usize,
     /// Longest delay factor.
     longest_delay: usize,
+    /// What the complexity is made of.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    parts: Option<ComplexityPartsReport>,
     /// Whether the plan is calc-ready.
     is_calc_ready: bool,
     /// Total credits across the plan.
@@ -58,7 +64,8 @@ struct SelectedPlanReport {
 
 /// Build the unified report `Value` for a single analyzed degree.
 ///
-/// `sample_type` is the human-readable sampling strategy (e.g. "shuffled").
+/// `sample_type` is the human-readable sampling strategy (e.g. "shuffled"). `document` is
+/// what the degree's own requirements say, apart from any plan.
 ///
 /// # Errors
 /// Returns an error if the program cannot be serialized.
@@ -68,6 +75,7 @@ pub fn build_degree_report(
     selected: &crate::core::degree::SelectedPlans,
     sample_type: &str,
     params: &RunParameters<'_>,
+    document: &DocumentMetrics,
 ) -> Result<Value, Box<dyn Error>> {
     // Start from the unified program (degree, requirements, courses w/ prereqs).
     let mut value = to_unified_value(program).map_err(|e| Box::<dyn Error>::from(e.to_string()))?;
@@ -85,6 +93,7 @@ pub fn build_degree_report(
 
     // Degree-level metrics + sampling metadata.
     let degree_stats = aggregator.degree_stats();
+    let parts = degree_stats.parts.as_ref();
     let selected_plans: Vec<SelectedPlanReport> = selected
         .iter()
         .map(|(category, plan)| SelectedPlanReport {
@@ -92,6 +101,7 @@ pub fn build_degree_report(
             terms_required: plan.score.terms_required,
             total_complexity: plan.score.total_complexity,
             longest_delay: plan.score.longest_delay,
+            parts: plan.score.parts.as_ref().map(ComplexityParts::report),
             is_calc_ready: plan.score.is_calc_ready,
             credits: plan.variant.total_credits,
             course_count: plan.variant.courses.len(),
@@ -133,9 +143,9 @@ pub fn build_degree_report(
                     "analyzer_version": env!("CARGO_PKG_VERSION"),
                 },
                 "metrics": {
-                    "complexity": degree_stats.total_complexity,
-                    "delay": degree_stats.longest_delay,
-                    "credits": degree_stats.total_credits,
+                    "complexity": degree_stats.varied(&degree_stats.total_complexity),
+                    "delay": degree_stats.varied(&degree_stats.longest_delay),
+                    "credits": degree_stats.varied(&degree_stats.total_credits),
                     // Computed by the aggregator since PR #24 and dropped here until
                     // 2026-09-22: the per-course block below picks up new fields
                     // automatically because it serialises the whole stats struct, but
@@ -149,6 +159,14 @@ pub fn build_degree_report(
                     // is that path. Measured across all 13 fixtures: min was 1.0 in
                     // every one, and max equalled `delay.max` in 13 of 13.
                     "avg_chain_length": degree_stats.avg_chain_length,
+                    "total_delay": parts.map(|parts| &parts.total_delay),
+                    "total_blocking": parts.map(|parts| &parts.total_blocking),
+                    "blocking_share": parts.and_then(|parts| parts.blocking_share.as_ref()),
+                    "highest_blocking_course":
+                        parts.and_then(|parts| parts.highest_blocking_course.as_ref()),
+                    // Read from the degree itself rather than its plans. In this block
+                    // because `db import` stores it whole.
+                    "document_metrics": document,
                 }
             }),
         );
@@ -195,9 +213,10 @@ pub fn export_degree_report_json(
     selected: &crate::core::degree::SelectedPlans,
     sample_type: &str,
     params: &RunParameters<'_>,
+    document: &DocumentMetrics,
     out_dir: &Path,
 ) -> Result<PathBuf, Box<dyn Error>> {
-    let value = build_degree_report(program, aggregator, selected, sample_type, params)?;
+    let value = build_degree_report(program, aggregator, selected, sample_type, params, document)?;
     let path = out_dir.join(format!(
         "{}_report.json",
         sanitize_filename(&program.degree.degree_id())
@@ -217,43 +236,11 @@ pub fn write_degree_report(value: &Value, path: &Path) -> Result<(), Box<dyn Err
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create directory {}: {e}", dir.display()))?;
     }
-    std::fs::write(path, report_value_to_pretty(value)?)
+    let text = unified_value_to_string(value, true)?;
+    refuse_link(path)
+        .and_then(|()| std::fs::write(path, text))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(())
-}
-
-/// Serialize a built report `Value` to pretty JSON with `degree` first, then the
-/// analysis summary, requirements, and selected plans, with the large `courses`
-/// block last. Nested objects keep `serde_json`'s deterministic sorted key order.
-///
-/// This struct is the report's field list: a key absent from it is dropped, whatever the
-/// model carries. `conversion_warnings` and `corrections_applied` are listed for that
-/// reason — `db import` reads this file, so anything missing here can never reach the
-/// database.
-fn report_value_to_pretty(value: &Value) -> Result<String, serde_json::Error> {
-    #[derive(Serialize)]
-    struct Ordered<'a> {
-        degree: &'a Value,
-        analysis: &'a Value,
-        requirements: &'a Value,
-        selected_plans: &'a Value,
-        courses: &'a Value,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        conversion_warnings: Option<&'a Value>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        corrections_applied: Option<&'a Value>,
-    }
-    let null = Value::Null;
-    let ordered = Ordered {
-        degree: value.get("degree").unwrap_or(&null),
-        analysis: value.get("analysis").unwrap_or(&null),
-        requirements: value.get("requirements").unwrap_or(&null),
-        selected_plans: value.get("selected_plans").unwrap_or(&null),
-        courses: value.get("courses").unwrap_or(&null),
-        conversion_warnings: value.get("conversion_warnings"),
-        corrections_applied: value.get("corrections_applied"),
-    };
-    serde_json::to_string_pretty(&ordered)
 }
 
 /// Degree-level rollup for one program, used to build a school-level report.
@@ -268,11 +255,13 @@ pub struct ProgramRollup {
     /// Number of plan variations analyzed.
     pub variations_run: usize,
     /// Degree-level total-complexity statistics.
-    pub complexity: MetricStats,
+    pub complexity: VariedStats,
     /// Degree-level longest-delay statistics.
-    pub delay: MetricStats,
+    pub delay: VariedStats,
     /// Degree-level total-credits statistics.
-    pub credits: MetricStats,
+    pub credits: VariedStats,
+    /// What the complexity is made of.
+    pub parts: Option<ComplexityStats>,
 }
 
 impl ProgramRollup {
@@ -285,9 +274,10 @@ impl ProgramRollup {
             name: program.degree.name.clone(),
             tags: program.degree.tags.clone(),
             variations_run: aggregator.plan_count(),
-            complexity: stats.total_complexity,
-            delay: stats.longest_delay,
-            credits: stats.total_credits,
+            complexity: stats.varied(&stats.total_complexity),
+            delay: stats.varied(&stats.longest_delay),
+            credits: stats.varied(&stats.total_credits),
+            parts: stats.parts,
         }
     }
 }
@@ -306,23 +296,29 @@ pub fn export_school_report_json(
     let program_values: Vec<Value> = programs
         .iter()
         .map(|p| {
+            let mut metrics = json!({
+                "complexity": p.complexity,
+                "delay": p.delay,
+                "credits": p.credits,
+            });
+            if let (Some(metrics), Ok(Value::Object(parts))) =
+                (metrics.as_object_mut(), serde_json::to_value(&p.parts))
+            {
+                metrics.extend(parts);
+            }
             json!({
                 "id": p.id,
                 "name": p.name,
                 "tags": p.tags,
                 "variations_run": p.variations_run,
-                "metrics": {
-                    "complexity": p.complexity,
-                    "delay": p.delay,
-                    "credits": p.credits,
-                }
+                "metrics": metrics,
             })
         })
         .collect();
 
-    let complexity_medians: Vec<f64> = programs.iter().map(|p| p.complexity.median).collect();
-    let delay_medians: Vec<f64> = programs.iter().map(|p| p.delay.median).collect();
-    let credit_medians: Vec<f64> = programs.iter().map(|p| p.credits.median).collect();
+    let complexity_medians: Vec<f64> = programs.iter().map(|p| p.complexity.stats.median).collect();
+    let delay_medians: Vec<f64> = programs.iter().map(|p| p.delay.stats.median).collect();
+    let credit_medians: Vec<f64> = programs.iter().map(|p| p.credits.stats.median).collect();
 
     let report = json!({
         "school": school,
@@ -337,30 +333,14 @@ pub fn export_school_report_json(
 
     std::fs::create_dir_all(out_dir)?;
     let path = out_dir.join(format!("{}_school_report.json", sanitize_filename(school)));
+    refuse_link(&path)?;
     std::fs::write(&path, serde_json::to_string_pretty(&report)?)?;
     Ok(path)
 }
 
-/// Summary statistics over a set of values (the per-program medians).
-///
-/// Returns `Null` for an empty set; otherwise the full quartile / mean /
-/// standard-deviation block from [`DescriptiveStats`] (shared, correct
-/// percentile median).
+/// Summary statistics over a set of values (the per-program medians), or `Null` for no values.
 fn aggregate(values: &[f64]) -> Value {
-    if values.is_empty() {
-        return Value::Null;
-    }
-    let s = DescriptiveStats::from_values(values);
-    json!({
-        "count": s.count,
-        "mean": s.mean,
-        "median": s.median,
-        "std_dev": s.std_dev,
-        "min": s.min,
-        "max": s.max,
-        "q1": s.q1,
-        "q3": s.q3,
-    })
+    json!((!values.is_empty()).then(|| DescriptiveStats::from_values(values)))
 }
 
 #[cfg(test)]
@@ -416,8 +396,28 @@ mod tests {
     }
 
     #[test]
+    fn the_report_carries_the_document_metrics_where_import_stores_them() {
+        let program = sample_program();
+        let value = build_degree_report(
+            &program,
+            &aggregator_with_two_plans(),
+            &no_plans(),
+            "shuffled",
+            &run_parameters(),
+            &DocumentMetrics::of(&program, 7),
+        )
+        .expect("builds");
+        let stored = &value["analysis"]["metrics"]["document_metrics"];
+        assert_eq!(stored["elective_min_options"], 7, "{stored}");
+        assert_eq!(
+            stored["stated_credits"],
+            serde_json::json!(program.degree.total_credits)
+        );
+    }
+
+    #[test]
     fn the_written_report_keeps_the_provenance_blocks() {
-        // `report_value_to_pretty`'s struct is the report's field list, and `db import`
+        // `unified_value_to_string`'s struct is the report's field list, and `db import`
         // reads this file — a key missing there can never reach the database. Nothing
         // else exercises it: the CLI tests only count report files, and the fidelity
         // guard stops at `to_unified_value`, one hop short.
@@ -431,10 +431,12 @@ mod tests {
             &no_plans(),
             "shuffled",
             &run_parameters(),
+            &DocumentMetrics::of(&program, 7),
         )
         .expect("report builds");
         let written: Value =
-            serde_json::from_str(&report_value_to_pretty(&value).expect("serializes")).unwrap();
+            serde_json::from_str(&unified_value_to_string(&value, true).expect("serializes"))
+                .unwrap();
 
         assert_eq!(
             written["conversion_warnings"][0],
@@ -456,9 +458,10 @@ mod tests {
             &no_plans(),
             "shuffled",
             &run_parameters(),
+            &DocumentMetrics::of(&sample_program(), 7),
         )
         .expect("report builds");
-        let out = report_value_to_pretty(&value).expect("serializes");
+        let out = unified_value_to_string(&value, true).expect("serializes");
         assert!(!out.contains("conversion_warnings"), "{out}");
         assert!(!out.contains("corrections_applied"), "{out}");
     }
@@ -512,6 +515,7 @@ mod tests {
             &no_plans(),
             "shuffled",
             &run_parameters(),
+            &DocumentMetrics::of(&sample_program(), 7),
         )
         .unwrap();
         write_degree_report(&value, &path).unwrap();
@@ -533,7 +537,7 @@ mod tests {
         assert_eq!(rollup.tags.as_deref(), Some(&["ai".to_string()][..]));
         assert_eq!(rollup.variations_run, 2);
         // per-plan total complexity = 10 then 20 -> mean 15.
-        assert!((rollup.complexity.mean - 15.0).abs() < 1e-9);
+        assert!((rollup.complexity.stats.mean - 15.0).abs() < 1e-9);
     }
 
     #[test]
@@ -554,6 +558,14 @@ mod tests {
         assert_eq!(v["program_count"], 1);
         assert!(v["school_metrics"]["complexity"].is_object());
         assert_eq!(v["programs"].as_array().unwrap().len(), 1);
+        // 10 and 20: a deviation of 5 over a mean of 15.
+        let complexity = &v["programs"][0]["metrics"]["complexity"];
+        assert!(
+            (f(complexity, "cv") - 1.0 / 3.0).abs() < 1e-9,
+            "{complexity}"
+        );
+        assert!((f(complexity, "median") - 15.0).abs() < 1e-9);
+        assert!(v["programs"][0]["metrics"]["blocking_share"]["mean"].is_f64());
     }
 
     #[test]

@@ -11,11 +11,8 @@
             --success-color: #4CAF50;
             --warning-color: #FF9800;
             --danger-color: #F44336;
-            --critical-color: #9C27B0;
             --light-bg: #f8f9fa;
-            --term-bg: #e8e8e8;
             --border-color: #dee2e6;
-            --node-color: #37474f;
         }
 
         * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -95,156 +92,6 @@
             margin-bottom: 1rem;
         }
 
-        /* Curriculum Graph - scales to fill width */
-        .curriculum-graph-wrapper {
-            overflow-x: auto;
-            margin: 1rem 0;
-            position: relative;
-        }
-
-        .curriculum-graph {
-            display: flex;
-            gap: 0;
-            width: 100%;
-            position: relative;
-        }
-
-        .term-column {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            flex: 1;
-            min-width: 100px;
-            background: var(--term-bg);
-            border-radius: 4px;
-            margin: 0 16px;
-            padding: 10px 6px;
-        }
-
-        .term-header {
-            font-weight: 600;
-            font-size: 0.75rem;
-            color: var(--primary-color);
-            margin-bottom: 10px;
-            padding: 4px 8px;
-            background: white;
-            border-radius: 4px;
-            width: 100%;
-            text-align: center;
-        }
-
-        .term-courses {
-            display: flex;
-            flex-direction: column;
-            gap: 16px;
-            width: 100%;
-        }
-
-        .course-node {
-            position: relative;
-            background: white;
-            border-radius: 6px;
-            padding: 10px 8px 8px;
-            text-align: center;
-            border: 2px solid var(--node-color);
-            cursor: pointer;
-            transition: transform 0.2s, box-shadow 0.2s, opacity 0.2s;
-            margin-top: 10px;
-        }
-
-        .course-node:hover {
-            transform: translateY(-2px);
-            box-shadow: 0 4px 8px rgba(0,0,0,0.15);
-        }
-
-        .course-node.faded {
-            opacity: 0.25;
-        }
-
-        .course-node.highlighted {
-            border-color: var(--secondary-color);
-            border-width: 3px;
-            box-shadow: 0 0 8px rgba(52, 152, 219, 0.5);
-        }
-
-        .course-node.critical-highlight {
-            border-color: var(--critical-color);
-            border-width: 3px;
-            box-shadow: 0 0 8px rgba(156, 39, 176, 0.5);
-        }
-
-        .course-node .complexity-badge {
-            position: absolute;
-            top: -12px;
-            left: 50%;
-            transform: translateX(-50%);
-            width: 22px;
-            height: 22px;
-            border-radius: 50%;
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            font-size: 0.65rem;
-            font-weight: bold;
-            color: white;
-            border: 2px solid white;
-            box-shadow: 0 1px 3px rgba(0,0,0,0.2);
-        }
-
-        .course-node .course-id {
-            font-weight: 600;
-            font-size: 0.75rem;
-            color: var(--primary-color);
-            margin-top: 6px;
-        }
-
-        .course-node .course-name {
-            font-size: 0.65rem;
-            color: #666;
-            line-height: 1.2;
-            max-height: 2.4em;
-            overflow: hidden;
-        }
-
-        .complexity-low { background-color: var(--success-color); }
-        .complexity-medium { background-color: var(--warning-color); }
-        .complexity-high { background-color: var(--danger-color); }
-
-        /* SVG for connections */
-        .connections-svg {
-            position: absolute;
-            top: 0;
-            left: 0;
-            pointer-events: none;
-            width: 100%;
-            height: 100%;
-            min-height: 600px;
-        }
-
-        .prereq-line { stroke: #666; stroke-width: 1.5; fill: none; transition: stroke 0.2s, stroke-width 0.2s, opacity 0.2s; }
-        .coreq-line { stroke: var(--secondary-color); stroke-width: 1.5; stroke-dasharray: 4,3; fill: none; transition: stroke 0.2s, stroke-width 0.2s, opacity 0.2s; }
-
-        .prereq-line.faded, .coreq-line.faded { opacity: 0.15; }
-        .prereq-line.highlighted { stroke: var(--secondary-color); stroke-width: 2.5; }
-        .coreq-line.highlighted { stroke: var(--secondary-color); stroke-width: 2.5; }
-        .prereq-line.critical, .coreq-line.critical { stroke: var(--critical-color); stroke-width: 3; }
-
-        /* Legend */
-        .legend {
-            display: flex;
-            gap: 1.5rem;
-            margin: 0.75rem 0;
-            flex-wrap: wrap;
-            font-size: 0.8rem;
-        }
-
-        .legend-item { display: flex; align-items: center; gap: 0.4rem; }
-        .legend-color { width: 16px; height: 16px; border-radius: 50%; }
-        .legend-line { width: 30px; height: 2px; }
-        .legend-line.solid { background: #666; }
-        .legend-line.dashed { background: repeating-linear-gradient(90deg, var(--secondary-color), var(--secondary-color) 4px, transparent 4px, transparent 7px); }
-        .legend-line.critical { background: var(--critical-color); height: 3px; }
-
         /* Tables */
         table { width: 100%; border-collapse: collapse; margin: 0.75rem 0; font-size: 0.85rem; }
         th, td { padding: 0.5rem; text-align: left; border-bottom: 1px solid var(--border-color); }
@@ -310,79 +157,6 @@
                 font-size: 0.8rem;
             }
 
-            /* Scale graph to fit page width */
-            .curriculum-graph-wrapper {
-                overflow: hidden;
-                margin: 0.5rem 0;
-                page-break-inside: avoid;
-            }
-
-            .curriculum-graph {
-                display: flex;
-                gap: 0;
-                width: 100%;
-            }
-
-            .term-column {
-                min-width: 70px;
-                margin: 0 6px;
-                padding: 6px 4px;
-                flex: 1;
-            }
-
-            .term-header {
-                font-size: 0.65rem;
-                margin-bottom: 6px;
-                padding: 2px 4px;
-            }
-
-            .term-courses {
-                gap: 8px;
-            }
-
-            .course-node {
-                padding: 5px 3px 3px;
-                border: 1.5px solid var(--node-color);
-                margin-top: 6px;
-                font-size: 0.65rem;
-            }
-
-            .course-node .complexity-badge {
-                width: 16px;
-                height: 16px;
-                font-size: 0.55rem;
-                top: -8px;
-            }
-
-            .course-node .course-id {
-                font-size: 0.6rem;
-                margin-top: 3px;
-            }
-
-            .course-node .course-name {
-                font-size: 0.5rem;
-            }
-
-            /* Ensure lines render in print */
-            .prereq-line, .coreq-line {
-                stroke-width: 1.5 !important;
-            }
-
-            .prereq-line.critical, .coreq-line.critical {
-                stroke-width: 2.5 !important;
-            }
-
-            .connections-svg {
-                filter: contrast(1.1);
-            }
-
-            .legend {
-                gap: 1rem;
-                margin: 0.5rem 0;
-                font-size: 0.7rem;
-                page-break-after: avoid;
-            }
-
             table {
                 margin: 0.5rem 0;
                 font-size: 0.75rem;
@@ -427,274 +201,840 @@
             <div class="stat-card"><div class="label">Highest Centrality</div><div class="value">36</div><div class="detail">EECS281</div></div>
         </div>
 
-        <div class="critical-path"><strong>Critical Path:</strong> (Engineering101+Math115) → EECS280 → EECS370 → EECS482</div>
+        <div class="critical-path"><strong>Critical Path:</strong> (Math115+Engineering101) → EECS280 → EECS370 → EECS482</div>
 
         <h2>Curriculum Graph</h2>
-        <div class="legend">
-            <div class="legend-item"><div class="legend-color complexity-low"></div><span>Low (1-5)</span></div>
-            <div class="legend-item"><div class="legend-color complexity-medium"></div><span>Medium (6-15)</span></div>
-            <div class="legend-item"><div class="legend-color complexity-high"></div><span>High (16+)</span></div>
-            <div class="legend-item"><div class="legend-line solid"></div><span>Prerequisite</span></div>
-            <div class="legend-item"><div class="legend-line dashed"></div><span>Corequisite</span></div>
-            <div class="legend-item"><div class="legend-line critical"></div><span>Critical Path</span></div>
-        </div>
+        <style>
+.nu-graph {
+  --nu-primary:  #2c3e50;
+  --nu-secondary:#3498db;
+  --nu-success:  #4CAF50;
+  --nu-warning:  #FF9800;
+  --nu-danger:   #F44336;
+  --nu-critical: #9C27B0;
+  --nu-term-bg:  #e8e8e8;
+  --nu-node:     #37474f;
+}
+.nu-graph .curriculum-graph-wrapper {
+  overflow-x: auto; margin: 1rem 0; position: relative;
+}
+.nu-graph .curriculum-graph {
+  display: flex; gap: 0; width: 100%; position: relative;
+}
+.nu-graph .term-column {
+  display: flex; flex-direction: column; align-items: center;
+  flex: 1; min-width: 100px;
+  background: var(--nu-term-bg);
+  border-radius: 4px; margin: 0 16px; padding: 10px 6px;
+}
+.nu-graph .term-header {
+  font-weight: 600; font-size: 0.75rem; color: var(--nu-primary);
+  margin-bottom: 10px; padding: 4px 8px;
+  background: white; border-radius: 4px; width: 100%; text-align: center;
+  box-sizing: border-box;
+}
+.nu-graph .term-courses {
+  display: flex; flex-direction: column; gap: 16px; width: 100%;
+}
+.nu-graph .course-node {
+  position: relative; background: white; border-radius: 6px;
+  padding: 10px 8px 8px; text-align: center;
+  border: 2px solid var(--nu-node); cursor: pointer;
+  transition: transform .2s, box-shadow .2s, opacity .2s;
+  margin-top: 10px;
+}
+.nu-graph .course-node:hover {
+  transform: translateY(-2px); box-shadow: 0 4px 8px rgba(0,0,0,.15);
+}
+.nu-graph .course-node.faded { opacity: .25; }
+.nu-graph .course-node.highlighted {
+  border-color: var(--nu-secondary); border-width: 3px;
+  box-shadow: 0 0 8px rgba(52,152,219,.5);
+}
+.nu-graph .course-node.critical-highlight {
+  border-color: var(--nu-critical); border-width: 3px;
+  box-shadow: 0 0 8px rgba(156,39,176,.5);
+}
+.nu-graph .course-node .complexity-badge {
+  position: absolute; top: -12px; left: 50%; transform: translateX(-50%);
+  width: 22px; height: 22px; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center;
+  font-size: .65rem; font-weight: bold; color: white;
+  border: 2px solid white; box-shadow: 0 1px 3px rgba(0,0,0,.2);
+}
+.nu-graph .complexity-low  { background-color: var(--nu-success);  }
+.nu-graph .complexity-medium { background-color: var(--nu-warning); }
+.nu-graph .complexity-high { background-color: var(--nu-danger);   }
+.nu-graph .course-node .course-id {
+  font-weight: 600; font-size: .75rem; color: var(--nu-primary); margin-top: 6px;
+}
+.nu-graph .course-node .course-name {
+  font-size: .65rem; color: #666; line-height: 1.2; display: -webkit-box;
+  -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis;
+}
+.nu-graph .connections-svg {
+  position: absolute; top: 0; left: 0;
+  pointer-events: none; width: 100%; height: 100%; min-height: 600px;
+}
+.nu-graph .prereq-line {
+  stroke: #666; stroke-width: 1.5; fill: none;
+  transition: stroke .2s, stroke-width .2s, opacity .2s;
+}
+.nu-graph .coreq-line {
+  stroke: var(--nu-secondary); stroke-width: 1.5; stroke-dasharray: 4,3; fill: none;
+  transition: stroke .2s, stroke-width .2s, opacity .2s;
+}
+.nu-graph .prereq-line.faded, .nu-graph .coreq-line.faded { opacity: .15; }
+.nu-graph .prereq-line.highlighted { stroke: var(--nu-secondary); stroke-width: 2.5; }
+.nu-graph .coreq-line.highlighted  { stroke: var(--nu-secondary); stroke-width: 2.5; }
+.nu-graph .prereq-line.critical, .nu-graph .coreq-line.critical {
+  stroke: var(--nu-critical); stroke-width: 3;
+}
+.nu-graph .graph-legend {
+  display: flex; gap: 1.5rem; margin: .75rem 0; flex-wrap: wrap; font-size: .8rem;
+}
+.nu-graph .legend-item { display: flex; align-items: center; gap: .4rem; }
+.nu-graph .legend-color { width: 16px; height: 16px; border-radius: 50%; }
+.nu-graph .legend-line  { width: 30px; height: 2px; }
+.nu-graph .legend-line.solid    { background: #666; }
+.nu-graph .legend-line.dashed   { background: repeating-linear-gradient(90deg,var(--nu-secondary),var(--nu-secondary) 4px,transparent 4px,transparent 7px); }
+.nu-graph .legend-line.critical { background: var(--nu-critical); height: 3px; }
+/* Nothing scrolls on paper: the terms share the width of the page, however many. */
+@media print {
+  .nu-graph .curriculum-graph-wrapper { overflow: hidden; margin: .5rem 0; break-inside: avoid; }
+  .nu-graph .term-column { min-width: 0; margin: 0 4px; padding: 6px 2px; }
+  .nu-graph .term-header { font-size: .6rem; margin-bottom: 6px; padding: 2px; }
+  .nu-graph .term-courses { gap: 8px; }
+  .nu-graph .course-node {
+    padding: 5px 1px 3px; border-width: 1px; margin-top: 6px; overflow-wrap: anywhere;
+  }
+  .nu-graph .course-node .complexity-badge { width: 16px; height: 16px; font-size: .55rem; top: -8px; }
+  .nu-graph .course-node .course-id { font-size: .5rem; margin-top: 3px; }
+  .nu-graph .course-node .course-name { font-size: .5rem; }
+  .nu-graph .connections-svg { min-height: 0; }
+  .nu-graph .graph-legend { gap: 1rem; margin: .5rem 0; font-size: .7rem; break-after: avoid; }
+}
+</style>
+<style>
+.nu-graph-modal-backdrop {
+  position: fixed; inset: 0; background: rgba(0,0,0,0.45);
+  display: flex; align-items: center; justify-content: center;
+  z-index: 9999; animation: nu-graph-modal-fade .15s ease-out;
+}
+.nu-graph-modal {
+  background: white; border-radius: 8px; padding: 1.25rem 1.5rem;
+  min-width: 320px; max-width: 92vw; max-height: 86vh; overflow: auto;
+  box-shadow: 0 10px 30px rgba(0,0,0,0.25); position: relative;
+  font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+  color: #2c3e50;
+}
+.nu-graph-modal-close {
+  position: absolute; top: .5rem; right: .6rem;
+  background: transparent; border: none; cursor: pointer;
+  font-size: 1.4rem; line-height: 1; color: #666; padding: .2rem .4rem;
+}
+.nu-graph-modal-close:hover { color: #2c3e50; }
+.nu-graph-modal-title {
+  margin: 0 1.5rem .25rem 0; font-size: 1.1rem; font-weight: 600;
+}
+.nu-graph-modal-subtitle {
+  margin: 0 0 .9rem 0; font-size: .85rem; color: #666;
+}
+.nu-graph-modal-table {
+  width: 100%; border-collapse: collapse; font-size: .9rem;
+}
+.nu-graph-modal-table th, .nu-graph-modal-table td {
+  padding: .35rem .6rem; text-align: right; border-bottom: 1px solid #e8e8e8;
+}
+.nu-graph-modal-table th:first-child, .nu-graph-modal-table td:first-child {
+  text-align: left; font-weight: 600;
+}
+.nu-graph-modal-table thead th {
+  background: #f4f6f8; font-size: .75rem; text-transform: uppercase;
+  letter-spacing: .03em; color: #555;
+}
+@keyframes nu-graph-modal-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+</style>
+<div class="nu-graph">
+<div class="graph-legend">
+  <div class="legend-item"><div class="legend-color complexity-low"></div><span>Low (1&#x2013;5)</span></div>
+  <div class="legend-item"><div class="legend-color complexity-medium"></div><span>Medium (6&#x2013;15)</span></div>
+  <div class="legend-item"><div class="legend-color complexity-high"></div><span>High (16+)</span></div>
+  <div class="legend-item"><div class="legend-line solid"></div><span>Prerequisite</span></div>
+  <div class="legend-item"><div class="legend-line dashed"></div><span>Corequisite</span></div>
+  <div class="legend-item"><div class="legend-line critical"></div><span>Critical path</span></div>
+</div>
+<div class="curriculum-graph-wrapper">
+<div class="curriculum-graph" id="graph-main">
+<div class="term-column">
+<div class="term-header">Term 1</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="Engineering101" data-graph-id="main">
+<span class="complexity-badge complexity-medium">13</span>
+<div class="course-id">Engineering101</div>
+<div class="course-name">Introduction to Computers</div>
+</div>
+<div class="course-node" data-course-id="Math115" data-graph-id="main">
+<span class="complexity-badge complexity-high">20</span>
+<div class="course-id">Math115</div>
+<div class="course-name">Calculus I</div>
+</div>
+<div class="course-node" data-course-id="Engineering100" data-graph-id="main">
+<span class="complexity-badge complexity-medium">7</span>
+<div class="course-id">Engineering100</div>
+<div class="course-name">Introduction to Engineering</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 2</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="EECS280" data-graph-id="main">
+<span class="complexity-badge complexity-medium">12</span>
+<div class="course-id">EECS280</div>
+<div class="course-name">Programming and Elementary Data Structures</div>
+</div>
+<div class="course-node" data-course-id="EECS203" data-graph-id="main">
+<span class="complexity-badge complexity-medium">11</span>
+<div class="course-id">EECS203</div>
+<div class="course-name">Discrete Mathematics</div>
+</div>
+<div class="course-node" data-course-id="Math116" data-graph-id="main">
+<span class="complexity-badge complexity-medium">8</span>
+<div class="course-id">Math116</div>
+<div class="course-name">Calculus II</div>
+</div>
+<div class="course-node" data-course-id="TCHNCLCM300" data-graph-id="main">
+<span class="complexity-badge complexity-medium">6</span>
+<div class="course-id">TCHNCLCM300</div>
+<div class="course-name">Technical Communication for Electrical and Computer Science</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 3</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="EECS281" data-graph-id="main">
+<span class="complexity-badge complexity-medium">9</span>
+<div class="course-id">EECS281</div>
+<div class="course-name">Data Structures and Algorithms</div>
+</div>
+<div class="course-node" data-course-id="EECS370" data-graph-id="main">
+<span class="complexity-badge complexity-medium">6</span>
+<div class="course-id">EECS370</div>
+<div class="course-name">Introduction to Computer Organization</div>
+</div>
+<div class="course-node" data-course-id="Math214" data-graph-id="main">
+<span class="complexity-badge complexity-low">5</span>
+<div class="course-id">Math214</div>
+<div class="course-name">Applied Linear Algebra</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 4</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="Physics140" data-graph-id="main">
+<span class="complexity-badge complexity-low">4</span>
+<div class="course-id">Physics140</div>
+<div class="course-name">General Physics I</div>
+</div>
+<div class="course-node" data-course-id="Physics141" data-graph-id="main">
+<span class="complexity-badge complexity-low">5</span>
+<div class="course-id">Physics141</div>
+<div class="course-name">Elementary Laboratory I</div>
+</div>
+<div class="course-node" data-course-id="EECS445" data-graph-id="main">
+<span class="complexity-badge complexity-low">5</span>
+<div class="course-id">EECS445</div>
+<div class="course-name">Intorudction to Machine Learning (CS Elective)</div>
+</div>
+<div class="course-node" data-course-id="EECS482" data-graph-id="main">
+<span class="complexity-badge complexity-low">5</span>
+<div class="course-id">EECS482</div>
+<div class="course-name">Introduction to Operating Systems (CS Elective)</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 5</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="EECS484" data-graph-id="main">
+<span class="complexity-badge complexity-low">5</span>
+<div class="course-id">EECS484</div>
+<div class="course-name">Database Management Systems (CS Elective)</div>
+</div>
+<div class="course-node" data-course-id="EECS485" data-graph-id="main">
+<span class="complexity-badge complexity-low">5</span>
+<div class="course-id">EECS485</div>
+<div class="course-name">Web Datavase and Information Systems (CS Elective)</div>
+</div>
+<div class="course-node" data-course-id="EECS376" data-graph-id="main">
+<span class="complexity-badge complexity-low">4</span>
+<div class="course-id">EECS376</div>
+<div class="course-name">Foundation of Computer Science</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 6</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="EECSXX" data-graph-id="main">
+<span class="complexity-badge complexity-low">4</span>
+<div class="course-id">EECSXX</div>
+<div class="course-name">Approved CS MDE course</div>
+</div>
+<div class="course-node" data-course-id="TCHNCLCM497" data-graph-id="main">
+<span class="complexity-badge complexity-low">5</span>
+<div class="course-id">TCHNCLCM497</div>
+<div class="course-name">Advanced Technical Communication for Computer Science</div>
+</div>
+<div class="course-node" data-course-id="Math215" data-graph-id="main">
+<span class="complexity-badge complexity-low">3</span>
+<div class="course-id">Math215</div>
+<div class="course-name">Multivariable &amp; Vector Calculus</div>
+</div>
+<div class="course-node" data-course-id="Physics240" data-graph-id="main">
+<span class="complexity-badge complexity-low">3</span>
+<div class="course-id">Physics240</div>
+<div class="course-name">General Physics II</div>
+</div>
+<div class="course-node" data-course-id="Physics241" data-graph-id="main">
+<span class="complexity-badge complexity-low">3</span>
+<div class="course-id">Physics241</div>
+<div class="course-name">Elementary Laboratory II</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 7</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="Chemistry125" data-graph-id="main">
+<span class="complexity-badge complexity-low">4</span>
+<div class="course-id">Chemistry125</div>
+<div class="course-name">General Chemistry Laboratory I</div>
+</div>
+<div class="course-node" data-course-id="Chemistry126" data-graph-id="main">
+<span class="complexity-badge complexity-low">5</span>
+<div class="course-id">Chemistry126</div>
+<div class="course-name">General Chemistry Labatory II</div>
+</div>
+<div class="course-node" data-course-id="Chemistry130" data-graph-id="main">
+<span class="complexity-badge complexity-low">3</span>
+<div class="course-id">Chemistry130</div>
+<div class="course-name">General Chemistry</div>
+</div>
+<div class="course-node" data-course-id="XXXX_36" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_36</div>
+<div class="course-name">(General Elective)</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 8</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="EECS496" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">EECS496</div>
+<div class="course-name">Major Design Experince Professionalism</div>
+</div>
+<div class="course-node" data-course-id="XXXX_31" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_31</div>
+<div class="course-name">(Intellectual Breadth)</div>
+</div>
+<div class="course-node" data-course-id="XXXX_37" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_37</div>
+<div class="course-name">(General Elective)</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 9</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="STATS250" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">STATS250</div>
+<div class="course-name">Introduction to Statistics and Data Analysis</div>
+</div>
+<div class="course-node" data-course-id="XXXX_32" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_32</div>
+<div class="course-name">(Intellectual Breadth)</div>
+</div>
+<div class="course-node" data-course-id="XXXX_38" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_38</div>
+<div class="course-name">(General Elective)</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 10</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="XXXX_26" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_26</div>
+<div class="course-name">(Technical Elective)</div>
+</div>
+<div class="course-node" data-course-id="XXXX_35" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_35</div>
+<div class="course-name">(General Elective)</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 11</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="XXXX_27" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_27</div>
+<div class="course-name">(Technical Elective)</div>
+</div>
+<div class="course-node" data-course-id="XXXX_33" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_33</div>
+<div class="course-name">(Intellectual Breadth)</div>
+</div>
+</div>
+</div>
+<div class="term-column">
+<div class="term-header">Term 12</div>
+<div class="term-courses">
+<div class="course-node" data-course-id="XXXX_28" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_28</div>
+<div class="course-name">(Technical Elective)</div>
+</div>
+<div class="course-node" data-course-id="XXXX_34" data-graph-id="main">
+<span class="complexity-badge complexity-low">1</span>
+<div class="course-id">XXXX_34</div>
+<div class="course-name">(Intellectual Breadth)</div>
+</div>
+</div>
+</div>
+</div>
+<svg class="connections-svg" id="svg-main"></svg>
+</div>
+</div>
+<script>
+// NuAnalytics curriculum graph — vanilla JS renderer
+// Supports multiple independent graph instances on a single page.
+// Each graph is identified by a graphId string used as a DOM prefix.
+//
+// API (called by the Rust renderer's inline <script> blocks):
+//   nuGraphs.register(graphId, { edges, criticalPath, nodes })
+//   nuGraphs.draw(graphId)
+//
+// Idempotent: safe to include multiple times on a page.
 
-        <div class="curriculum-graph-wrapper">
-            <div class="curriculum-graph" id="curriculum-graph">
-                <div class="term-column">
-  <div class="term-header">Semester 1</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="Engineering101">
-      <span class="complexity-badge complexity-medium">13</span>
-      <div class="course-id">Engineering101</div>
-      <div class="course-name">Introduction to Computers</div>
-    </div>
-    <div class="course-node" data-course-id="Math115">
-      <span class="complexity-badge complexity-high">20</span>
-      <div class="course-id">Math115</div>
-      <div class="course-name">Calculus I</div>
-    </div>
-    <div class="course-node" data-course-id="Engineering100">
-      <span class="complexity-badge complexity-medium">7</span>
-      <div class="course-id">Engineering100</div>
-      <div class="course-name">Introduction to Engine</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 2</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="EECS280">
-      <span class="complexity-badge complexity-medium">12</span>
-      <div class="course-id">EECS280</div>
-      <div class="course-name">Programming and Elemen</div>
-    </div>
-    <div class="course-node" data-course-id="EECS203">
-      <span class="complexity-badge complexity-medium">11</span>
-      <div class="course-id">EECS203</div>
-      <div class="course-name">Discrete Mathematics</div>
-    </div>
-    <div class="course-node" data-course-id="Math116">
-      <span class="complexity-badge complexity-medium">8</span>
-      <div class="course-id">Math116</div>
-      <div class="course-name">Calculus II</div>
-    </div>
-    <div class="course-node" data-course-id="TCHNCLCM300">
-      <span class="complexity-badge complexity-medium">6</span>
-      <div class="course-id">TCHNCLCM300</div>
-      <div class="course-name">Technical Communicatio</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 3</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="EECS281">
-      <span class="complexity-badge complexity-medium">9</span>
-      <div class="course-id">EECS281</div>
-      <div class="course-name">Data Structures and Al</div>
-    </div>
-    <div class="course-node" data-course-id="EECS370">
-      <span class="complexity-badge complexity-medium">6</span>
-      <div class="course-id">EECS370</div>
-      <div class="course-name">Introduction to Comput</div>
-    </div>
-    <div class="course-node" data-course-id="Math214">
-      <span class="complexity-badge complexity-low">5</span>
-      <div class="course-id">Math214</div>
-      <div class="course-name">Applied Linear Algebra</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 4</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="Physics140">
-      <span class="complexity-badge complexity-low">4</span>
-      <div class="course-id">Physics140</div>
-      <div class="course-name">General Physics I</div>
-    </div>
-    <div class="course-node" data-course-id="Physics141">
-      <span class="complexity-badge complexity-low">5</span>
-      <div class="course-id">Physics141</div>
-      <div class="course-name">Elementary Laboratory I</div>
-    </div>
-    <div class="course-node" data-course-id="EECS445">
-      <span class="complexity-badge complexity-low">5</span>
-      <div class="course-id">EECS445</div>
-      <div class="course-name">Intorudction to Machin</div>
-    </div>
-    <div class="course-node" data-course-id="EECS482">
-      <span class="complexity-badge complexity-low">5</span>
-      <div class="course-id">EECS482</div>
-      <div class="course-name">Introduction to Operat</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 5</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="EECS484">
-      <span class="complexity-badge complexity-low">5</span>
-      <div class="course-id">EECS484</div>
-      <div class="course-name">Database Management Sy</div>
-    </div>
-    <div class="course-node" data-course-id="EECS485">
-      <span class="complexity-badge complexity-low">5</span>
-      <div class="course-id">EECS485</div>
-      <div class="course-name">Web Datavase and Infor</div>
-    </div>
-    <div class="course-node" data-course-id="EECS376">
-      <span class="complexity-badge complexity-low">4</span>
-      <div class="course-id">EECS376</div>
-      <div class="course-name">Foundation of Computer</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 6</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="EECSXX">
-      <span class="complexity-badge complexity-low">4</span>
-      <div class="course-id">EECSXX</div>
-      <div class="course-name">Approved CS MDE course</div>
-    </div>
-    <div class="course-node" data-course-id="TCHNCLCM497">
-      <span class="complexity-badge complexity-low">5</span>
-      <div class="course-id">TCHNCLCM497</div>
-      <div class="course-name">Advanced Technical Com</div>
-    </div>
-    <div class="course-node" data-course-id="Math215">
-      <span class="complexity-badge complexity-low">3</span>
-      <div class="course-id">Math215</div>
-      <div class="course-name">Multivariable & Vector</div>
-    </div>
-    <div class="course-node" data-course-id="Physics240">
-      <span class="complexity-badge complexity-low">3</span>
-      <div class="course-id">Physics240</div>
-      <div class="course-name">General Physics II</div>
-    </div>
-    <div class="course-node" data-course-id="Physics241">
-      <span class="complexity-badge complexity-low">3</span>
-      <div class="course-id">Physics241</div>
-      <div class="course-name">Elementary Laboratory II</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 7</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="Chemistry125">
-      <span class="complexity-badge complexity-low">4</span>
-      <div class="course-id">Chemistry125</div>
-      <div class="course-name">General Chemistry Labo</div>
-    </div>
-    <div class="course-node" data-course-id="Chemistry126">
-      <span class="complexity-badge complexity-low">5</span>
-      <div class="course-id">Chemistry126</div>
-      <div class="course-name">General Chemistry Laba</div>
-    </div>
-    <div class="course-node" data-course-id="Chemistry130">
-      <span class="complexity-badge complexity-low">3</span>
-      <div class="course-id">Chemistry130</div>
-      <div class="course-name">General Chemistry</div>
-    </div>
-    <div class="course-node" data-course-id="XXXX_36">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_36</div>
-      <div class="course-name">(General Elective)</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 8</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="EECS496">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">EECS496</div>
-      <div class="course-name">Major Design Experince</div>
-    </div>
-    <div class="course-node" data-course-id="XXXX_31">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_31</div>
-      <div class="course-name">(Intellectual Breadth)</div>
-    </div>
-    <div class="course-node" data-course-id="XXXX_37">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_37</div>
-      <div class="course-name">(General Elective)</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 9</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="STATS250">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">STATS250</div>
-      <div class="course-name">Introduction to Statis</div>
-    </div>
-    <div class="course-node" data-course-id="XXXX_32">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_32</div>
-      <div class="course-name">(Intellectual Breadth)</div>
-    </div>
-    <div class="course-node" data-course-id="XXXX_38">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_38</div>
-      <div class="course-name">(General Elective)</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 10</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="XXXX_26">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_26</div>
-      <div class="course-name">(Technical Elective)</div>
-    </div>
-    <div class="course-node" data-course-id="XXXX_35">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_35</div>
-      <div class="course-name">(General Elective)</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 11</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="XXXX_27">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_27</div>
-      <div class="course-name">(Technical Elective)</div>
-    </div>
-    <div class="course-node" data-course-id="XXXX_33">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_33</div>
-      <div class="course-name">(Intellectual Breadth)</div>
-    </div>
-  </div>
-</div>
-<div class="term-column">
-  <div class="term-header">Semester 12</div>
-  <div class="term-courses">
-    <div class="course-node" data-course-id="XXXX_28">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_28</div>
-      <div class="course-name">(Technical Elective)</div>
-    </div>
-    <div class="course-node" data-course-id="XXXX_34">
-      <span class="complexity-badge complexity-low">1</span>
-      <div class="course-id">XXXX_34</div>
-      <div class="course-name">(Intellectual Breadth)</div>
-    </div>
-  </div>
-</div>
+if (!window.nuGraphs) {
+    window.nuGraphs = (function () {
+        'use strict';
 
-            </div>
-            <svg class="connections-svg" id="connections-svg"></svg>
-        </div>
+        // ── Registry ───────────────────────────────────────────────────────
+        // graphId -> { edges, criticalPath, nodes, nodeIndex, adjacency }
+        var _registry = {};
+        // Currently open modal element (null when no modal is open).
+        var _openModal = null;
+
+        // ── Public: register graph data ────────────────────────────────────
+        function register(graphId, data) {
+            var nodes = data.nodes || [];
+            // Build a courseId -> node index for O(1) lookup in the modal.
+            var nodeIndex = {};
+            nodes.forEach(function (n) { nodeIndex[n.id] = n; });
+            _registry[graphId] = {
+                edges: data.edges || [],
+                criticalPath: data.criticalPath || [],
+                nodes: nodes,
+                nodeIndex: nodeIndex,
+                adjacency: null  // built lazily on first draw/hover
+            };
+        }
+
+        // ── Build adjacency maps for hover path tracing ────────────────────
+        function buildAdjacency(graphId) {
+            var g = _registry[graphId];
+            if (!g || g.adjacency) return;
+
+            var forwardEdges  = new Map(); // course -> [courses it leads to]
+            var backwardEdges = new Map(); // course -> [courses that lead to it]
+            var corequisites  = new Map(); // course -> Set of corequisites
+
+            g.edges.forEach(function (edge) {
+                if (!forwardEdges.has(edge.from))  forwardEdges.set(edge.from, []);
+                if (!backwardEdges.has(edge.to))   backwardEdges.set(edge.to, []);
+                forwardEdges.get(edge.from).push(edge.to);
+                backwardEdges.get(edge.to).push(edge.from);
+
+                if (edge.dashes) {
+                    if (!corequisites.has(edge.from)) corequisites.set(edge.from, new Set());
+                    if (!corequisites.has(edge.to))   corequisites.set(edge.to,   new Set());
+                    corequisites.get(edge.from).add(edge.to);
+                    corequisites.get(edge.to).add(edge.from);
+                }
+            });
+
+            g.adjacency = {
+                forwardEdges:  forwardEdges,
+                backwardEdges: backwardEdges,
+                corequisites:  corequisites,
+                criticalSet:   new Set(g.criticalPath)
+            };
+        }
+
+        // ── Trace chains through a course ──────────────────────────────────
+        function getChainsThrough(graphId, courseId) {
+            buildAdjacency(graphId);
+            var adj = _registry[graphId] && _registry[graphId].adjacency;
+            if (!adj) return { courses: new Set([courseId]), edges: new Set() };
+
+            var inChain     = new Set([courseId]);
+            var edgesInChain = new Set();
+
+            function traceBackward(id) {
+                var prev = adj.backwardEdges.get(id) || [];
+                prev.forEach(function (prevId) {
+                    edgesInChain.add(prevId + '->' + id);
+                    if (!inChain.has(prevId)) {
+                        inChain.add(prevId);
+                        traceBackward(prevId);
+                    }
+                });
+            }
+
+            function traceForward(id) {
+                var next = adj.forwardEdges.get(id) || [];
+                next.forEach(function (nextId) {
+                    edgesInChain.add(id + '->' + nextId);
+                    if (!inChain.has(nextId)) {
+                        inChain.add(nextId);
+                        traceForward(nextId);
+                    }
+                });
+            }
+
+            traceBackward(courseId);
+            traceForward(courseId);
+
+            // Include corequisites of every course in the chain.
+            Array.from(inChain).forEach(function (course) {
+                var coreqs = adj.corequisites.get(course);
+                if (coreqs) {
+                    coreqs.forEach(function (coreq) {
+                        inChain.add(coreq);
+                        edgesInChain.add(course + '->' + coreq);
+                        edgesInChain.add(coreq  + '->' + course);
+                    });
+                }
+            });
+
+            return { courses: inChain, edges: edgesInChain };
+        }
+
+        // ── Draw SVG connections for one graph ─────────────────────────────
+        function draw(graphId) {
+            var g = _registry[graphId];
+            if (!g) return;
+
+            var graphEl   = document.getElementById('graph-' + graphId);
+            var svgEl     = document.getElementById('svg-'   + graphId);
+            if (!graphEl || !svgEl) return;
+
+            var wrapper     = svgEl.parentElement;
+            var wrapperRect = wrapper.getBoundingClientRect();
+
+            svgEl.style.width  = wrapper.offsetWidth  + 'px';
+            svgEl.style.height = wrapper.offsetHeight + 'px';
+            svgEl.setAttribute('width',  wrapper.offsetWidth);
+            svgEl.setAttribute('height', wrapper.offsetHeight);
+            svgEl.innerHTML = '';
+
+            var svgNS = 'http://www.w3.org/2000/svg';
+
+            g.edges.forEach(function (edge) {
+                var fromEl = graphEl.querySelector('[data-course-id="' + CSS.escape(edge.from) + '"]');
+                var toEl   = graphEl.querySelector('[data-course-id="' + CSS.escape(edge.to)   + '"]');
+                if (!fromEl || !toEl) return;
+
+                var fromRect = fromEl.getBoundingClientRect();
+                var toRect   = toEl.getBoundingClientRect();
+                var offsetX  = wrapperRect.left;
+                var offsetY  = wrapperRect.top;
+
+                var fromCX = fromRect.left + fromRect.width  / 2;
+                var toCX   = toRect.left   + toRect.width   / 2;
+                var sameColumn = Math.abs(fromCX - toCX) < 50;
+
+                var x1, y1, x2, y2, pathD;
+
+                if (sameColumn && edge.dashes) {
+                    // Corequisite in the same term: connect bottom of upper to top of lower.
+                    var upper = (fromRect.top < toRect.top) ? fromRect : toRect;
+                    var lower = (fromRect.top < toRect.top) ? toRect   : fromRect;
+                    x1 = upper.left + upper.width / 2 - offsetX;
+                    y1 = upper.bottom - offsetY;
+                    x2 = lower.left + lower.width / 2 - offsetX;
+                    y2 = lower.top   - offsetY;
+                    var midY1 = (y1 + y2) / 2;
+                    pathD = 'M ' + x1 + ' ' + y1 +
+                            ' C ' + x1 + ' ' + midY1 + ', ' + x2 + ' ' + midY1 + ', ' + x2 + ' ' + y2;
+                } else if (sameColumn) {
+                    // Non-coreq same column (rare).
+                    x1 = fromRect.left + fromRect.width  / 2 - offsetX;
+                    y1 = fromRect.bottom - offsetY;
+                    x2 = toRect.left   + toRect.width   / 2 - offsetX;
+                    y2 = toRect.top    - offsetY;
+                    var midY2 = (y1 + y2) / 2;
+                    pathD = 'M ' + x1 + ' ' + y1 +
+                            ' C ' + x1 + ' ' + midY2 + ', ' + x2 + ' ' + midY2 + ', ' + x2 + ' ' + y2;
+                } else {
+                    // Cross-term: right edge to left edge.
+                    x1 = fromRect.right - offsetX;
+                    y1 = fromRect.top + fromRect.height / 2 - offsetY;
+                    x2 = toRect.left  - offsetX;
+                    y2 = toRect.top   + toRect.height  / 2 - offsetY;
+                    var midX = (x1 + x2) / 2;
+                    pathD = 'M ' + x1 + ' ' + y1 +
+                            ' C ' + midX + ' ' + y1 + ', ' + midX + ' ' + y2 + ', ' + x2 + ' ' + y2;
+                }
+
+                var path = document.createElementNS(svgNS, 'path');
+                path.setAttribute('d', pathD);
+                path.dataset.from = edge.from;
+                path.dataset.to   = edge.to;
+                path.setAttribute('class', edge.dashes ? 'coreq-line' : 'prereq-line');
+                svgEl.appendChild(path);
+            });
+        }
+
+        // ── Redraw all registered graphs ───────────────────────────────────
+        function drawAll() {
+            Object.keys(_registry).forEach(draw);
+        }
+
+        // ── Hover handlers ─────────────────────────────────────────────────
+        function handleHover(e) {
+            var node      = e.currentTarget;
+            var courseId  = node.dataset.courseId;
+            var graphId   = node.dataset.graphId;
+            if (!courseId || !graphId) return;
+
+            buildAdjacency(graphId);
+            var adj = _registry[graphId] && _registry[graphId].adjacency;
+            if (!adj) return;
+
+            var graphEl  = document.getElementById('graph-' + graphId);
+            var svgEl    = document.getElementById('svg-'   + graphId);
+            if (!graphEl || !svgEl) return;
+
+            var chain    = getChainsThrough(graphId, courseId);
+            var onCrit   = adj.criticalSet.has(courseId);
+
+            graphEl.querySelectorAll('.course-node').forEach(function (n) {
+                var id = n.dataset.courseId;
+                if (chain.courses.has(id)) {
+                    n.classList.remove('faded');
+                    if (onCrit && adj.criticalSet.has(id)) {
+                        n.classList.add('critical-highlight');
+                    } else {
+                        n.classList.add('highlighted');
+                    }
+                } else {
+                    n.classList.add('faded');
+                    n.classList.remove('highlighted', 'critical-highlight');
+                }
+            });
+
+            svgEl.querySelectorAll('path').forEach(function (path) {
+                var key = path.dataset.from + '->' + path.dataset.to;
+                if (chain.edges.has(key)) {
+                    path.classList.remove('faded');
+                    if (onCrit && adj.criticalSet.has(path.dataset.from) && adj.criticalSet.has(path.dataset.to)) {
+                        path.classList.add('critical');
+                    } else {
+                        path.classList.add('highlighted');
+                    }
+                } else {
+                    path.classList.add('faded');
+                    path.classList.remove('highlighted', 'critical');
+                }
+            });
+        }
+
+        function handleLeave(e) {
+            var graphId = e.currentTarget.dataset.graphId;
+            if (!graphId) return;
+            var graphEl = document.getElementById('graph-' + graphId);
+            var svgEl   = document.getElementById('svg-'   + graphId);
+            if (!graphEl || !svgEl) return;
+            graphEl.querySelectorAll('.course-node').forEach(function (n) {
+                n.classList.remove('faded', 'highlighted', 'critical-highlight');
+            });
+            svgEl.querySelectorAll('path').forEach(function (p) {
+                p.classList.remove('faded', 'highlighted', 'critical');
+            });
+        }
+
+        // ── Attach hover listeners to all course nodes ─────────────────────
+        function attachHoverHandlers() {
+            document.querySelectorAll('.nu-graph .course-node').forEach(function (node) {
+                node.removeEventListener('mouseenter', handleHover);
+                node.removeEventListener('mouseleave', handleLeave);
+                node.addEventListener('mouseenter', handleHover);
+                node.addEventListener('mouseleave', handleLeave);
+            });
+        }
+
+        // ── Course detail modal ────────────────────────────────────────────
+        function handleClick(e) {
+            var node     = e.currentTarget;
+            var graphId  = node.dataset.graphId;
+            var courseId = node.dataset.courseId;
+            if (graphId && courseId) openModal(graphId, courseId);
+        }
+
+        function attachClickHandlers() {
+            document.querySelectorAll('.nu-graph .course-node').forEach(function (node) {
+                node.removeEventListener('click', handleClick);
+                node.addEventListener('click', handleClick);
+            });
+        }
+
+        // Render one row of the metrics table.
+        function metricRow(label, value, overall) {
+            var fmt = function (v) {
+                if (v === null || v === undefined) return '—';
+                // Integers render plain; floats render with one decimal.
+                return (Math.floor(v) === v) ? String(v) : v.toFixed(1);
+            };
+            return '<tr><td>' + label + '</td>' +
+                   '<td>' + fmt(value)  + '</td>' +
+                   '<td>' + (overall ? fmt(overall.value) + ' (' + overall.kind + ')' : fmt(null)) + '</td></tr>';
+        }
+
+        function openModal(graphId, courseId) {
+            var g = _registry[graphId];
+            if (!g) return;
+            var n = g.nodeIndex[courseId];
+            if (!n) return;
+
+            closeModal();  // ensure only one modal is open at a time
+
+            var backdrop = document.createElement('div');
+            backdrop.className = 'nu-graph-modal-backdrop';
+            backdrop.setAttribute('role', 'dialog');
+            backdrop.setAttribute('aria-modal', 'true');
+
+            // Build inner card
+            var card = document.createElement('div');
+            card.className = 'nu-graph-modal';
+
+            var subtitle = (n.credits != null) ? (n.credits + ' credits') : '';
+
+            card.innerHTML =
+                '<button class="nu-graph-modal-close" aria-label="Close">×</button>' +
+                '<h3 class="nu-graph-modal-title">' + escapeHtml(n.id) +
+                ' — ' + escapeHtml(n.name || '') + '</h3>' +
+                '<p class="nu-graph-modal-subtitle">' + escapeHtml(subtitle) + '</p>' +
+                '<table class="nu-graph-modal-table">' +
+                '<thead><tr><th>Metric</th><th>This plan</th><th>All plans</th></tr></thead>' +
+                '<tbody>' +
+                metricRow('Complexity', n.complexity, n.overallComplexity) +
+                metricRow('Delay',      n.delay,      n.overallDelay) +
+                metricRow('Blocking',   n.blocking,   n.overallBlocking) +
+                '</tbody></table>';
+
+            backdrop.appendChild(card);
+
+            // Close handlers
+            backdrop.addEventListener('click', function (e) {
+                if (e.target === backdrop) closeModal();
+            });
+            card.querySelector('.nu-graph-modal-close')
+                .addEventListener('click', closeModal);
+
+            document.body.appendChild(backdrop);
+            _openModal = backdrop;
+        }
+
+        function closeModal() {
+            if (!_openModal) return;
+            if (_openModal.parentNode) _openModal.parentNode.removeChild(_openModal);
+            _openModal = null;
+        }
+
+        // Plain HTML escape — modal content is built from registry strings,
+        // not user input, but defensive escaping is cheap.
+        function escapeHtml(s) {
+            return String(s)
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        // ── Initialise on DOMContentLoaded ─────────────────────────────────
+        document.addEventListener('DOMContentLoaded', function () {
+            requestAnimationFrame(function () {
+                requestAnimationFrame(function () {
+                    drawAll();
+                    attachHoverHandlers();
+                    attachClickHandlers();
+                    // Extra passes for headless Chrome / PDF generation.
+                    setTimeout(drawAll, 200);
+                    setTimeout(drawAll, 500);
+                    setTimeout(drawAll, 1000);
+                });
+            });
+            window.addEventListener('resize', drawAll);
+            document.addEventListener('keydown', function (e) {
+                if (e.key === 'Escape') closeModal();
+            });
+        });
+
+        // ── Print / PDF support ────────────────────────────────────────────
+        window.addEventListener('beforeprint', drawAll);
+        if (window.matchMedia) {
+            var mq = window.matchMedia('print');
+            if (mq.matches) {
+                drawAll();
+                setTimeout(drawAll, 100);
+            }
+            if (mq.addEventListener) {
+                mq.addEventListener('change', function (e) {
+                    if (e.matches) { drawAll(); setTimeout(drawAll, 100); }
+                });
+            }
+        }
+
+        return {
+            register:            register,
+            draw:                draw,
+            drawAll:             drawAll,
+            attachHoverHandlers: attachHoverHandlers,
+            attachClickHandlers: attachClickHandlers,
+            openModal:           openModal,
+            closeModal:          closeModal
+        };
+    }());
+}
+
+nuGraphs.register("main", { edges: [{"from":"Math115","to":"EECS203","dashes":false},{"from":"Engineering101","to":"EECS280","dashes":false},{"from":"EECS203","to":"EECS281","dashes":false},{"from":"EECS280","to":"EECS281","dashes":false},{"from":"EECS203","to":"EECS370","dashes":false},{"from":"EECS280","to":"EECS370","dashes":false},{"from":"EECS203","to":"EECS376","dashes":false},{"from":"EECS280","to":"EECS376","dashes":false},{"from":"EECS281","to":"EECS445","dashes":false},{"from":"Math214","to":"EECS445","dashes":false},{"from":"EECS281","to":"EECS482","dashes":false},{"from":"EECS370","to":"EECS482","dashes":false},{"from":"EECS281","to":"EECS484","dashes":false},{"from":"EECS281","to":"EECS485","dashes":false},{"from":"Math115","to":"Math116","dashes":false},{"from":"Math116","to":"Math214","dashes":false},{"from":"Math116","to":"Math215","dashes":false},{"from":"Math115","to":"Physics140","dashes":false},{"from":"Physics140","to":"Physics240","dashes":false},{"from":"Math116","to":"Physics240","dashes":false},{"from":"Engineering100","to":"TCHNCLCM300","dashes":false},{"from":"TCHNCLCM300","to":"TCHNCLCM497","dashes":false},{"from":"Chemistry126","to":"Chemistry125","dashes":true},{"from":"Chemistry125","to":"Chemistry130","dashes":true},{"from":"TCHNCLCM497","to":"EECSXX","dashes":true},{"from":"Math115","to":"Engineering101","dashes":true},{"from":"Physics141","to":"Physics140","dashes":true},{"from":"Physics241","to":"Physics240","dashes":true}], criticalPath: ["Math115","Engineering101","EECS280","EECS370","EECS482"], nodes: [{"id":"Engineering101","name":"Introduction to Computers","credits":4.0,"complexity":13,"delay":5,"blocking":8,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Math115","name":"Calculus I","credits":4.0,"complexity":20,"delay":5,"blocking":15,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Engineering100","name":"Introduction to Engineering","credits":4.0,"complexity":7,"delay":4,"blocking":3,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS280","name":"Programming and Elementary Data Structures","credits":4.0,"complexity":12,"delay":5,"blocking":7,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS203","name":"Discrete Mathematics","credits":4.0,"complexity":11,"delay":4,"blocking":7,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Math116","name":"Calculus II","credits":4.0,"complexity":8,"delay":4,"blocking":4,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"TCHNCLCM300","name":"Technical Communication for Electrical and Computer Science","credits":1.0,"complexity":6,"delay":4,"blocking":2,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS281","name":"Data Structures and Algorithms","credits":4.0,"complexity":9,"delay":5,"blocking":4,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS370","name":"Introduction to Computer Organization","credits":4.0,"complexity":6,"delay":5,"blocking":1,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Math214","name":"Applied Linear Algebra","credits":4.0,"complexity":5,"delay":4,"blocking":1,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Physics140","name":"General Physics I","credits":4.0,"complexity":4,"delay":3,"blocking":1,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Physics141","name":"Elementary Laboratory I","credits":1.0,"complexity":5,"delay":3,"blocking":2,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS445","name":"Intorudction to Machine Learning (CS Elective)","credits":4.0,"complexity":5,"delay":5,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS482","name":"Introduction to Operating Systems (CS Elective)","credits":4.0,"complexity":5,"delay":5,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS484","name":"Database Management Systems (CS Elective)","credits":4.0,"complexity":5,"delay":5,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS485","name":"Web Datavase and Information Systems (CS Elective)","credits":4.0,"complexity":5,"delay":5,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS376","name":"Foundation of Computer Science","credits":4.0,"complexity":4,"delay":4,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECSXX","name":"Approved CS MDE course","credits":4.0,"complexity":4,"delay":4,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"TCHNCLCM497","name":"Advanced Technical Communication for Computer Science","credits":2.0,"complexity":5,"delay":4,"blocking":1,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Math215","name":"Multivariable & Vector Calculus","credits":4.0,"complexity":3,"delay":3,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Physics240","name":"General Physics II","credits":4.0,"complexity":3,"delay":3,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Physics241","name":"Elementary Laboratory II","credits":1.0,"complexity":3,"delay":2,"blocking":1,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Chemistry125","name":"General Chemistry Laboratory I","credits":1.0,"complexity":4,"delay":3,"blocking":1,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Chemistry126","name":"General Chemistry Labatory II","credits":1.0,"complexity":5,"delay":3,"blocking":2,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"Chemistry130","name":"General Chemistry","credits":3.0,"complexity":3,"delay":3,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_36","name":"(General Elective)","credits":4.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"EECS496","name":"Major Design Experince Professionalism","credits":2.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_31","name":"(Intellectual Breadth)","credits":4.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_37","name":"(General Elective)","credits":4.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"STATS250","name":"Introduction to Statistics and Data Analysis","credits":3.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_32","name":"(Intellectual Breadth)","credits":4.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_38","name":"(General Elective)","credits":4.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_26","name":"(Technical Elective)","credits":4.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_35","name":"(General Elective)","credits":3.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_27","name":"(Technical Elective)","credits":3.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_33","name":"(Intellectual Breadth)","credits":4.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_28","name":"(Technical Elective)","credits":3.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null},{"id":"XXXX_34","name":"(Intellectual Breadth)","credits":4.0,"complexity":1,"delay":1,"blocking":0,"overallComplexity":null,"overallDelay":null,"overallBlocking":null}] });
+if (document.readyState !== 'loading') {
+nuGraphs.draw("main");
+nuGraphs.attachHoverHandlers();
+nuGraphs.attachClickHandlers();
+}
+</script>
+
 
         <h2>Term Schedule</h2>
         <table>
@@ -704,7 +1044,7 @@
 <tr><td>3</td><td><span class="course-badge">EECS281</span> Data Structures and Algorithms<br><span class="course-badge">EECS370</span> Introduction to Computer Organization<br><span class="course-badge">Math214</span> Applied Linear Algebra</td><td>12.0</td></tr>
 <tr><td>4</td><td><span class="course-badge">Physics140</span> General Physics I<br><span class="course-badge">Physics141</span> Elementary Laboratory I<br><span class="course-badge">EECS445</span> Intorudction to Machine Learning (CS Elective)<br><span class="course-badge">EECS482</span> Introduction to Operating Systems (CS Elective)</td><td>13.0</td></tr>
 <tr><td>5</td><td><span class="course-badge">EECS484</span> Database Management Systems (CS Elective)<br><span class="course-badge">EECS485</span> Web Datavase and Information Systems (CS Elective)<br><span class="course-badge">EECS376</span> Foundation of Computer Science</td><td>12.0</td></tr>
-<tr><td>6</td><td><span class="course-badge">EECSXX</span> Approved CS MDE course<br><span class="course-badge">TCHNCLCM497</span> Advanced Technical Communication for Computer Science<br><span class="course-badge">Math215</span> Multivariable & Vector Calculus<br><span class="course-badge">Physics240</span> General Physics II<br><span class="course-badge">Physics241</span> Elementary Laboratory II</td><td>15.0</td></tr>
+<tr><td>6</td><td><span class="course-badge">EECSXX</span> Approved CS MDE course<br><span class="course-badge">TCHNCLCM497</span> Advanced Technical Communication for Computer Science<br><span class="course-badge">Math215</span> Multivariable &amp; Vector Calculus<br><span class="course-badge">Physics240</span> General Physics II<br><span class="course-badge">Physics241</span> Elementary Laboratory II</td><td>15.0</td></tr>
 <tr><td>7</td><td><span class="course-badge">Chemistry125</span> General Chemistry Laboratory I<br><span class="course-badge">Chemistry126</span> General Chemistry Labatory II<br><span class="course-badge">Chemistry130</span> General Chemistry<br><span class="course-badge">XXXX_36</span> (General Elective)</td><td>9.0</td></tr>
 <tr><td>8</td><td><span class="course-badge">EECS496</span> Major Design Experince Professionalism<br><span class="course-badge">XXXX_31</span> (Intellectual Breadth)<br><span class="course-badge">XXXX_37</span> (General Elective)</td><td>10.0</td></tr>
 <tr><td>9</td><td><span class="course-badge">STATS250</span> Introduction to Statistics and Data Analysis<br><span class="course-badge">XXXX_32</span> (Intellectual Breadth)<br><span class="course-badge">XXXX_38</span> (General Elective)</td><td>11.0</td></tr>
@@ -717,343 +1057,49 @@
         <h2>Course Metrics</h2>
         <table>
             <thead><tr><th>Course</th><th>Name</th><th>Cr</th><th>Cplx</th><th>Blk</th><th>Dly</th><th>Ctr</th></tr></thead>
-            <tbody><tr class="complexity-high"><td>Math115</td><td>Calculus I</td><td>4.0</td><td>20</td><td>15</td><td>5</td><td>0</td></tr>
-<tr class="complexity-medium"><td>Engineering101</td><td>Introduction to Computers</td><td>4.0</td><td>13</td><td>8</td><td>5</td><td>29</td></tr>
-<tr class="complexity-medium"><td>EECS280</td><td>Programming and Elementary Data Structures</td><td>4.0</td><td>12</td><td>7</td><td>5</td><td>29</td></tr>
-<tr class="complexity-medium"><td>EECS203</td><td>Discrete Mathematics</td><td>4.0</td><td>11</td><td>7</td><td>4</td><td>23</td></tr>
-<tr class="complexity-medium"><td>EECS281</td><td>Data Structures and Algorithms</td><td>4.0</td><td>9</td><td>4</td><td>5</td><td>36</td></tr>
-<tr class="complexity-medium"><td>Math116</td><td>Calculus II</td><td>4.0</td><td>8</td><td>4</td><td>4</td><td>10</td></tr>
-<tr class="complexity-medium"><td>Engineering100</td><td>Introduction to Engineering</td><td>4.0</td><td>7</td><td>3</td><td>4</td><td>0</td></tr>
-<tr class="complexity-medium"><td>EECS370</td><td>Introduction to Computer Organization</td><td>4.0</td><td>6</td><td>1</td><td>5</td><td>9</td></tr>
-<tr class="complexity-medium"><td>TCHNCLCM300</td><td>Technical Communication for Electrical and Computer Science</td><td>1.0</td><td>6</td><td>2</td><td>4</td><td>4</td></tr>
-<tr class="complexity-low"><td>Chemistry126</td><td>General Chemistry Labatory II</td><td>1.0</td><td>5</td><td>2</td><td>3</td><td>0</td></tr>
-<tr class="complexity-low"><td>Physics141</td><td>Elementary Laboratory I</td><td>1.0</td><td>5</td><td>2</td><td>3</td><td>0</td></tr>
-<tr class="complexity-low"><td>Math214</td><td>Applied Linear Algebra</td><td>4.0</td><td>5</td><td>1</td><td>4</td><td>4</td></tr>
-<tr class="complexity-low"><td>EECS482</td><td>Introduction to Operating Systems (CS Elective)</td><td>4.0</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
-<tr class="complexity-low"><td>EECS484</td><td>Database Management Systems (CS Elective)</td><td>4.0</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
-<tr class="complexity-low"><td>EECS485</td><td>Web Datavase and Information Systems (CS Elective)</td><td>4.0</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
-<tr class="complexity-low"><td>EECS445</td><td>Intorudction to Machine Learning (CS Elective)</td><td>4.0</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
-<tr class="complexity-low"><td>TCHNCLCM497</td><td>Advanced Technical Communication for Computer Science</td><td>2.0</td><td>5</td><td>1</td><td>4</td><td>4</td></tr>
-<tr class="complexity-low"><td>Chemistry125</td><td>General Chemistry Laboratory I</td><td>1.0</td><td>4</td><td>1</td><td>3</td><td>3</td></tr>
-<tr class="complexity-low"><td>Physics140</td><td>General Physics I</td><td>4.0</td><td>4</td><td>1</td><td>3</td><td>6</td></tr>
-<tr class="complexity-low"><td>EECS376</td><td>Foundation of Computer Science</td><td>4.0</td><td>4</td><td>0</td><td>4</td><td>0</td></tr>
-<tr class="complexity-low"><td>EECSXX</td><td>Approved CS MDE course</td><td>4.0</td><td>4</td><td>0</td><td>4</td><td>0</td></tr>
-<tr class="complexity-low"><td>Chemistry130</td><td>General Chemistry</td><td>3.0</td><td>3</td><td>0</td><td>3</td><td>0</td></tr>
-<tr class="complexity-low"><td>Physics240</td><td>General Physics II</td><td>4.0</td><td>3</td><td>0</td><td>3</td><td>0</td></tr>
-<tr class="complexity-low"><td>Physics241</td><td>Elementary Laboratory II</td><td>1.0</td><td>3</td><td>1</td><td>2</td><td>0</td></tr>
-<tr class="complexity-low"><td>Math215</td><td>Multivariable & Vector Calculus</td><td>4.0</td><td>3</td><td>0</td><td>3</td><td>0</td></tr>
-<tr class="complexity-low"><td>EECS496</td><td>Major Design Experince Professionalism</td><td>2.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>STATS250</td><td>Introduction to Statistics and Data Analysis</td><td>3.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_26</td><td>(Technical Elective)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_27</td><td>(Technical Elective)</td><td>3.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_28</td><td>(Technical Elective)</td><td>3.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_31</td><td>(Intellectual Breadth)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_32</td><td>(Intellectual Breadth)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_33</td><td>(Intellectual Breadth)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_34</td><td>(Intellectual Breadth)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_35</td><td>(General Elective)</td><td>3.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_36</td><td>(General Elective)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_37</td><td>(General Elective)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
-<tr class="complexity-low"><td>XXXX_38</td><td>(General Elective)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+            <tbody><tr class="complexity-row-high"><td>Math115</td><td>Calculus I</td><td>4.0</td><td>20</td><td>15</td><td>5</td><td>0</td></tr>
+<tr class="complexity-row-medium"><td>Engineering101</td><td>Introduction to Computers</td><td>4.0</td><td>13</td><td>8</td><td>5</td><td>29</td></tr>
+<tr class="complexity-row-medium"><td>EECS280</td><td>Programming and Elementary Data Structures</td><td>4.0</td><td>12</td><td>7</td><td>5</td><td>29</td></tr>
+<tr class="complexity-row-medium"><td>EECS203</td><td>Discrete Mathematics</td><td>4.0</td><td>11</td><td>7</td><td>4</td><td>23</td></tr>
+<tr class="complexity-row-medium"><td>EECS281</td><td>Data Structures and Algorithms</td><td>4.0</td><td>9</td><td>4</td><td>5</td><td>36</td></tr>
+<tr class="complexity-row-medium"><td>Math116</td><td>Calculus II</td><td>4.0</td><td>8</td><td>4</td><td>4</td><td>10</td></tr>
+<tr class="complexity-row-medium"><td>Engineering100</td><td>Introduction to Engineering</td><td>4.0</td><td>7</td><td>3</td><td>4</td><td>0</td></tr>
+<tr class="complexity-row-medium"><td>EECS370</td><td>Introduction to Computer Organization</td><td>4.0</td><td>6</td><td>1</td><td>5</td><td>9</td></tr>
+<tr class="complexity-row-medium"><td>TCHNCLCM300</td><td>Technical Communication for Electrical and Computer Science</td><td>1.0</td><td>6</td><td>2</td><td>4</td><td>4</td></tr>
+<tr class="complexity-row-low"><td>Chemistry126</td><td>General Chemistry Labatory II</td><td>1.0</td><td>5</td><td>2</td><td>3</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>Physics141</td><td>Elementary Laboratory I</td><td>1.0</td><td>5</td><td>2</td><td>3</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>Math214</td><td>Applied Linear Algebra</td><td>4.0</td><td>5</td><td>1</td><td>4</td><td>4</td></tr>
+<tr class="complexity-row-low"><td>EECS482</td><td>Introduction to Operating Systems (CS Elective)</td><td>4.0</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>EECS484</td><td>Database Management Systems (CS Elective)</td><td>4.0</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>EECS485</td><td>Web Datavase and Information Systems (CS Elective)</td><td>4.0</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>EECS445</td><td>Intorudction to Machine Learning (CS Elective)</td><td>4.0</td><td>5</td><td>0</td><td>5</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>TCHNCLCM497</td><td>Advanced Technical Communication for Computer Science</td><td>2.0</td><td>5</td><td>1</td><td>4</td><td>4</td></tr>
+<tr class="complexity-row-low"><td>Chemistry125</td><td>General Chemistry Laboratory I</td><td>1.0</td><td>4</td><td>1</td><td>3</td><td>3</td></tr>
+<tr class="complexity-row-low"><td>Physics140</td><td>General Physics I</td><td>4.0</td><td>4</td><td>1</td><td>3</td><td>6</td></tr>
+<tr class="complexity-row-low"><td>EECS376</td><td>Foundation of Computer Science</td><td>4.0</td><td>4</td><td>0</td><td>4</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>EECSXX</td><td>Approved CS MDE course</td><td>4.0</td><td>4</td><td>0</td><td>4</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>Chemistry130</td><td>General Chemistry</td><td>3.0</td><td>3</td><td>0</td><td>3</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>Physics240</td><td>General Physics II</td><td>4.0</td><td>3</td><td>0</td><td>3</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>Physics241</td><td>Elementary Laboratory II</td><td>1.0</td><td>3</td><td>1</td><td>2</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>Math215</td><td>Multivariable &amp; Vector Calculus</td><td>4.0</td><td>3</td><td>0</td><td>3</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>EECS496</td><td>Major Design Experince Professionalism</td><td>2.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>STATS250</td><td>Introduction to Statistics and Data Analysis</td><td>3.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_26</td><td>(Technical Elective)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_27</td><td>(Technical Elective)</td><td>3.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_28</td><td>(Technical Elective)</td><td>3.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_31</td><td>(Intellectual Breadth)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_32</td><td>(Intellectual Breadth)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_33</td><td>(Intellectual Breadth)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_34</td><td>(Intellectual Breadth)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_35</td><td>(General Elective)</td><td>3.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_36</td><td>(General Elective)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_37</td><td>(General Elective)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
+<tr class="complexity-row-low"><td>XXXX_38</td><td>(General Elective)</td><td>4.0</td><td>1</td><td>0</td><td>1</td><td>0</td></tr>
 </tbody>
         </table>
 
         <footer><p>Generated by NuAnalytics</p></footer>
     </div>
 
-    <script>
-        const edges = [{ "from": "Math115", "to": "Physics140", "dashes": false }, { "from": "Math115", "to": "EECS203", "dashes": false }, { "from": "TCHNCLCM300", "to": "TCHNCLCM497", "dashes": false }, { "from": "EECS203", "to": "EECS376", "dashes": false }, { "from": "EECS280", "to": "EECS376", "dashes": false }, { "from": "EECS281", "to": "EECS484", "dashes": false }, { "from": "Engineering100", "to": "TCHNCLCM300", "dashes": false }, { "from": "Math116", "to": "Math214", "dashes": false }, { "from": "EECS203", "to": "EECS370", "dashes": false }, { "from": "EECS280", "to": "EECS370", "dashes": false }, { "from": "Physics140", "to": "Physics240", "dashes": false }, { "from": "Math116", "to": "Physics240", "dashes": false }, { "from": "Engineering101", "to": "EECS280", "dashes": false }, { "from": "EECS281", "to": "EECS485", "dashes": false }, { "from": "EECS281", "to": "EECS445", "dashes": false }, { "from": "Math214", "to": "EECS445", "dashes": false }, { "from": "EECS281", "to": "EECS482", "dashes": false }, { "from": "EECS370", "to": "EECS482", "dashes": false }, { "from": "Math115", "to": "Math116", "dashes": false }, { "from": "Math116", "to": "Math215", "dashes": false }, { "from": "EECS203", "to": "EECS281", "dashes": false }, { "from": "EECS280", "to": "EECS281", "dashes": false }, { "from": "Physics141", "to": "Physics140", "dashes": true }, { "from": "TCHNCLCM497", "to": "EECSXX", "dashes": true }, { "from": "Chemistry125", "to": "Chemistry130", "dashes": true }, { "from": "Chemistry126", "to": "Chemistry125", "dashes": true }, { "from": "Physics241", "to": "Physics240", "dashes": true }, { "from": "Math115", "to": "Engineering101", "dashes": true }];
-        const criticalPath = ["Engineering101", "Math115", "EECS280", "EECS370", "EECS482"];
-        const criticalPathSet = new Set(criticalPath);
-
-        // Build adjacency maps for path tracing
-        const forwardEdges = new Map(); // course -> courses it leads to
-        const backwardEdges = new Map(); // course -> courses that lead to it
-        const corequisites = new Map(); // course -> set of its corequisites
-
-        edges.forEach(edge => {
-            if (!forwardEdges.has(edge.from)) forwardEdges.set(edge.from, []);
-            forwardEdges.get(edge.from).push(edge.to);
-
-            if (!backwardEdges.has(edge.to)) backwardEdges.set(edge.to, []);
-            backwardEdges.get(edge.to).push(edge.from);
-
-            // Track corequisite relationships (bidirectional)
-            if (edge.dashes) {
-                if (!corequisites.has(edge.from)) corequisites.set(edge.from, new Set());
-                if (!corequisites.has(edge.to)) corequisites.set(edge.to, new Set());
-                corequisites.get(edge.from).add(edge.to);
-                corequisites.get(edge.to).add(edge.from);
-            }
-        });
-
-        // Get full chains through a course (both prerequisites and dependents)
-        // - Backward: all courses that are prerequisites (transitive)
-        // - Forward: all courses that depend on it (transitive)
-        // - Plus: corequisites of all courses in the chain
-        function getChainsThrough(courseId) {
-            const inChain = new Set([courseId]);
-            const edgesInChain = new Set();
-
-            // Traverse backward for full prerequisite chain (follows all edges, including coreqs)
-            function traceBackward(id) {
-                const prev = backwardEdges.get(id) || [];
-                prev.forEach(prevId => {
-                    edgesInChain.add(prevId + '->' + id);
-                    if (!inChain.has(prevId)) {
-                        inChain.add(prevId);
-                        traceBackward(prevId);
-                    }
-                });
-            }
-
-            // Traverse forward for full dependent chain (follows all edges, including coreqs)
-            function traceForward(id) {
-                const next = forwardEdges.get(id) || [];
-                next.forEach(nextId => {
-                    edgesInChain.add(id + '->' + nextId);
-                    if (!inChain.has(nextId)) {
-                        inChain.add(nextId);
-                        traceForward(nextId);
-                    }
-                });
-            }
-
-            traceBackward(courseId);
-            traceForward(courseId);
-
-            // Now add all corequisites of courses in the chain and their edges
-            // (but don't traverse from corequisites - they're already included via the chains)
-            const chainCourses = Array.from(inChain);
-            chainCourses.forEach(course => {
-                const coreqs = corequisites.get(course);
-                if (coreqs) {
-                    coreqs.forEach(coreq => {
-                        inChain.add(coreq);
-                        // Add corequisite edges in both directions
-                        edgesInChain.add(course + '->' + coreq);
-                        edgesInChain.add(coreq + '->' + course);
-                    });
-                }
-            });
-
-            return { courses: inChain, edges: edgesInChain };
-        }
-
-        // Check if course is on critical path
-        function isOnCriticalPath(courseId) {
-            return criticalPathSet.has(courseId);
-        }
-
-        // Ensure SVG paths are drawn before printing/PDF generation
-        window.addEventListener('beforeprint', function() {
-            drawConnections();
-        });
-
-        // Detect when Chrome starts printing/generating PDF
-        if (matchMedia('print').matches) {
-            // Print mode detected - ensure SVG is drawn immediately
-            drawConnections();
-            setTimeout(drawConnections, 100);
-        }
-        matchMedia('print').addEventListener('change', (mq) => {
-            if (mq.matches) {
-                drawConnections();
-                setTimeout(drawConnections, 100);
-            }
-        });
-
-        document.addEventListener('DOMContentLoaded', function() {
-            // Force layout calculation before drawing
-            const graph = document.getElementById('curriculum-graph');
-            if (graph) {
-                void graph.offsetHeight; // Force reflow
-            }
-
-            // Use requestAnimationFrame for proper timing
-            requestAnimationFrame(() => {
-                requestAnimationFrame(() => {
-                    drawConnections();
-                    markSvgReady();
-                    // Additional draws for headless chrome
-                    setTimeout(() => { drawConnections(); markSvgReady(); }, 200);
-                    setTimeout(() => { drawConnections(); markSvgReady(); }, 500);
-                    setTimeout(() => { drawConnections(); markSvgReady(); }, 1000);
-                    setTimeout(() => { drawConnections(); markSvgReady(); }, 2000);
-                });
-            });
-
-            window.addEventListener('resize', drawConnections);
-
-            // Add hover handlers to course nodes
-            document.querySelectorAll('.course-node').forEach(node => {
-                node.addEventListener('mouseenter', handleCourseHover);
-                node.addEventListener('mouseleave', handleCourseLeave);
-            });
-        });
-
-        function handleCourseHover(e) {
-            const courseId = e.currentTarget.dataset.courseId;
-            const { courses: inChain, edges: chainEdges } = getChainsThrough(courseId);
-            const onCritical = isOnCriticalPath(courseId);
-
-            // Fade all courses and highlight those in the chains through this course
-            document.querySelectorAll('.course-node').forEach(node => {
-                const id = node.dataset.courseId;
-                if (inChain.has(id)) {
-                    node.classList.remove('faded');
-                    if (onCritical && criticalPathSet.has(id)) {
-                        node.classList.add('critical-highlight');
-                    } else {
-                        node.classList.add('highlighted');
-                    }
-                } else {
-                    node.classList.add('faded');
-                    node.classList.remove('highlighted', 'critical-highlight');
-                }
-            });
-
-            // Fade/highlight edges in the chains
-            document.querySelectorAll('#connections-svg path').forEach(path => {
-                const edgeKey = path.dataset.from + '->' + path.dataset.to;
-                if (chainEdges.has(edgeKey)) {
-                    path.classList.remove('faded');
-                    // Check if this edge is part of critical path
-                    if (onCritical && criticalPathSet.has(path.dataset.from) && criticalPathSet.has(path.dataset.to)) {
-                        path.classList.add('critical');
-                    } else {
-                        path.classList.add('highlighted');
-                    }
-                } else {
-                    path.classList.add('faded');
-                    path.classList.remove('highlighted', 'critical');
-                }
-            });
-        }
-
-        function handleCourseLeave(e) {
-            // Remove all highlighting
-            document.querySelectorAll('.course-node').forEach(node => {
-                node.classList.remove('faded', 'highlighted', 'critical-highlight');
-            });
-            document.querySelectorAll('#connections-svg path').forEach(path => {
-                path.classList.remove('faded', 'highlighted', 'critical');
-            });
-        }
-
-        function markSvgReady() {
-            const svg = document.getElementById('connections-svg');
-            if (svg && svg.childElementCount > 0) {
-                svg.setAttribute('data-ready', 'true');
-            }
-        }
-
-        function drawConnections() {
-            const svg = document.getElementById('connections-svg');
-            const graph = document.getElementById('curriculum-graph');
-            const wrapper = document.querySelector('.curriculum-graph-wrapper');
-            if (!svg || !graph || !wrapper) return;
-
-            // Force layout recalculation
-            void graph.offsetHeight;
-
-            // Get actual rendered positions
-            const wrapperRect = wrapper.getBoundingClientRect();
-            const graphRect = graph.getBoundingClientRect();
-
-            // Calculate the graph's offset within the wrapper
-            const graphOffsetX = graphRect.left - wrapperRect.left;
-            const graphOffsetY = graphRect.top - wrapperRect.top;
-
-            // Size SVG to match wrapper
-            svg.style.width = wrapper.offsetWidth + 'px';
-            svg.style.height = wrapper.offsetHeight + 'px';
-            svg.setAttribute('width', wrapper.offsetWidth);
-            svg.setAttribute('height', wrapper.offsetHeight);
-            svg.innerHTML = '';
-
-            const svgNS = 'http://www.w3.org/2000/svg';
-
-            edges.forEach(edge => {
-                const fromEl = document.querySelector('[data-course-id="' + edge.from + '"]');
-                const toEl = document.querySelector('[data-course-id="' + edge.to + '"]');
-                if (!fromEl || !toEl) return;
-
-                // Get positions relative to viewport
-                const fromRect = fromEl.getBoundingClientRect();
-                const toRect = toEl.getBoundingClientRect();
-
-                // Calculate positions relative to wrapper (where SVG is positioned)
-                const offsetX = wrapperRect.left;
-                const offsetY = wrapperRect.top;
-
-                // Check if courses are in the same column (corequisites in same term)
-                const fromCenterX = fromRect.left + fromRect.width / 2;
-                const toCenterX = toRect.left + toRect.width / 2;
-                const sameColumn = Math.abs(fromCenterX - toCenterX) < 50;
-
-                let x1, y1, x2, y2, pathD;
-
-                if (sameColumn && edge.dashes) {
-                    // Corequisite in same term: always connect bottom to top
-                    // Determine which course is higher (smaller top value)
-                    const fromTop = fromRect.top;
-                    const toTop = toRect.top;
-
-                    let upperRect, lowerRect;
-                    if (fromTop < toTop) {
-                        // 'from' is higher, 'to' is lower
-                        upperRect = fromRect;
-                        lowerRect = toRect;
-                    } else {
-                        // 'to' is higher, 'from' is lower
-                        upperRect = toRect;
-                        lowerRect = fromRect;
-                    }
-
-                    // Connect from bottom of upper to top of lower
-                    x1 = upperRect.left + upperRect.width / 2 - offsetX;
-                    y1 = upperRect.bottom - offsetY;
-                    x2 = lowerRect.left + lowerRect.width / 2 - offsetX;
-                    y2 = lowerRect.top - offsetY;
-
-                    // Curved vertical path
-                    const midY = (y1 + y2) / 2;
-                    pathD = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + midY + ', ' + x2 + ' ' + midY + ', ' + x2 + ' ' + y2;
-                } else if (sameColumn) {
-                    // Non-coreq in same column (rare) - standard bottom to top
-                    x1 = fromRect.left + fromRect.width / 2 - offsetX;
-                    y1 = fromRect.bottom - offsetY;
-                    x2 = toRect.left + toRect.width / 2 - offsetX;
-                    y2 = toRect.top - offsetY;
-
-                    const midY = (y1 + y2) / 2;
-                    pathD = 'M ' + x1 + ' ' + y1 + ' C ' + x1 + ' ' + midY + ', ' + x2 + ' ' + midY + ', ' + x2 + ' ' + y2;
-                } else {
-                    // Horizontal connection: from right side to left side
-                    x1 = fromRect.right - offsetX;
-                    y1 = fromRect.top + fromRect.height / 2 - offsetY;
-                    x2 = toRect.left - offsetX;
-                    y2 = toRect.top + toRect.height / 2 - offsetY;
-
-                    // Curved horizontal path
-                    const midX = (x1 + x2) / 2;
-                    pathD = 'M ' + x1 + ' ' + y1 + ' C ' + midX + ' ' + y1 + ', ' + midX + ' ' + y2 + ', ' + x2 + ' ' + y2;
-                }
-
-                const path = document.createElementNS(svgNS, 'path');
-                path.setAttribute('d', pathD);
-                path.dataset.from = edge.from;
-                path.dataset.to = edge.to;
-
-                if (edge.dashes) {
-                    path.setAttribute('class', 'coreq-line');
-                } else {
-                    path.setAttribute('class', 'prereq-line');
-                }
-                svg.appendChild(path);
-            });
-        }
-    </script>
 </body>
 </html>

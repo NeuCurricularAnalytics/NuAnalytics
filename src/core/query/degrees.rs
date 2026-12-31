@@ -3,12 +3,13 @@
 //! Everything here reads the normalized `programs` table `db import` writes; its
 //! `document` column is the lossless unified-JSON degree.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::core::database::cips;
 use crate::core::database::import::VERSION_KEY_SEPARATOR;
 use crate::core::database::{tables, DbClient, QueryFilters};
-use crate::core::json::{error_code, parse_first, parse_json_array, to_json_pretty};
+use crate::core::json::{cut_to, error_code, parse_first, parse_json_array, to_json_pretty};
 use serde::{Deserialize, Serialize};
 
 /// The `programs` columns every program record carries, as a literal both projections
@@ -164,8 +165,8 @@ struct DocumentRow {
     document: serde_json::Value,
 }
 
-/// The columns [`VersionRow`] reads.
-const VERSION_ROW_COLS: &str = "program_key,version_date,generation";
+/// The columns [`VersionRow`] reads beside `program_key`.
+const VERSION_COLS: &str = "version_date,generation";
 
 /// A `degree_id` match with what separates dated versions of one program.
 #[derive(Debug, Deserialize)]
@@ -220,8 +221,9 @@ const AMBIGUITY_PROBE: usize = 50;
 /// `program_key`, then an exact `degree_id`, then programs whose name contains it.
 ///
 /// The first tier that matches wins, so a key or id is never read as a name pattern, where
-/// it would match nothing. `scope` narrows every tier (to one school, say) and `limit` caps
-/// each select.
+/// it would match nothing. Dated versions of one program count as one, the newest, as they do
+/// for [`resolve_program_key`]. `scope` narrows every tier (to one school, say) and `limit` caps
+/// each select. `cols` has to name `program_key`.
 ///
 /// # Errors
 /// The backend's error.
@@ -232,23 +234,46 @@ pub async fn find_programs<T: serde::de::DeserializeOwned>(
     reference: &str,
     limit: usize,
 ) -> crate::core::database::DatabaseResult<Vec<T>> {
-    for column in ["program_key", "degree_id"] {
-        let filters = scope().eq(column, Some(reference));
-        let rows: Vec<T> = parse_json_array(
-            &client
-                .select(tables::PROGRAMS, cols, &filters, Some(limit))
-                .await?,
-        );
-        if !rows.is_empty() {
-            return Ok(rows);
+    let by_key = scope().eq("program_key", Some(reference));
+    let by_id = scope().eq("degree_id", Some(reference));
+    let by_name = scope().ilike("name", Some(reference));
+    let cols = format!("{cols},{VERSION_COLS}");
+    let read = async |filters: QueryFilters| {
+        client
+            .select(tables::PROGRAMS, &cols, &filters, Some(limit))
+            .await
+    };
+    let rows: Vec<T> = parse_json_array(&read(by_key).await?);
+    if !rows.is_empty() {
+        return Ok(rows);
+    }
+    let mut named = read(by_id).await?;
+    if named.as_array().is_none_or(Vec::is_empty) {
+        named = read(by_name).await?;
+    }
+    let versions: Vec<VersionRow> = parse_json_array(&named);
+    // With as many as were asked for there may be more, and the newest among them.
+    if versions.len() < limit {
+        let newest = newest_versions(versions);
+        if let Some(rows) = named.as_array_mut() {
+            rows.retain(|row| {
+                let key = row["program_key"].as_str();
+                key.is_none_or(|key| newest.contains(key))
+            });
         }
     }
-    let filters = scope().ilike("name", Some(reference));
-    Ok(parse_json_array(
-        &client
-            .select(tables::PROGRAMS, cols, &filters, Some(limit))
-            .await?,
-    ))
+    Ok(parse_json_array(&named))
+}
+
+/// The key of the newest version of each program among `rows`.
+fn newest_versions(rows: Vec<VersionRow>) -> HashSet<String> {
+    let mut programs: HashMap<String, Vec<VersionRow>> = HashMap::new();
+    for row in rows {
+        let versions = programs.entry(row.base_key().to_string()).or_default();
+        versions.push(row);
+    }
+    let newest = programs.values().filter_map(|rows| latest_version(rows));
+    newest.collect()
 }
 
 /// Resolve `degree` to a `program_key`.
@@ -277,21 +302,31 @@ pub async fn resolve_program_key(client: &DbClient, degree: &str) -> Result<Stri
         // Existence is all this probe asks, so any row will do.
         Ok(v) if parse_first::<serde_json::Value>(&v).is_some() => return Ok(degree.to_string()),
         Ok(_) => {}
-        Err(e) => return Err(e.to_json(&format!("looking up stored program \"{degree}\""))),
+        Err(e) => {
+            return Err(e.to_json(
+                &format!("looking up stored program \"{degree}\""),
+                client.endpoint(),
+            ))
+        }
     }
 
     let by_id = QueryFilters::new().eq("degree_id", Some(degree));
     let rows = match client
         .select(
             tables::PROGRAMS,
-            VERSION_ROW_COLS,
+            &format!("program_key,{VERSION_COLS}"),
             &by_id,
             Some(AMBIGUITY_PROBE + 1),
         )
         .await
     {
         Ok(v) => v,
-        Err(e) => return Err(e.to_json(&format!("looking up degree_id \"{degree}\""))),
+        Err(e) => {
+            return Err(e.to_json(
+                &format!("looking up degree_id \"{degree}\""),
+                client.endpoint(),
+            ))
+        }
     };
     degree_id_matches(degree, parse_json_array::<VersionRow>(&rows))
 }
@@ -354,7 +389,12 @@ pub async fn fetch_document(
     let program_key = resolve_program_key(client, reference.trim()).await?;
     document_for_key(client, &program_key)
         .await
-        .map_err(|e| e.to_json(&format!("reading the document of {program_key}")))?
+        .map_err(|e| {
+            e.to_json(
+                &format!("reading the document of {program_key}"),
+                client.endpoint(),
+            )
+        })?
         .map(|doc| (program_key.clone(), doc))
         .ok_or_else(|| {
             serde_json::json!({
@@ -404,22 +444,30 @@ pub async fn execute_search_json(client: &Arc<DbClient>, req: SearchDegreesReque
             tables::PROGRAMS,
             PROGRAM_SUMMARY_COLS,
             &filters,
-            Some(limit),
+            Some(limit + 1),
         )
         .await
     {
         Ok(v) => v,
-        Err(e) => return e.to_json("searching stored programs"),
+        Err(e) => return e.to_json("searching stored programs", client.endpoint()),
     };
 
     let mut programs: Vec<ProgramSummary> = parse_json_array(&result);
+    let is_cut = cut_to(&mut programs, limit);
     mark_confirmed(client, &mut programs).await;
 
-    to_json_pretty(&serde_json::json!({
+    let mut found = serde_json::json!({
         "count": programs.len(),
         "programs": programs
-    }))
+    });
+    if is_cut {
+        found["truncated"] = true.into();
+    }
+    to_json_pretty(&found)
 }
+
+/// Matches `get_degree` lists to choose from.
+const MOST_MATCHES: usize = 10;
 
 /// Execute `get_degree` and return JSON: the program, which runs are stored for it, and —
 /// with `include_document` — its unified-JSON `document`.
@@ -437,15 +485,20 @@ pub async fn execute_get_json(client: &Arc<DbClient>, req: GetDegreeRequest) -> 
         .to_string();
     };
 
-    // Fetch up to 10 to detect ambiguity without fetching everything.
     let result = match client
-        .select(tables::PROGRAMS, PROGRAM_DETAIL_COLS, &filters, Some(10))
+        .select(
+            tables::PROGRAMS,
+            PROGRAM_DETAIL_COLS,
+            &filters,
+            Some(MOST_MATCHES + 1),
+        )
         .await
     {
         Ok(v) => v,
-        Err(e) => return e.to_json("reading stored programs"),
+        Err(e) => return e.to_json("reading stored programs", client.endpoint()),
     };
     let mut programs: Vec<ProgramDetail> = parse_json_array(&result);
+    let is_cut = cut_to(&mut programs, MOST_MATCHES);
     if let [program] = programs.as_mut_slice() {
         mark_confirmed(client, std::slice::from_mut(&mut program.summary)).await;
     }
@@ -463,7 +516,7 @@ pub async fn execute_get_json(client: &Arc<DbClient>, req: GetDegreeRequest) -> 
         })
         .to_string(),
         [program] => detail_json(client, program, req.include_document.unwrap_or(false)).await,
-        many => matches_json(many),
+        many => matches_json(many, is_cut),
     }
 }
 
@@ -536,7 +589,12 @@ async fn detail_json(client: &DbClient, program: &ProgramDetail, include_documen
     let key = &program.summary.program_key;
     match super::metrics::run_summaries(client, key).await {
         Ok(runs) => detail["stored_runs"] = serde_json::Value::from(runs),
-        Err(e) => return e.to_json(&format!("reading the analysis runs of {key}")),
+        Err(e) => {
+            return e.to_json(
+                &format!("reading the analysis runs of {key}"),
+                client.endpoint(),
+            )
+        }
     }
     to_json_pretty(&detail)
 }
@@ -544,8 +602,8 @@ async fn detail_json(client: &DbClient, program: &ProgramDetail, include_documen
 /// Several matching programs, in brief, to narrow down.
 ///
 /// A list to choose from, not a failure: nothing was asked for by a name that should have
-/// been unique.
-fn matches_json(programs: &[ProgramDetail]) -> String {
+/// been unique. With `is_cut`, there are more than these.
+fn matches_json(programs: &[ProgramDetail], is_cut: bool) -> String {
     let summaries: Vec<_> = programs
         .iter()
         .map(|p| {
@@ -560,12 +618,15 @@ fn matches_json(programs: &[ProgramDetail]) -> String {
             })
         })
         .collect();
-    serde_json::json!({
+    let mut matches = serde_json::json!({
         "message": "Multiple programs match — provide program_key or more filters to narrow",
         "count": programs.len(),
         "matches": summaries
-    })
-    .to_string()
+    });
+    if is_cut {
+        matches["truncated"] = true.into();
+    }
+    matches.to_string()
 }
 
 #[cfg(test)]
@@ -660,6 +721,76 @@ mod tests {
             degree_id_matches("cs", vec![version(BS_2025, None, 1)]).as_deref(),
             Ok(BS_2025)
         );
+    }
+
+    /// `degree analyze --from-db` refused such an id as ambiguous where every tool took the newest.
+    #[tokio::test]
+    async fn a_reference_to_a_dated_program_finds_its_newest_version() {
+        let find = async |by_id: &str, limit| {
+            let client = degree_id_backend(by_id).await;
+            let scope = QueryFilters::new;
+            let found = find_programs(&client, "program_key,name", scope, "cs", limit).await;
+            let found: Vec<serde_json::Value> = found.expect("answers");
+            let keys = found.iter().map(|row| row["program_key"].as_str().unwrap());
+            keys.map(str::to_string).collect::<Vec<_>>()
+        };
+        let versions = r#"[
+            {"program_key": "prog:1|2025-2026|BS|cs", "version_date": null, "generation": 9},
+            {"program_key": "prog:1|2025-2026|BS|cs|v2026-10-09", "version_date": "2026-10-09"}]"#;
+        assert_eq!(find(versions, 25).await, [format!("{BS_2025}|v2026-10-09")]);
+        // There may be a newer one that was not read.
+        assert_eq!(find(versions, 2).await.len(), 2);
+        let years = r#"[{"program_key": "prog:1|2025-2026|BS|cs"},
+                        {"program_key": "prog:1|2024-2025|BS|cs"}]"#;
+        assert_eq!(find(years, 25).await.len(), 2, "two years are two programs");
+        // Each year in its newest version, as programs found by a part of the name are too.
+        let both = r#"[
+            {"program_key": "prog:1|2025-2026|BS|cs", "version_date": null, "generation": 9},
+            {"program_key": "prog:1|2025-2026|BS|cs|v2026-10-09", "version_date": "2026-10-09"},
+            {"program_key": "prog:1|2024-2025|BS|cs"}]"#;
+        let newest = [
+            format!("{BS_2025}|v2026-10-09"),
+            BS_2025.replace("2025-2026", "2024-2025"),
+        ];
+        assert_eq!(find(both, 25).await, newest);
+        let routes = vec![("name=ilike", both.to_string()), ("", "[]".to_string())];
+        let backend = crate::core::database::test_backend::routed(routes).await;
+        let scope = QueryFilters::new;
+        let found = find_programs(&backend.client, "program_key,name", scope, "comp", 25).await;
+        let found: Vec<serde_json::Value> = found.expect("answers");
+        assert_eq!(found.len(), 2, "{found:?}");
+    }
+
+    /// Twenty of 35 programs with `"count": 20` read as all there are.
+    #[tokio::test]
+    async fn a_list_that_stops_at_its_limit_says_that_there_is_more() {
+        let rows = |n: usize| {
+            let row = serde_json::json!({ "program_key": "k", "name": "n", "document": {} });
+            serde_json::to_string(&vec![row; n]).unwrap()
+        };
+        let read = |text: String| serde_json::from_str::<serde_json::Value>(&text).unwrap();
+        for (there, listed, is_cut) in [(2, 2, None), (3, 2, Some(true))] {
+            let routes = vec![("limit=3", rows(there))];
+            let backend = crate::core::database::test_backend::routed(routes).await;
+            let request = serde_json::from_value(serde_json::json!({ "limit": 2 })).unwrap();
+            let found = read(execute_search_json(&Arc::new(backend.client), request).await);
+            assert_eq!(found["count"], listed, "{found}");
+            assert_eq!(
+                found.get("truncated").and_then(serde_json::Value::as_bool),
+                is_cut
+            );
+        }
+        for (there, listed, is_cut) in [(10, 10, None), (11, 10, Some(true))] {
+            let routes = vec![("limit=11", rows(there))];
+            let backend = crate::core::database::test_backend::routed(routes).await;
+            let request = serde_json::from_value(serde_json::json!({ "unitid": 1 })).unwrap();
+            let found = read(execute_get_json(&Arc::new(backend.client), request).await);
+            assert_eq!(found["count"], listed, "{found}");
+            assert_eq!(
+                found.get("truncated").and_then(serde_json::Value::as_bool),
+                is_cut
+            );
+        }
     }
 
     #[tokio::test]
@@ -798,7 +929,7 @@ mod tests {
             .expect("row decodes")
         };
         let out: serde_json::Value =
-            serde_json::from_str(&matches_json(&[row("a"), row("b")])).unwrap();
+            serde_json::from_str(&matches_json(&[row("a"), row("b")], false)).unwrap();
         assert_eq!(out["count"], 2);
         assert_eq!(out["matches"][1]["program_key"], "b");
         assert!(

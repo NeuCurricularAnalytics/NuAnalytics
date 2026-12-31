@@ -14,9 +14,10 @@
 //! observation and only their reduction is stored. That is why the report takes a
 //! [`ReportStats`] — see its module docs.
 //!
-//! Fields the schema does not carry are filled with values the renderer provably does not
-//! read (`PlanScore::avg_chain_length`, `PlanVariant::requirement_choices`,
-//! `ScoredPlan::course_metrics`). Each is noted at the site rather than silently defaulted.
+//! Fields the schema does not carry are either not read by the renderer
+//! (`PlanScore::avg_chain_length`, `PlanVariant::requirement_choices`) or empty, which it
+//! shows as not known (`PlanScore::parts`, `ScoredPlan::course_metrics`). Each is noted at the
+//! site rather than silently defaulted.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -24,16 +25,21 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use super::degrees::resolve_program_key;
+use super::graduates::{self, AtSchool};
 use crate::core::database::{tables, DatabaseError, DbClient, QueryFilters};
+use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{from_unified_value, PlanScore, PlanVariant, ScoredPlan, SelectedPlans};
-use crate::core::json::parse_json_array;
+use crate::core::json::{error_code, parse_json_array};
+use crate::core::models::CourseGraph;
+use crate::core::report::graduates_section::GraduatesAnswer;
 use crate::core::report::inputs::build_report_inputs;
+use crate::core::report::plan_export::PlanGraphSource;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::report::term_scheduler::{Term, TermPlan};
 use crate::core::report::{DegreeReportContext, DegreeReportGenerator};
 use crate::core::statistics::aggregator::{
-    AggregatedCourseStats, AggregatedDegreeStats, MetricStats,
+    AggregatedCourseStats, AggregatedDegreeStats, ComplexityStats, MetricStats,
 };
 use crate::core::DegreeProgram;
 
@@ -86,20 +92,38 @@ pub struct StoredReport {
 impl StoredReport {
     /// Render the HTML report for this run.
     ///
-    /// The one rendering both `db report` and the MCP `render_stored_report` use, so the
-    /// two cannot produce different pages for the same stored run.
+    /// The one rendering both `db report` and the MCP `render_stored_report` use. The page of a
+    /// stored run is the same from both, unless `db report` runs with another
+    /// `elective_min_options` or `calc_strategy` in its configuration: the MCP report always takes 5
+    /// and the median.
+    ///
+    /// A choice from fewer than `elective_min_options` options does not count as elective. The
+    /// section about `graduates` is only there when they are given.
     ///
     /// # Errors
     /// Returns the renderer's message when the report template cannot be filled.
-    pub fn render_html(&self) -> Result<String, String> {
+    pub fn render_html(
+        &self,
+        elective_min_options: usize,
+        graduates: Option<&GraduatesAnswer>,
+    ) -> Result<String, String> {
         let (school, equivalences) = build_report_inputs(&self.program);
+        let (graph, _) = CourseGraph::from_degree_program(&self.program).into_acyclic();
+        let document = DocumentMetrics::of(&self.program, elective_min_options);
         let ctx = DegreeReportContext::new(
             &school,
-            &self.program.degree,
+            &self.program,
+            &document,
             &self.stats,
             &self.selected,
-            &equivalences,
-        );
+            PlanGraphSource {
+                graph: &graph,
+                equivalences: &equivalences,
+                include_courses: &[],
+            },
+        )
+        .of_stored_run(self.run.analyzer_version.as_deref())
+        .with_graduates(graduates);
         DegreeReportGenerator::new()
             .render(&ctx)
             .map_err(|e| format!("could not render the report: {e}"))
@@ -153,6 +177,8 @@ pub struct RenderedReport {
     pub run: StoredRun,
     /// The HTML page.
     pub html: String,
+    /// What to know of the school whose graduates are in it.
+    pub demographics_warning: Option<String>,
 }
 
 // ============================================================================
@@ -198,13 +224,16 @@ struct StoredCourseMetrics {
     chain_length: MetricStats,
 }
 
-/// The four metric summaries stored per run.
+/// The metric summaries stored per run.
 #[derive(Debug, Deserialize)]
 struct StoredDegreeMetrics {
     complexity: MetricStats,
     delay: MetricStats,
     credits: MetricStats,
     avg_chain_length: MetricStats,
+    /// Not in a run from before 0.9.
+    #[serde(flatten)]
+    parts: Option<ComplexityStats>,
 }
 
 // ============================================================================
@@ -227,6 +256,7 @@ fn degree_stats_from_json(
         longest_delay: stored.delay,
         total_credits: stored.credits,
         avg_chain_length: stored.avg_chain_length,
+        parts: stored.parts,
     })
 }
 
@@ -270,8 +300,6 @@ fn term_plan_from_schedule(schedule: Option<&serde_json::Value>) -> TermPlan {
         terms,
         // Not stored, and not read by the renderer — it walks `terms` directly.
         is_quarter_system: false,
-        target_credits: 0.0,
-        unscheduled: Vec::new(),
     }
 }
 
@@ -308,10 +336,11 @@ fn scored_plan_from_row(row: &PlanRow) -> ScoredPlan {
             is_calc_ready: row.is_calc_ready.unwrap_or(false),
             // Not a column on `analysis_plans`, and not read by the renderer.
             avg_chain_length: 0.0,
+            parts: None,
         },
         schedule,
-        // Per-plan course metrics are not stored. The renderer builds empty maps of its
-        // own for the plans it constructs, so this matches what it already does.
+        // Not stored. The graph and the plan CSVs leave out what is not here: a 0 would read as
+        // the metric.
         course_metrics: HashMap::new(),
     }
 }
@@ -433,18 +462,24 @@ pub enum ReferenceError {
 
 impl ReferenceError {
     /// The JSON payload a caller returns: the resolution's own, or the load failure with
-    /// the program it was for.
+    /// the program it was for. The backend asked is the one at `endpoint`.
     #[must_use]
-    pub fn into_payload(self) -> String {
+    pub fn into_payload(self, endpoint: &str) -> String {
         match self {
             Self::Unresolved(payload) => payload,
             Self::Load { program_key, error } => {
                 let mut payload =
                     serde_json::json!({ "error": error.to_string(), "program_key": program_key });
-                // A backend failure names its kind, which the MCP envelope makes the error
-                // code (`unreachable`, `not_authenticated`, …) rather than `tool_error`.
-                if let LoadError::Backend { error: cause, .. } = &error {
-                    payload["kind"] = cause.kind().into();
+                match &error {
+                    LoadError::NoRun(_) => payload["code"] = error_code::SOURCE_NOT_FOUND.into(),
+                    // A backend failure names its kind, which the MCP envelope makes the
+                    // error code (`unreachable`, `not_authenticated`, …) rather than
+                    // `tool_error`.
+                    LoadError::Backend { error: cause, .. } => {
+                        payload["kind"] = cause.kind().into();
+                        payload["next_steps"] = cause.next_steps(endpoint).into();
+                    }
+                    LoadError::Failed(_) => {}
                 }
                 payload.to_string()
             }
@@ -475,6 +510,9 @@ pub async fn load_reference(
 /// Resolve `degree` — a `program_key`, or a `degree_id` naming one program — and render
 /// the report for its newest stored run, optionally pinned to one `variant`.
 ///
+/// With `demographics` it has the graduates at the school with that IPEDS code, or at the
+/// program's own.
+///
 /// # Errors
 /// A finished JSON payload, which callers return verbatim: the resolution's own when the
 /// reference names no program or several, otherwise `{"error": ...}` carrying [`load`]'s
@@ -483,11 +521,23 @@ pub async fn render_reference(
     client: &Arc<DbClient>,
     degree: &str,
     variant: Option<&str>,
+    demographics: Option<AtSchool>,
 ) -> Result<RenderedReport, String> {
     let (program_key, stored) = load_reference(client, degree, variant)
         .await
-        .map_err(ReferenceError::into_payload)?;
-    let html = stored.render_html().map_err(|message| {
+        .map_err(|error| error.into_payload(client.endpoint()))?;
+    let asked = match demographics {
+        Some(school) => {
+            let degree = &stored.program.degree;
+            let asked = graduates::for_degree(client, degree, school, Some(&program_key)).await;
+            Some(asked.map_err(|error| error.to_json(client.endpoint()))?)
+        }
+        None => None,
+    };
+    let graduates = asked.as_ref().map(|asked| &asked.answer);
+    let html = stored.render_html(DEFAULT_ELECTIVE_MIN_OPTIONS, graduates);
+
+    let html = html.map_err(|message| {
         serde_json::json!({ "error": message, "program_key": program_key }).to_string()
     })?;
     Ok(RenderedReport {
@@ -495,6 +545,7 @@ pub async fn render_reference(
         program_key,
         run: stored.run,
         html,
+        demographics_warning: asked.and_then(|asked| asked.warning),
     })
 }
 
@@ -563,22 +614,13 @@ async fn load_stats(client: &Arc<DbClient>, row: &RunRow) -> Result<ReportStats,
     Ok(ReportStats::new(degree, courses))
 }
 
-/// Fetch the curated plans for a run.
+/// Fetch the curated plans for a run, in the order they are numbered.
 async fn load_plans(client: &Arc<DbClient>, run_key: &str) -> Result<Vec<PlanRow>, LoadError> {
-    let filters = QueryFilters::new().eq("run_key", Some(run_key));
-    Ok(parse_json_array(
-        &client
-            .select(
-                tables::ANALYSIS_PLANS,
-                "category,terms_required,total_complexity,longest_delay,credits,is_calc_ready,critical_path,schedule",
-                &filters,
-                Some(MAX_PLAN_ROWS),
-            )
-            .await
-            .map_err(LoadError::backend(format!(
-                "reading the selected plans of run {run_key}"
-            )))?,
-    ))
+    let rows = super::metrics::plans_of(client, run_key).await;
+    let rows = rows.map_err(LoadError::backend(format!(
+        "reading the selected plans of run {run_key}"
+    )))?;
+    Ok(parse_json_array(&rows))
 }
 
 #[cfg(test)]
@@ -679,6 +721,35 @@ mod tests {
         assert!((c.q3 - 125.0).abs() < 1e-9);
         assert!((c.max - 125.0).abs() < 1e-9);
         assert!((c.mean - 120.3).abs() < 1e-9);
+    }
+
+    #[test]
+    fn what_complexity_is_made_of_is_read_where_the_run_has_it() {
+        let before = degree_stats_from_json(&degree_metrics_fixture(), 1).expect("parsed");
+        assert!(before.parts.is_none(), "a run from before 0.9");
+        let mut metrics = degree_metrics_fixture();
+        for (metric, like) in [
+            ("total_delay", "delay"),
+            ("total_blocking", "credits"),
+            ("blocking_share", "avg_chain_length"),
+        ] {
+            metrics[metric] = metrics[like].clone();
+        }
+        let parts = degree_stats_from_json(&metrics, 1).expect("parsed").parts;
+        let parts = parts.expect("all three are there");
+        assert!((parts.total_delay.median - 5.0).abs() < 1e-9);
+        assert!((parts.total_blocking.median - 120.7).abs() < 1e-9);
+        let share = parts.blocking_share.expect("it is there");
+        assert!((share.median - 1.7).abs() < 1e-9);
+        assert!(parts.highest_blocking_course.is_none(), "it says none");
+        metrics["highest_blocking_course"] =
+            serde_json::json!({"course": "CS1", "plans": 3, "blocking": 9.5});
+        let parts = degree_stats_from_json(&metrics, 4).expect("parsed").parts;
+        let highest = parts.and_then(|parts| parts.highest_blocking_course);
+        assert_eq!(
+            highest.map(|highest| (highest.course, highest.plans)),
+            Some(("CS1".to_string(), 3))
+        );
     }
 
     #[test]
@@ -804,6 +875,25 @@ mod tests {
         assert_eq!(plan.variant.courses, ["MATH215"]);
     }
 
+    /// `sample_index` counts them, and a database without an order gives them in any.
+    #[tokio::test]
+    async fn the_plans_of_a_run_are_asked_for_in_their_order() {
+        let plans = |names: [&str; 2]| {
+            let rows = names.map(|name| serde_json::json!({ "category": name }));
+            serde_json::to_string(&rows).unwrap()
+        };
+        let backend = crate::core::database::test_backend::routed(vec![
+            ("order=plan_index.asc", plans(["first", "second"])),
+            ("/analysis_plans", plans(["second", "first"])),
+        ])
+        .await;
+        let read = load_plans(&Arc::new(backend.client), "run_1")
+            .await
+            .unwrap();
+        let read: Vec<_> = read.into_iter().map(|row| row.category.unwrap()).collect();
+        assert_eq!(read, ["first", "second"]);
+    }
+
     /// A read that fails reaches the caller as `Backend`, keeping the database error's kind
     /// — not flattened into a message, as every read of a stored run once was.
     #[tokio::test]
@@ -824,9 +914,23 @@ mod tests {
                 program_key: "prog:1".to_string(),
                 error,
             }
-            .into_payload(),
+            .into_payload("https://db.example.org"),
         )
         .expect("json");
         assert_eq!(payload["kind"], "unreachable", "{payload}");
+    }
+
+    #[test]
+    fn a_missing_run_is_coded_as_a_source_not_found() {
+        let payload: serde_json::Value = serde_json::from_str(
+            &ReferenceError::Load {
+                program_key: "prog:1".to_string(),
+                error: LoadError::NoRun("no `trimmed` analysis run stored for prog:1".to_string()),
+            }
+            .into_payload("https://db.example.org"),
+        )
+        .expect("json");
+        assert_eq!(payload["code"], error_code::SOURCE_NOT_FOUND, "{payload}");
+        assert_eq!(payload["program_key"], "prog:1");
     }
 }

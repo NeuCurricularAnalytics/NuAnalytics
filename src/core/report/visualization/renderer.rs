@@ -1,25 +1,29 @@
-//! Renderer trait and implementations for curriculum graph visualization.
-//!
-//! A [`CurriculumGraphRenderer`] converts a [`CurriculumGraphSpec`] to HTML.
-//! The trait is designed for swappability: the current implementation is
-//! [`VanillaJsRenderer`] (no external dependencies); future implementations
-//! could use D3.js, Cytoscape.js, etc.
+//! The renderer of curriculum graphs: a [`CurriculumGraphSpec`] as HTML, with no external
+//! libraries.
 
 use std::collections::HashMap;
 use std::fmt::Write as FmtWrite;
 
 use serde::Serialize;
 
-use super::curriculum_graph::{CourseNode, CurriculumGraphSpec, EdgeType, GraphEdge};
+use super::curriculum_graph::{CourseNode, CurriculumGraphSpec, EdgeType, GraphEdge, Overall};
+use crate::core::report::markup::{escape_html, script_json};
 
 // ── Embedded JS asset ─────────────────────────────────────────────────────────
 
 const GRAPH_VANILLA_JS: &str = include_str!("../../../assets/graph_vanilla.js");
 
-// ── Trait ─────────────────────────────────────────────────────────────────────
+// ── VanillaJsRenderer ─────────────────────────────────────────────────────────
 
-/// A renderer that converts a [`CurriculumGraphSpec`] to HTML.
-pub trait CurriculumGraphRenderer {
+/// Renders a [`CurriculumGraphSpec`] using only vanilla JavaScript — no external
+/// libraries required.
+///
+/// The output embeds the shared `graph_vanilla.js` asset (guarded against
+/// double-inclusion) plus a per-graph registration call.  Multiple instances on
+/// the same page work independently through the `nuGraphs` registry.
+pub struct VanillaJsRenderer;
+
+impl VanillaJsRenderer {
     /// Render the spec as a **self-contained HTML fragment**.
     ///
     /// The returned string contains:
@@ -31,7 +35,22 @@ pub trait CurriculumGraphRenderer {
     ///
     /// The fragment is safe to embed directly in a larger HTML document.
     #[must_use]
-    fn render(&self, spec: &CurriculumGraphSpec) -> String;
+    pub fn render(&self, spec: &CurriculumGraphSpec) -> String {
+        fragment(spec, true)
+    }
+
+    /// Render a fragment without inlining the shared `GRAPH_VANILLA_JS` library.
+    ///
+    /// Useful when a single page embeds many graphs: include the library once,
+    /// then emit one ~10 KB fragment per graph instead of one ~30 KB fragment
+    /// per graph. The caller is responsible for ensuring `window.nuGraphs` is
+    /// defined before the fragment's script runs (e.g. by emitting the full
+    /// `render` output for the first graph and `render_without_library` for
+    /// the rest).
+    #[must_use]
+    pub fn render_without_library(&self, spec: &CurriculumGraphSpec) -> String {
+        fragment(spec, false)
+    }
 
     /// Render the spec as a **standalone HTML page**.
     ///
@@ -39,7 +58,7 @@ pub trait CurriculumGraphRenderer {
     /// Used by the MCP tool so the returned string can be opened directly in
     /// a browser.
     #[must_use]
-    fn render_standalone(&self, spec: &CurriculumGraphSpec) -> String {
+    pub fn render_standalone(&self, spec: &CurriculumGraphSpec) -> String {
         let fragment = self.render(spec);
         format!(
             "<!DOCTYPE html>\n\
@@ -57,64 +76,26 @@ pub trait CurriculumGraphRenderer {
     }
 }
 
-// ── VanillaJsRenderer ─────────────────────────────────────────────────────────
-
-/// Renders a [`CurriculumGraphSpec`] using only vanilla JavaScript — no external
-/// libraries required.
-///
-/// The output embeds the shared `graph_vanilla.js` asset (guarded against
-/// double-inclusion) plus a per-graph registration call.  Multiple instances on
-/// the same page work independently through the `nuGraphs` registry.
-pub struct VanillaJsRenderer;
-
-impl CurriculumGraphRenderer for VanillaJsRenderer {
-    fn render(&self, spec: &CurriculumGraphSpec) -> String {
-        let id = &spec.graph_id;
-        let mut out = String::new();
-        render_style(&mut out);
-        render_modal_style(&mut out);
-        render_legend(&mut out);
-        render_graph_html(spec, id, &mut out);
-        render_script(spec, id, &mut out, true);
-        out
-    }
-}
-
-impl VanillaJsRenderer {
-    /// Render a fragment without inlining the shared `GRAPH_VANILLA_JS` library.
-    ///
-    /// Useful when a single page embeds many graphs: include the library once,
-    /// then emit one ~10 KB fragment per graph instead of one ~30 KB fragment
-    /// per graph. The caller is responsible for ensuring `window.nuGraphs` is
-    /// defined before the fragment's script runs (e.g. by emitting the full
-    /// `render` output for the first graph and `render_without_library` for
-    /// the rest).
-    #[must_use]
-    pub fn render_without_library(&self, spec: &CurriculumGraphSpec) -> String {
-        let id = &spec.graph_id;
-        let mut out = String::new();
-        render_style(&mut out);
-        render_modal_style(&mut out);
-        render_legend(&mut out);
-        render_graph_html(spec, id, &mut out);
-        render_script(spec, id, &mut out, false);
-        out
-    }
+/// The styles, the legend, the graph and its script.
+fn fragment(spec: &CurriculumGraphSpec, include_library: bool) -> String {
+    let id = &spec.graph_id;
+    let mut out = String::new();
+    out.push_str(GRAPH_STYLE);
+    out.push_str(MODAL_STYLE);
+    render_legend(spec, &mut out);
+    render_graph_html(spec, id, &mut out);
+    render_script(spec, id, &mut out, include_library);
+    out
 }
 
 // ── Render helpers ────────────────────────────────────────────────────────────
 
-/// Emit the `<style>` block with scoped `.nu-graph` CSS.
+/// The `<style>` block with scoped `.nu-graph` CSS.
 ///
 /// All selectors are prefixed with `.nu-graph` so the output is safe to embed
 /// inside any larger HTML document without CSS collisions.
-fn render_style(out: &mut String) {
-    // `{{` and `}}` are literal braces in the format string (CSS uses them for
-    // selector blocks), not Rust format placeholders.
-    let _ = write!(
-        out,
-        r"<style>
-.nu-graph {{
+const GRAPH_STYLE: &str = r"<style>
+.nu-graph {
   --nu-primary:  #2c3e50;
   --nu-secondary:#3498db;
   --nu-success:  #4CAF50;
@@ -123,166 +104,177 @@ fn render_style(out: &mut String) {
   --nu-critical: #9C27B0;
   --nu-term-bg:  #e8e8e8;
   --nu-node:     #37474f;
-}}
-.nu-graph .curriculum-graph-wrapper {{
+}
+.nu-graph .curriculum-graph-wrapper {
   overflow-x: auto; margin: 1rem 0; position: relative;
-}}
-.nu-graph .curriculum-graph {{
+}
+.nu-graph .curriculum-graph {
   display: flex; gap: 0; width: 100%; position: relative;
-}}
-.nu-graph .term-column {{
+}
+.nu-graph .term-column {
   display: flex; flex-direction: column; align-items: center;
   flex: 1; min-width: 100px;
   background: var(--nu-term-bg);
   border-radius: 4px; margin: 0 16px; padding: 10px 6px;
-}}
-.nu-graph .term-header {{
+}
+.nu-graph .term-header {
   font-weight: 600; font-size: 0.75rem; color: var(--nu-primary);
   margin-bottom: 10px; padding: 4px 8px;
   background: white; border-radius: 4px; width: 100%; text-align: center;
   box-sizing: border-box;
-}}
-.nu-graph .term-courses {{
+}
+.nu-graph .term-courses {
   display: flex; flex-direction: column; gap: 16px; width: 100%;
-}}
-.nu-graph .course-node {{
+}
+.nu-graph .course-node {
   position: relative; background: white; border-radius: 6px;
   padding: 10px 8px 8px; text-align: center;
   border: 2px solid var(--nu-node); cursor: pointer;
   transition: transform .2s, box-shadow .2s, opacity .2s;
   margin-top: 10px;
-}}
-.nu-graph .course-node:hover {{
+}
+.nu-graph .course-node:hover {
   transform: translateY(-2px); box-shadow: 0 4px 8px rgba(0,0,0,.15);
-}}
-.nu-graph .course-node.faded {{ opacity: .25; }}
-.nu-graph .course-node.highlighted {{
+}
+.nu-graph .course-node.faded { opacity: .25; }
+.nu-graph .course-node.highlighted {
   border-color: var(--nu-secondary); border-width: 3px;
   box-shadow: 0 0 8px rgba(52,152,219,.5);
-}}
-.nu-graph .course-node.critical-highlight {{
+}
+.nu-graph .course-node.critical-highlight {
   border-color: var(--nu-critical); border-width: 3px;
   box-shadow: 0 0 8px rgba(156,39,176,.5);
-}}
-.nu-graph .course-node .complexity-badge {{
+}
+.nu-graph .course-node .complexity-badge {
   position: absolute; top: -12px; left: 50%; transform: translateX(-50%);
   width: 22px; height: 22px; border-radius: 50%;
   display: flex; align-items: center; justify-content: center;
   font-size: .65rem; font-weight: bold; color: white;
   border: 2px solid white; box-shadow: 0 1px 3px rgba(0,0,0,.2);
-}}
-.nu-graph .complexity-low  {{ background-color: var(--nu-success);  }}
-.nu-graph .complexity-medium {{ background-color: var(--nu-warning); }}
-.nu-graph .complexity-high {{ background-color: var(--nu-danger);   }}
-.nu-graph .course-node .course-id {{
+}
+.nu-graph .complexity-low  { background-color: var(--nu-success);  }
+.nu-graph .complexity-medium { background-color: var(--nu-warning); }
+.nu-graph .complexity-high { background-color: var(--nu-danger);   }
+.nu-graph .course-node .course-id {
   font-weight: 600; font-size: .75rem; color: var(--nu-primary); margin-top: 6px;
-}}
-.nu-graph .course-node .course-name {{
+}
+.nu-graph .course-node .course-name {
   font-size: .65rem; color: #666; line-height: 1.2; display: -webkit-box;
   -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; text-overflow: ellipsis;
-}}
-.nu-graph .connections-svg {{
+}
+.nu-graph .connections-svg {
   position: absolute; top: 0; left: 0;
   pointer-events: none; width: 100%; height: 100%; min-height: 600px;
-}}
-.nu-graph .prereq-line {{
+}
+.nu-graph .prereq-line {
   stroke: #666; stroke-width: 1.5; fill: none;
   transition: stroke .2s, stroke-width .2s, opacity .2s;
-}}
-.nu-graph .coreq-line {{
+}
+.nu-graph .coreq-line {
   stroke: var(--nu-secondary); stroke-width: 1.5; stroke-dasharray: 4,3; fill: none;
   transition: stroke .2s, stroke-width .2s, opacity .2s;
-}}
-.nu-graph .prereq-line.faded, .nu-graph .coreq-line.faded {{ opacity: .15; }}
-.nu-graph .prereq-line.highlighted {{ stroke: var(--nu-secondary); stroke-width: 2.5; }}
-.nu-graph .coreq-line.highlighted  {{ stroke: var(--nu-secondary); stroke-width: 2.5; }}
-.nu-graph .prereq-line.critical, .nu-graph .coreq-line.critical {{
-  stroke: var(--nu-critical); stroke-width: 3;
-}}
-.nu-graph .graph-legend {{
-  display: flex; gap: 1.5rem; margin: .75rem 0; flex-wrap: wrap; font-size: .8rem;
-}}
-.nu-graph .legend-item {{ display: flex; align-items: center; gap: .4rem; }}
-.nu-graph .legend-color {{ width: 16px; height: 16px; border-radius: 50%; }}
-.nu-graph .legend-line  {{ width: 30px; height: 2px; }}
-.nu-graph .legend-line.solid    {{ background: #666; }}
-.nu-graph .legend-line.dashed   {{ background: repeating-linear-gradient(90deg,var(--nu-secondary),var(--nu-secondary) 4px,transparent 4px,transparent 7px); }}
-.nu-graph .legend-line.critical {{ background: var(--nu-critical); height: 3px; }}
-</style>
-"
-    );
 }
+.nu-graph .prereq-line.faded, .nu-graph .coreq-line.faded { opacity: .15; }
+.nu-graph .prereq-line.highlighted { stroke: var(--nu-secondary); stroke-width: 2.5; }
+.nu-graph .coreq-line.highlighted  { stroke: var(--nu-secondary); stroke-width: 2.5; }
+.nu-graph .prereq-line.critical, .nu-graph .coreq-line.critical {
+  stroke: var(--nu-critical); stroke-width: 3;
+}
+.nu-graph .graph-legend {
+  display: flex; gap: 1.5rem; margin: .75rem 0; flex-wrap: wrap; font-size: .8rem;
+}
+.nu-graph .legend-item { display: flex; align-items: center; gap: .4rem; }
+.nu-graph .legend-color { width: 16px; height: 16px; border-radius: 50%; }
+.nu-graph .legend-line  { width: 30px; height: 2px; }
+.nu-graph .legend-line.solid    { background: #666; }
+.nu-graph .legend-line.dashed   { background: repeating-linear-gradient(90deg,var(--nu-secondary),var(--nu-secondary) 4px,transparent 4px,transparent 7px); }
+.nu-graph .legend-line.critical { background: var(--nu-critical); height: 3px; }
+/* Nothing scrolls on paper: the terms share the width of the page, however many. */
+@media print {
+  .nu-graph .curriculum-graph-wrapper { overflow: hidden; margin: .5rem 0; break-inside: avoid; }
+  .nu-graph .term-column { min-width: 0; margin: 0 4px; padding: 6px 2px; }
+  .nu-graph .term-header { font-size: .6rem; margin-bottom: 6px; padding: 2px; }
+  .nu-graph .term-courses { gap: 8px; }
+  .nu-graph .course-node {
+    padding: 5px 1px 3px; border-width: 1px; margin-top: 6px; overflow-wrap: anywhere;
+  }
+  .nu-graph .course-node .complexity-badge { width: 16px; height: 16px; font-size: .55rem; top: -8px; }
+  .nu-graph .course-node .course-id { font-size: .5rem; margin-top: 3px; }
+  .nu-graph .course-node .course-name { font-size: .5rem; }
+  .nu-graph .connections-svg { min-height: 0; }
+  .nu-graph .graph-legend { gap: 1rem; margin: .5rem 0; font-size: .7rem; break-after: avoid; }
+}
+</style>
+";
 
-/// Emit a separate `<style>` block for the course-detail modal.
+/// A separate `<style>` block for the course-detail modal.
 ///
 /// The modal is appended to `<body>`, not inside `.nu-graph`, so its selectors
 /// are *not* descendants of `.nu-graph`.  All class names are prefixed with
 /// `.nu-graph-modal-` to keep them safely namespaced from host page styles.
-fn render_modal_style(out: &mut String) {
-    // `{{` and `}}` are literal CSS selector braces, not Rust placeholders.
-    let _ = write!(
-        out,
-        r"<style>
-.nu-graph-modal-backdrop {{
+const MODAL_STYLE: &str = r"<style>
+.nu-graph-modal-backdrop {
   position: fixed; inset: 0; background: rgba(0,0,0,0.45);
   display: flex; align-items: center; justify-content: center;
   z-index: 9999; animation: nu-graph-modal-fade .15s ease-out;
-}}
-.nu-graph-modal {{
+}
+.nu-graph-modal {
   background: white; border-radius: 8px; padding: 1.25rem 1.5rem;
   min-width: 320px; max-width: 92vw; max-height: 86vh; overflow: auto;
   box-shadow: 0 10px 30px rgba(0,0,0,0.25); position: relative;
   font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
   color: #2c3e50;
-}}
-.nu-graph-modal-close {{
+}
+.nu-graph-modal-close {
   position: absolute; top: .5rem; right: .6rem;
   background: transparent; border: none; cursor: pointer;
   font-size: 1.4rem; line-height: 1; color: #666; padding: .2rem .4rem;
-}}
-.nu-graph-modal-close:hover {{ color: #2c3e50; }}
-.nu-graph-modal-title {{
+}
+.nu-graph-modal-close:hover { color: #2c3e50; }
+.nu-graph-modal-title {
   margin: 0 1.5rem .25rem 0; font-size: 1.1rem; font-weight: 600;
-}}
-.nu-graph-modal-subtitle {{
+}
+.nu-graph-modal-subtitle {
   margin: 0 0 .9rem 0; font-size: .85rem; color: #666;
-}}
-.nu-graph-modal-table {{
+}
+.nu-graph-modal-table {
   width: 100%; border-collapse: collapse; font-size: .9rem;
-}}
-.nu-graph-modal-table th, .nu-graph-modal-table td {{
+}
+.nu-graph-modal-table th, .nu-graph-modal-table td {
   padding: .35rem .6rem; text-align: right; border-bottom: 1px solid #e8e8e8;
-}}
-.nu-graph-modal-table th:first-child, .nu-graph-modal-table td:first-child {{
+}
+.nu-graph-modal-table th:first-child, .nu-graph-modal-table td:first-child {
   text-align: left; font-weight: 600;
-}}
-.nu-graph-modal-table thead th {{
+}
+.nu-graph-modal-table thead th {
   background: #f4f6f8; font-size: .75rem; text-transform: uppercase;
   letter-spacing: .03em; color: #555;
-}}
-@keyframes nu-graph-modal-fade {{
-  from {{ opacity: 0; }}
-  to   {{ opacity: 1; }}
-}}
-</style>
-"
-    );
 }
+@keyframes nu-graph-modal-fade {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+</style>
+";
 
-/// Emit the legend bar (complexity colour key + edge type key).
-fn render_legend(out: &mut String) {
-    let _ = write!(
-        out,
-        r#"<div class="nu-graph">
-<div class="graph-legend">
-  <div class="legend-item"><div class="legend-color complexity-low"></div><span>Low (1&#x2013;5)</span></div>
+/// Emit the legend bar (complexity colour key + edge type key). The colours only where a course
+/// has one.
+fn render_legend(spec: &CurriculumGraphSpec, out: &mut String) {
+    out.push_str("<div class=\"nu-graph\">\n<div class=\"graph-legend\">\n");
+    if spec.nodes.iter().any(|node| node.complexity.is_some()) {
+        out.push_str(
+            r#"  <div class="legend-item"><div class="legend-color complexity-low"></div><span>Low (1&#x2013;5)</span></div>
   <div class="legend-item"><div class="legend-color complexity-medium"></div><span>Medium (6&#x2013;15)</span></div>
   <div class="legend-item"><div class="legend-color complexity-high"></div><span>High (16+)</span></div>
-  <div class="legend-item"><div class="legend-line solid"></div><span>Prerequisite</span></div>
+"#,
+        );
+    }
+    out.push_str(
+        r#"  <div class="legend-item"><div class="legend-line solid"></div><span>Prerequisite</span></div>
   <div class="legend-item"><div class="legend-line dashed"></div><span>Corequisite</span></div>
   <div class="legend-item"><div class="legend-line critical"></div><span>Critical path</span></div>
 </div>
-"#
+"#,
     );
 }
 
@@ -294,6 +286,7 @@ fn render_graph_html(spec: &CurriculumGraphSpec, id: &str, out: &mut String) {
     let node_by_id: HashMap<&str, &CourseNode> =
         spec.nodes.iter().map(|n| (n.id.as_str(), n)).collect();
 
+    let id = escape_html(id);
     let _ = writeln!(out, "<div class=\"curriculum-graph-wrapper\">");
     let _ = writeln!(out, "<div class=\"curriculum-graph\" id=\"graph-{id}\">");
 
@@ -302,27 +295,26 @@ fn render_graph_html(spec: &CurriculumGraphSpec, id: &str, out: &mut String) {
             continue;
         }
         let _ = writeln!(out, "<div class=\"term-column\">");
-        let _ = writeln!(
-            out,
-            "<div class=\"term-header\">Semester {}</div>",
-            term.number
-        );
+        let _ = writeln!(out, "<div class=\"term-header\">Term {}</div>", term.number);
         let _ = writeln!(out, "<div class=\"term-courses\">");
 
         for course_id in &term.course_ids {
             let node = node_by_id.get(course_id.as_str()).copied();
-            let complexity = node.map_or(0, |n| n.complexity);
+            let complexity = node.and_then(|n| n.complexity);
             let name = node.map_or("", |n| n.name.as_str());
-            let cls = complexity_class(complexity);
+            let course_id = escape_html(course_id);
 
             let _ = writeln!(
                 out,
                 "<div class=\"course-node\" data-course-id=\"{course_id}\" data-graph-id=\"{id}\">"
             );
-            let _ = writeln!(
-                out,
-                "<span class=\"complexity-badge {cls}\">{complexity}</span>"
-            );
+            if let Some(complexity) = complexity {
+                let _ = writeln!(
+                    out,
+                    "<span class=\"complexity-badge complexity-{}\">{complexity}</span>",
+                    complexity_level(complexity)
+                );
+            }
             let _ = writeln!(out, "<div class=\"course-id\">{course_id}</div>");
             let _ = writeln!(
                 out,
@@ -371,12 +363,12 @@ struct NodeJs<'a> {
     id: &'a str,
     name: &'a str,
     credits: f32,
-    complexity: usize,
-    delay: usize,
-    blocking: usize,
-    median_complexity: Option<f32>,
-    median_delay: Option<f32>,
-    median_blocking: Option<f32>,
+    complexity: Option<usize>,
+    delay: Option<usize>,
+    blocking: Option<usize>,
+    overall_complexity: Option<Overall>,
+    overall_delay: Option<Overall>,
+    overall_blocking: Option<Overall>,
 }
 
 impl<'a> From<&'a CourseNode> for NodeJs<'a> {
@@ -388,9 +380,9 @@ impl<'a> From<&'a CourseNode> for NodeJs<'a> {
             complexity: n.complexity,
             delay: n.delay,
             blocking: n.blocking,
-            median_complexity: n.median_complexity,
-            median_delay: n.median_delay,
-            median_blocking: n.median_blocking,
+            overall_complexity: n.overall_complexity,
+            overall_delay: n.overall_delay,
+            overall_blocking: n.overall_blocking,
         }
     }
 }
@@ -400,14 +392,12 @@ impl<'a> From<&'a CourseNode> for NodeJs<'a> {
 /// The shared `GRAPH_VANILLA_JS` asset is included inline but guards itself with
 /// `if (!window.nuGraphs)` so it is safe to emit multiple times on one page.
 fn render_script(spec: &CurriculumGraphSpec, id: &str, out: &mut String, include_library: bool) {
-    // serde_json::to_string never fails for these fully-owned, finite types.
     let edges_js: Vec<EdgeJs<'_>> = spec.edges.iter().map(EdgeJs::from).collect();
     let nodes_js: Vec<NodeJs<'_>> = spec.nodes.iter().map(NodeJs::from).collect();
-    let edges_json = serde_json::to_string(&edges_js).unwrap_or_else(|_| "[]".to_string());
-    let nodes_json = serde_json::to_string(&nodes_js).unwrap_or_else(|_| "[]".to_string());
-    let critical_json =
-        serde_json::to_string(&spec.critical_path_ids).unwrap_or_else(|_| "[]".to_string());
-    let id_json = serde_json::to_string(id).unwrap_or_else(|_| "\"\"".to_string());
+    let edges_json = script_json(&edges_js);
+    let nodes_json = script_json(&nodes_js);
+    let critical_json = script_json(&spec.critical_path_ids);
+    let id_json = script_json(id);
 
     let library = if include_library {
         GRAPH_VANILLA_JS
@@ -430,25 +420,13 @@ fn render_script(spec: &CurriculumGraphSpec, id: &str, out: &mut String, include
 
 // ── Other helpers ─────────────────────────────────────────────────────────────
 
-/// Map a complexity score to its CSS badge class name.
-const fn complexity_class(c: usize) -> &'static str {
-    match c {
-        0..=5 => "complexity-low",
-        6..=15 => "complexity-medium",
-        _ => "complexity-high",
+/// How high a complexity is, as the legend and the class names have it.
+pub(in crate::core::report) const fn complexity_level(complexity: usize) -> &'static str {
+    match complexity {
+        0..=5 => "low",
+        6..=15 => "medium",
+        _ => "high",
     }
-}
-
-/// Escape HTML special characters for safe embedding in element content.
-///
-/// `pub` rather than `pub(crate)` so the binary crate can reach it — the OAuth callback
-/// page in `cli::commands::db` renders provider-supplied text and must escape it.
-#[must_use]
-pub fn escape_html(s: &str) -> String {
-    s.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-        .replace('"', "&quot;")
 }
 
 // ── Tests ─────────────────────────────────────────────────────────────────────
@@ -468,27 +446,27 @@ mod tests {
                     id: "CS101".to_string(),
                     name: "Intro to CS".to_string(),
                     credits: 4.0,
-                    complexity: 3,
-                    delay: 1,
-                    blocking: 1,
+                    complexity: Some(3),
+                    delay: Some(1),
+                    blocking: Some(1),
                     on_critical_path: true,
                     term: 1,
-                    median_complexity: None,
-                    median_delay: None,
-                    median_blocking: None,
+                    overall_complexity: None,
+                    overall_delay: None,
+                    overall_blocking: None,
                 },
                 CourseNode {
                     id: "CS201".to_string(),
                     name: "Data Structures".to_string(),
                     credits: 4.0,
-                    complexity: 8,
-                    delay: 2,
-                    blocking: 0,
+                    complexity: Some(8),
+                    delay: Some(2),
+                    blocking: Some(0),
                     on_critical_path: true,
                     term: 2,
-                    median_complexity: None,
-                    median_delay: None,
-                    median_blocking: None,
+                    overall_complexity: None,
+                    overall_delay: None,
+                    overall_blocking: None,
                 },
             ],
             edges: vec![GraphEdge {
@@ -533,6 +511,48 @@ mod tests {
         assert!(html.contains("\"CS201\""));
     }
 
+    /// A quarter school's report said "Semester 1", which its other pages called a quarter.
+    #[test]
+    fn a_column_is_a_term_whatever_the_school_calls_it() {
+        let html = VanillaJsRenderer.render(&minimal_spec());
+        assert!(html.contains("<div class=\"term-header\">Term 2</div>"));
+        assert!(!html.contains("Semester"));
+    }
+
+    /// A stored run does not keep the metrics of a plan's courses. They were drawn as 0.
+    #[test]
+    fn a_course_without_metrics_has_no_badge() {
+        let mut spec = minimal_spec();
+        assert_eq!(
+            VanillaJsRenderer
+                .render(&spec)
+                .matches("class=\"complexity-badge")
+                .count(),
+            2
+        );
+        for node in &mut spec.nodes {
+            (node.complexity, node.delay, node.blocking) = (None, None, None);
+        }
+        let html = VanillaJsRenderer.render(&spec);
+        assert!(!html.contains("class=\"complexity-badge"));
+        assert!(
+            !html.contains("Low (1"),
+            "no key to colors that are not there"
+        );
+        assert!(html.contains("\"complexity\":null,\"delay\":null,\"blocking\":null"));
+    }
+
+    /// The page has the graph's own styles after its own, so only these can make it fit.
+    #[test]
+    fn the_graph_has_its_own_rules_for_paper() {
+        let html = VanillaJsRenderer.render(&minimal_spec());
+        let print = html
+            .split_once("@media print {")
+            .expect("rules for paper")
+            .1;
+        assert!(print.contains(".nu-graph .term-column { min-width: 0;"));
+    }
+
     #[test]
     fn test_render_contains_nu_graph_class() {
         let html = VanillaJsRenderer.render(&minimal_spec());
@@ -575,20 +595,12 @@ mod tests {
     }
 
     #[test]
-    fn test_complexity_classes() {
-        assert_eq!(complexity_class(0), "complexity-low");
-        assert_eq!(complexity_class(5), "complexity-low");
-        assert_eq!(complexity_class(6), "complexity-medium");
-        assert_eq!(complexity_class(15), "complexity-medium");
-        assert_eq!(complexity_class(16), "complexity-high");
-    }
-
-    #[test]
-    fn test_escape_html_special_chars() {
-        assert_eq!(escape_html("<script>"), "&lt;script&gt;");
-        assert_eq!(escape_html("a&b"), "a&amp;b");
-        assert_eq!(escape_html("\"quoted\""), "&quot;quoted&quot;");
-        assert_eq!(escape_html("plain"), "plain");
+    fn test_complexity_levels() {
+        assert_eq!(complexity_level(0), "low");
+        assert_eq!(complexity_level(5), "low");
+        assert_eq!(complexity_level(6), "medium");
+        assert_eq!(complexity_level(15), "medium");
+        assert_eq!(complexity_level(16), "high");
     }
 
     #[test]
@@ -644,25 +656,25 @@ mod tests {
     }
 
     #[test]
-    fn test_render_emits_null_for_missing_medians() {
-        // minimal_spec() builds nodes with all median_* = None
+    fn test_render_emits_null_for_what_is_not_known_over_all_plans() {
+        // minimal_spec() builds nodes of one plan alone
         let html = VanillaJsRenderer.render(&minimal_spec());
-        assert!(html.contains("\"medianComplexity\":null"));
-        assert!(html.contains("\"medianDelay\":null"));
-        assert!(html.contains("\"medianBlocking\":null"));
+        assert!(html.contains("\"overallComplexity\":null"));
+        assert!(html.contains("\"overallDelay\":null"));
+        assert!(html.contains("\"overallBlocking\":null"));
     }
 
     #[test]
-    fn test_render_emits_numbers_for_present_medians() {
+    fn test_render_emits_numbers_for_what_is() {
         let mut spec = minimal_spec();
-        spec.nodes[0].median_complexity = Some(5.5);
-        spec.nodes[0].median_delay = Some(2.0);
-        spec.nodes[0].median_blocking = Some(0.5);
+        let overall = |value, kind| Some(Overall { value, kind });
+        spec.nodes[0].overall_complexity = overall(5.5, "median");
+        spec.nodes[0].overall_delay = overall(2.0, "mean");
         let html = VanillaJsRenderer.render(&spec);
+        assert!(html.contains(r#""overallComplexity":{"value":5.5,"kind":"median"}"#));
         // serde_json serialises f32 with a fractional part, so 2.0 → "2.0".
-        assert!(html.contains("\"medianComplexity\":5.5"));
-        assert!(html.contains("\"medianDelay\":2.0"));
-        assert!(html.contains("\"medianBlocking\":0.5"));
+        assert!(html.contains(r#""overallDelay":{"value":2.0,"kind":"mean"}"#));
+        assert!(html.contains(r#""overallBlocking":null"#));
     }
 
     #[test]
@@ -741,14 +753,14 @@ mod tests {
                     id,
                     name: format!("Synthetic Course {i}"),
                     credits: 4.0,
-                    complexity: (i % 30) + 1,
-                    delay: (i % 8) + 1,
-                    blocking: i % 5,
+                    complexity: Some((i % 30) + 1),
+                    delay: Some((i % 8) + 1),
+                    blocking: Some(i % 5),
                     on_critical_path: i % 17 == 0,
                     term: term_idx + 1,
-                    median_complexity: None,
-                    median_delay: None,
-                    median_blocking: None,
+                    overall_complexity: None,
+                    overall_delay: None,
+                    overall_blocking: None,
                 });
             }
             terms.push(TermGroup {

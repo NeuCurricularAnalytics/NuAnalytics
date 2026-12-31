@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://github.com/Khoury-NeuCurricularAnalytics/NuAnalytics/degree.schema.json",
+  "$id": "https://github.com/NeuCurricularAnalytics/NuAnalytics/degree.schema.json",
   "title": "NuAnalytics Unified Degree Program",
   "description": "The unified degree JSON: degree metadata, a requirements map, and a courses map. Prerequisites use the symmetric tagged form (a course string, or {\"and\"|\"or\": [...]}). Optional model fields are permitted (additionalProperties is not restricted).",
   "type": "object",
@@ -63,7 +63,8 @@
       "properties": {
         "name": { "type": "string" },
         "degree_type": { "type": "string" },
-        "cip_code": { "type": ["string", "null"] },
+        "cip_code": { "type": ["string", "null"], "examples": ["11.0701"] },
+        "unitid": { "type": ["integer", "null"], "description": "The school's IPEDS code" },
         "system_type": { "type": "string", "examples": ["semester", "quarter"] },
         "id": { "type": ["string", "null"] },
         "institution": { "type": ["string", "null"] },
@@ -117,7 +118,7 @@
         "credits": { "type": ["integer", "null"] },
         "fills_to_total": {
           "type": "boolean",
-          "description": "True when these credits exist only to reach the degree's total_credits (free / unrestricted electives, \"additional coursework to reach 120\"). Sized per plan as min(credits, max(0, total_credits - everything else)) instead of always contributing its stated credits, so a heavier plan does not overshoot the total. Set by `degree convert`; omit or false for a block that must always be taken in full, such as a gen-ed distribution area."
+          "description": "True when these credits exist only to reach the degree's total_credits (free / unrestricted electives, \"additional coursework to reach 120\"). Sized per plan as min(credits, max(0, total_credits - everything else)) instead of always contributing its stated credits, so a heavier plan does not overshoot the total. Set by `degree convert`. Use false for an elective block that must always be taken in full; omit it elsewhere, such as on a gen-ed distribution area."
         },
         "from": { "anyOf": [{ "$ref": "#/$defs/fromClause" }, { "type": "null" }] },
         "options": { "type": ["array", "null"] },

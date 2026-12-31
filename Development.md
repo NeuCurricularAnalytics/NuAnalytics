@@ -5,9 +5,12 @@ is expected to follow.
 
 ## Setup
 
-You need a current stable Rust toolchain ([rustup](https://rustup.rs/)), Git, and
+You need [rustup](https://rustup.rs/), Git, and
 [pre-commit](https://pre-commit.com/) (a Python tool). Python 3 runs the MCP test script,
-and Node runs the optional MCP Inspector.
+and Node runs the optional MCP Inspector. `rust-toolchain.toml` names the Rust version, and
+rustup installs it on the first `cargo` command; CI uses the same one. To move to a newer
+Rust, raise it there and in `rust-version` in `Cargo.toml` together, and fix the lints that
+arrive with it.
 
 ```bash
 git clone https://github.com/NeuCurricularAnalytics/NuAnalytics.git
@@ -37,7 +40,7 @@ check.
 
 ### Features
 
-The default features are `log-info`, `log-debug`, `verbose`, `file-logging`, `database`
+The default features are `log-info`, `log-debug`, `file-logging`, `database`
 and `mcp`. `database` adds the Supabase client and the `db` commands; `mcp` adds the
 server. **CI tests three feature sets, and the middle one matters most:**
 
@@ -61,7 +64,7 @@ memory-limited cgroup (`systemd-run --user --scope -p MemoryMax=8G -- cargo buil
 - Unit tests sit in a `#[cfg(test)] mod tests` block in the file they test.
 - Integration tests are in `tests/rs/`, compiled as the one `integration` target through
   `tests/integration.rs`. `tests/config_tests.rs` is a separate target for configuration.
-- `tests/assets/degrees/` holds 13 real degrees that the integration tests compile in with
+- `tests/assets/degrees/` holds 21 real degrees that the integration tests compile in with
   `include_str!`, so a missing fixture is a build error. Its `Readme.md` says where each
   came from.
 
@@ -72,7 +75,8 @@ cargo test --lib                    # unit tests only
 cargo test --test integration       # the integration target only
 ```
 
-`tests/scripts/test_mcp_server.py` drives a running MCP server over stdio; see
+`tests/scripts/test_ipeds_download.py` tests `scripts/ipeds_download.py`, which gets the yearly
+IPEDS files, and `tests/scripts/test_mcp_server.py` drives a running MCP server over stdio; see
 [tests/scripts/README.md](tests/scripts/README.md) for its options. The
 [MCP Inspector](https://github.com/modelcontextprotocol/inspector) gives a web UI for
 calling tools by hand:
@@ -124,9 +128,10 @@ test builds above. `clippy.toml` requires a doc comment on every public item.
 
 A debug build keeps its sign-in session in `.debug/dauth.json` in the working directory;
 a release build keeps it in `$NU_ANALYTICS/auth.json`, where `$NU_ANALYTICS` is the
-configuration directory (`~/.config/nuanalytics` on Linux and macOS,
-`%APPDATA%\nuanalytics` on Windows). Global flags override configuration for one run
-without writing it:
+configuration directory: `~/.config/nuanalytics` on Linux,
+`~/Library/Application Support/nuanalytics` on macOS, `%APPDATA%\nuanalytics` on Windows.
+Global flags override configuration for one run without writing it. They go before the
+subcommand:
 
 ```bash
 cargo run -- --log-level debug degree validate samples/degrees/csu-cs-bscs-general.yaml

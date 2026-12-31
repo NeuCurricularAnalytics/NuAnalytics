@@ -1,604 +1,171 @@
-//! Plan validation for generated degree plans
-//!
-//! Validates that generated plans are complete and correct:
-//! - All prerequisites are included
-//! - Target credits are met
-//! - Required course categories have sufficient courses
-//! - No "Unknown" or improperly named courses
+//! A check of a finished plan: what should be in it and is not.
 
-use crate::core::degree::is_placeholder_course;
-use crate::core::models::course::Course;
-use crate::core::models::CourseGraph;
-use std::collections::{HashMap, HashSet};
-use std::fmt::Write;
+use std::collections::{BTreeMap, HashSet};
 
+use super::placeholder::is_placeholder_course;
+use super::plan_dag::equivalent_in_plan;
 use super::plan_variant::PlanVariant;
+use crate::core::models::course_graph::CourseNode;
+use crate::core::models::{CourseGraph, DegreeProgram};
+use crate::core::report::inputs::Equivalences;
 
-// ============================================================================
-// Validation Result Types
-// ============================================================================
+/// How far a plan's credits may be under the degree's, and twice that over: a course that does not
+/// fit exactly is no mistake.
+const CREDIT_TOLERANCE: f32 = 3.0;
 
-/// Result of validating a plan
+/// What a plan holds, and what is wrong with it.
 #[derive(Debug, Clone, Default)]
-pub struct PlanValidationResult {
-    /// Whether the plan is valid
-    pub is_valid: bool,
-
-    /// List of validation errors
-    pub errors: Vec<PlanValidationError>,
-
-    /// List of validation warnings
-    pub warnings: Vec<PlanValidationWarning>,
-
-    /// Validation statistics
-    pub stats: PlanValidationStats,
+pub struct PlanCheck {
+    /// Courses in the plan, placeholders included.
+    pub courses: usize,
+    /// The credits they carry.
+    pub credits: f32,
+    /// Placeholders among the courses.
+    pub placeholders: usize,
+    /// Each problem as a sentence. None for a sound plan.
+    pub problems: Vec<String>,
 }
 
-/// Statistics collected during plan validation
-#[derive(Debug, Clone, Default)]
-pub struct PlanValidationStats {
-    /// Total courses in plan
-    pub total_courses: usize,
-
-    /// Total credits in plan
-    pub total_credits: f32,
-
-    /// Courses with prerequisites
-    pub courses_with_prereqs: usize,
-
-    /// Missing prerequisites found
-    pub missing_prereqs: usize,
-
-    /// Placeholder/elective courses
-    pub placeholder_courses: usize,
-
-    /// Courses by category
-    pub courses_by_category: HashMap<String, usize>,
-
-    /// Credits by category
-    pub credits_by_category: HashMap<String, f32>,
-}
-
-/// Types of plan validation errors
-#[derive(Debug, Clone, PartialEq)]
-pub enum PlanValidationError {
-    /// Required prerequisite is missing from the plan
-    MissingPrerequisite {
-        /// Course that requires the prerequisite
-        course: String,
-        /// The missing prerequisite course
-        prerequisite: String,
-    },
-
-    /// Plan does not meet minimum credit requirement
-    InsufficientCredits {
-        /// Credits in the plan
-        actual: f32,
-        /// Required minimum credits
-        required: f32,
-    },
-
-    /// Required category has insufficient courses
-    InsufficientCategoryCourses {
-        /// Category name
-        category: String,
-        /// Actual course count
-        actual: usize,
-        /// Required minimum count
-        required: usize,
-    },
-
-    /// Course referenced but not defined in catalog
-    UndefinedCourse {
-        /// The undefined course key
-        course: String,
-    },
-}
-
-/// Types of plan validation warnings
-#[derive(Debug, Clone, PartialEq)]
-pub enum PlanValidationWarning {
-    /// Course has "Unknown" or generic name (placeholder)
-    UnnamedCourse {
-        /// The course key
-        course: String,
-    },
-
-    /// Course appears to be a placeholder (generated elective)
-    PlaceholderCourse {
-        /// The course key
-        course: String,
-    },
-
-    /// Plan exceeds expected credit count significantly
-    ExcessCredits {
-        /// Credits in the plan
-        actual: f32,
-        /// Expected maximum credits
-        expected: f32,
-    },
-
-    /// Optional prerequisite not included (one of multiple options)
-    OptionalPrerequisiteNotIncluded {
-        /// Course that has the optional prerequisite
-        course: String,
-        /// The options available (only one needed)
-        options: Vec<String>,
-    },
-}
-
-impl PlanValidationResult {
-    /// Create a new validation result
-    #[must_use]
-    pub fn new() -> Self {
-        Self {
-            is_valid: true,
-            errors: Vec::new(),
-            warnings: Vec::new(),
-            stats: PlanValidationStats::default(),
-        }
-    }
-
-    /// Add an error to the result
-    pub fn add_error(&mut self, error: PlanValidationError) {
-        self.is_valid = false;
-        self.errors.push(error);
-    }
-
-    /// Add a warning to the result
-    pub fn add_warning(&mut self, warning: PlanValidationWarning) {
-        self.warnings.push(warning);
-    }
-
-    /// Format the validation result as a human-readable string
-    #[must_use]
-    pub fn format_report(&self) -> String {
-        let mut report = String::new();
-
-        if self.is_valid {
-            let _ = writeln!(report, "✓ Plan is valid");
-        } else {
-            let _ = writeln!(report, "✗ Plan has validation errors");
-        }
-
-        // Statistics
-        let _ = writeln!(report, "\nPlan Statistics:");
-        let _ = writeln!(report, "  Total courses: {}", self.stats.total_courses);
-        let _ = writeln!(report, "  Total credits: {:.1}", self.stats.total_credits);
-        let _ = writeln!(
-            report,
-            "  Courses with prerequisites: {}",
-            self.stats.courses_with_prereqs
-        );
-        let _ = writeln!(
-            report,
-            "  Placeholder courses: {}",
-            self.stats.placeholder_courses
-        );
-
-        if !self.stats.courses_by_category.is_empty() {
-            let _ = writeln!(report, "  Courses by category:");
-            let mut categories: Vec<_> = self.stats.courses_by_category.iter().collect();
-            categories.sort_by_key(|(k, _)| *k);
-            for (cat, count) in categories {
-                let credits = self.stats.credits_by_category.get(cat).unwrap_or(&0.0);
-                let _ = writeln!(report, "    {cat}: {count} courses ({credits:.1} credits)");
-            }
-        }
-
-        // Errors
-        if !self.errors.is_empty() {
-            let _ = writeln!(report, "\nErrors ({}):", self.errors.len());
-            for (i, error) in self.errors.iter().enumerate() {
-                let _ = writeln!(report, "  {}. {}", i + 1, format_error(error));
-            }
-        }
-
-        // Warnings
-        if !self.warnings.is_empty() {
-            let _ = writeln!(report, "\nWarnings ({}):", self.warnings.len());
-
-            // Group warnings by type
-            let mut unnamed = Vec::new();
-            let mut placeholder = Vec::new();
-            let mut excess = Vec::new();
-            let mut optional_prereq = Vec::new();
-
-            for warning in &self.warnings {
-                match warning {
-                    PlanValidationWarning::UnnamedCourse { .. } => unnamed.push(warning),
-                    PlanValidationWarning::PlaceholderCourse { .. } => placeholder.push(warning),
-                    PlanValidationWarning::ExcessCredits { .. } => excess.push(warning),
-                    PlanValidationWarning::OptionalPrerequisiteNotIncluded { .. } => {
-                        optional_prereq.push(warning);
-                    }
-                }
-            }
-
-            let mut print_group = |title: &str, warnings: &[&PlanValidationWarning]| {
-                if !warnings.is_empty() {
-                    let _ = writeln!(report, "\n  {title} ({}):", warnings.len());
-                    for warning in warnings {
-                        let _ = writeln!(report, "    - {}", format_warning(warning));
-                    }
-                }
-            };
-
-            print_group("Unnamed Courses", &unnamed);
-            print_group("Placeholder Courses", &placeholder);
-            print_group("Optional Prerequisites", &optional_prereq);
-            print_group("Credit Warnings", &excess);
-        }
-
-        report
-    }
-}
-
-// ============================================================================
-// Plan Validator
-// ============================================================================
-
-/// Configuration for plan validation
-#[derive(Debug, Clone)]
-pub struct PlanValidatorConfig {
-    /// Target total credits (if specified)
-    pub target_credits: Option<f32>,
-
-    /// Tolerance for credit matching (e.g., 3.0 means +/- 3 credits)
-    pub credit_tolerance: f32,
-
-    /// Whether to check prerequisites strictly
-    pub strict_prerequisites: bool,
-
-    /// Expected courses per category (category name -> min count)
-    pub category_requirements: HashMap<String, usize>,
-}
-
-impl Default for PlanValidatorConfig {
-    fn default() -> Self {
-        Self {
-            target_credits: None,
-            credit_tolerance: 3.0,
-            strict_prerequisites: true,
-            category_requirements: HashMap::new(),
-        }
-    }
-}
-
-/// Validates generated degree plans
-pub struct PlanValidator<'a> {
-    /// Course catalog for lookups
-    courses: &'a HashMap<String, Course>,
-
-    /// Course graph for prerequisite checking
-    graph: &'a CourseGraph,
-
-    /// Validation configuration
-    config: PlanValidatorConfig,
-}
-
-impl<'a> PlanValidator<'a> {
-    /// Create a new plan validator
-    #[must_use]
-    pub const fn new(
-        courses: &'a HashMap<String, Course>,
-        graph: &'a CourseGraph,
-        config: PlanValidatorConfig,
-    ) -> Self {
-        Self {
-            courses,
-            graph,
-            config,
-        }
-    }
-
-    /// Validate a plan variant
-    ///
-    /// Checks for:
-    /// - Missing prerequisites
-    /// - Credit requirements
-    /// - Category course counts
-    /// - Undefined/placeholder courses
-    #[must_use]
-    pub fn validate(&self, plan: &PlanVariant) -> PlanValidationResult {
-        let mut result = PlanValidationResult::new();
-        let plan_courses: HashSet<&str> = plan.courses.iter().map(String::as_str).collect();
-
-        // Collect statistics
-        self.collect_statistics(plan, &mut result.stats);
-
-        // Check for undefined/placeholder courses
-        self.check_course_definitions(plan, &mut result);
-
-        // Check prerequisites
-        self.check_prerequisites(plan, &plan_courses, &mut result);
-
-        // Check credit requirements
-        self.check_credits(plan, &mut result);
-
-        // Check category requirements
-        self.check_category_requirements(plan, &mut result);
-
-        result
-    }
-
-    /// Collect validation statistics
-    fn collect_statistics(&self, plan: &PlanVariant, stats: &mut PlanValidationStats) {
-        stats.total_courses = plan.courses.len();
-        stats.total_credits = plan.total_credits;
-
-        // A course can be listed under more than one requirement; it counts toward the
-        // first one found, so the search runs in key order rather than hash order.
-        let mut choices: Vec<_> = plan.requirement_choices.iter().collect();
-        choices.sort_unstable_by(|a, b| a.0.cmp(b.0));
-
-        for course_key in &plan.courses {
-            // Check if course has prerequisites
-            if let Some(node) = self.graph.get(course_key) {
-                if !node.prerequisite_paths.is_empty() || !node.prerequisites.is_empty() {
-                    stats.courses_with_prereqs += 1;
-                }
-            }
-
-            // Check if placeholder
-            if is_placeholder_course(course_key) {
-                stats.placeholder_courses += 1;
-            }
-
-            // Get credits for categorization
-            let credits = self.courses.get(course_key).map_or(3.0, |c| c.credit_hours);
-
-            // Categorize by requirement choice
-            for &(category, courses) in &choices {
-                if courses.contains(course_key) {
-                    *stats
-                        .courses_by_category
-                        .entry(category.clone())
-                        .or_insert(0) += 1;
-                    *stats
-                        .credits_by_category
-                        .entry(category.clone())
-                        .or_insert(0.0) += credits;
-                    break;
-                }
-            }
-        }
-    }
-
-    /// Check that all courses are defined or properly named
-    fn check_course_definitions(&self, plan: &PlanVariant, result: &mut PlanValidationResult) {
-        for course_key in &plan.courses {
-            // Check if course exists in catalog
-            if let Some(course) = self.courses.get(course_key) {
-                // Check for "Unknown" name
-                if course.name == "Unknown" || course.name.is_empty() {
-                    result.add_warning(PlanValidationWarning::UnnamedCourse {
-                        course: course_key.clone(),
-                    });
-                }
-            } else if is_placeholder_course(course_key) {
-                // Expected placeholder - just warn
-                result.add_warning(PlanValidationWarning::PlaceholderCourse {
-                    course: course_key.clone(),
-                });
+/// Check that a plan of `program` has only courses the document defines, what each of them needs,
+/// and about the credits the degree asks for.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // Credits are small integers
+pub fn check_plan(
+    plan: &PlanVariant,
+    program: &DegreeProgram,
+    graph: &CourseGraph,
+    equivalences: &Equivalences,
+) -> PlanCheck {
+    let in_plan: HashSet<&str> = plan.courses.iter().map(String::as_str).collect();
+    let mut check = PlanCheck {
+        courses: plan.courses.len(),
+        credits: plan.total_credits,
+        ..PlanCheck::default()
+    };
+    for course in &plan.courses {
+        if !program.courses.contains_key(course) {
+            if is_placeholder_course(course) {
+                check.placeholders += 1;
             } else {
-                // Unexpected undefined course
-                result.add_error(PlanValidationError::UndefinedCourse {
-                    course: course_key.clone(),
-                });
+                let problem = format!("{course} is not defined under courses");
+                check.problems.push(problem);
             }
         }
+        let has = |needed: &str| {
+            in_plan.contains(needed)
+                || equivalent_in_plan(needed, course, equivalences, &in_plan).is_some()
+        };
+        let lacks = graph.get(course).map_or_default(|node| lacking(node, &has));
+        check
+            .problems
+            .extend(lacks.iter().map(|need| format!("{course} needs {need}")));
     }
-
-    /// Check that all prerequisites are included in the plan
-    fn check_prerequisites(
-        &self,
-        plan: &PlanVariant,
-        plan_courses: &HashSet<&str>,
-        result: &mut PlanValidationResult,
-    ) {
-        for course_key in &plan.courses {
-            // Skip placeholder courses - they don't have prerequisites
-            if is_placeholder_course(course_key) {
-                continue;
-            }
-
-            // Get prerequisite information from graph
-            if let Some(node) = self.graph.get(course_key) {
-                // Check required prerequisites (from edges marked as required)
-                for prereq in node.required_prerequisites() {
-                    if !plan_courses.contains(prereq) {
-                        if self.config.strict_prerequisites {
-                            result.add_error(PlanValidationError::MissingPrerequisite {
-                                course: course_key.clone(),
-                                prerequisite: prereq.to_string(),
-                            });
-                        }
-                        result.stats.missing_prereqs += 1;
-                    }
-                }
-
-                // Check if at least one option is satisfied for OR prerequisites
-                if !node.prerequisite_paths.is_empty() {
-                    let any_path_satisfied = node.prerequisite_paths.iter().any(|path| {
-                        path.iter()
-                            .all(|prereq| plan_courses.contains(prereq.as_str()))
-                    });
-
-                    if !any_path_satisfied && !node.prerequisite_paths[0].is_empty() {
-                        // Check if this is an OR choice where none are included
-                        let all_options: Vec<String> = node
-                            .prerequisite_paths
-                            .iter()
-                            .flat_map(|path| path.iter().cloned())
-                            .collect();
-
-                        if all_options.len() > 1 {
-                            result.add_warning(
-                                PlanValidationWarning::OptionalPrerequisiteNotIncluded {
-                                    course: course_key.clone(),
-                                    options: all_options,
-                                },
-                            );
-                        }
-                    }
-                }
-            }
+    if let Some(stated) = program.degree.total_credits.map(|credits| credits as f32) {
+        let over = plan.total_credits - stated;
+        if over < -CREDIT_TOLERANCE || over > 2.0 * CREDIT_TOLERANCE {
+            let problem = format!(
+                "{} credits where the degree asks for {stated}",
+                plan.total_credits
+            );
+            check.problems.push(problem);
         }
     }
-
-    /// Check that credit requirements are met
-    fn check_credits(&self, plan: &PlanVariant, result: &mut PlanValidationResult) {
-        if let Some(target) = self.config.target_credits {
-            if plan.total_credits < target - self.config.credit_tolerance {
-                result.add_error(PlanValidationError::InsufficientCredits {
-                    actual: plan.total_credits,
-                    required: target,
-                });
-            } else if plan.total_credits > self.config.credit_tolerance.mul_add(2.0, target) {
-                result.add_warning(PlanValidationWarning::ExcessCredits {
-                    actual: plan.total_credits,
-                    expected: target,
-                });
-            }
-        }
-    }
-
-    /// Check that category requirements are met
-    fn check_category_requirements(&self, plan: &PlanVariant, result: &mut PlanValidationResult) {
-        for (category, required_count) in &self.config.category_requirements {
-            let actual_count = plan.requirement_choices.get(category).map_or(0, Vec::len);
-
-            if actual_count < *required_count {
-                result.add_error(PlanValidationError::InsufficientCategoryCourses {
-                    category: category.clone(),
-                    actual: actual_count,
-                    required: *required_count,
-                });
-            }
-        }
-    }
+    check
 }
 
-// ============================================================================
-// Helper Functions
-// ============================================================================
+/// The prerequisites of a course that a plan does not meet: each one it requires, and each choice
+/// of which the plan `has` no whole alternative.
+fn lacking(node: &CourseNode, has: &impl Fn(&str) -> bool) -> Vec<String> {
+    let required = node.required_prerequisites().into_iter();
+    let mut lacks: Vec<String> = required.filter(|c| !has(c)).map(str::to_string).collect();
 
-/// Check if a course key appears to be a placeholder/generated course
-/// Format a validation error as a string
-fn format_error(error: &PlanValidationError) -> String {
-    match error {
-        PlanValidationError::MissingPrerequisite {
-            course,
-            prerequisite,
-        } => {
-            format!("Course '{course}' missing prerequisite '{prerequisite}'")
-        }
-        PlanValidationError::InsufficientCredits { actual, required } => {
-            format!("Plan has {actual:.1} credits, needs {required:.1}")
-        }
-        PlanValidationError::InsufficientCategoryCourses {
-            category,
-            actual,
-            required,
-        } => {
-            format!("Category '{category}' has {actual} courses, needs {required}")
-        }
-        PlanValidationError::UndefinedCourse { course } => {
-            format!("Course '{course}' is not defined in the catalog")
+    let mut choices: BTreeMap<usize, Vec<Vec<&str>>> = BTreeMap::new();
+    for edge in &node.prerequisites {
+        if let Some(group) = edge.or_group {
+            let alternatives = choices.entry(group).or_default();
+            alternatives.push(vec![edge.prerequisite.as_str()]);
         }
     }
-}
-
-/// Format a validation warning as a string
-fn format_warning(warning: &PlanValidationWarning) -> String {
-    match warning {
-        PlanValidationWarning::UnnamedCourse { course } => {
-            format!("Course '{course}' has no name or is named 'Unknown'")
-        }
-        PlanValidationWarning::PlaceholderCourse { course } => {
-            format!("'{course}' is a placeholder course")
-        }
-        PlanValidationWarning::ExcessCredits { actual, expected } => {
-            format!("Plan has {actual:.1} credits, expected ~{expected:.1}")
-        }
-        PlanValidationWarning::OptionalPrerequisiteNotIncluded { course, options } => {
-            format!(
-                "'{course}' needs one of [{}] but none included",
-                options.join(", ")
-            )
+    for (group, branches) in &node.or_branches {
+        let branches = branches
+            .iter()
+            .map(|b| b.iter().map(String::as_str).collect());
+        choices.insert(*group, branches.collect());
+    }
+    for alternatives in choices.values() {
+        if !alternatives
+            .iter()
+            .any(|courses| courses.iter().all(|c| has(c)))
+        {
+            let named: Vec<String> = alternatives.iter().map(|c| c.join(" & ")).collect();
+            lacks.push(format!("one of {}", named.join(", ")));
         }
     }
+    lacks
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::report::inputs::build_equivalence_map;
+    use std::collections::HashMap;
 
-    #[test]
-    fn test_is_placeholder_course() {
-        assert!(is_placeholder_course("ELEC001"));
-        assert!(is_placeholder_course("ELEC01S"));
-        assert!(is_placeholder_course("FE01"));
-        assert!(is_placeholder_course("AC02"));
-        assert!(is_placeholder_course("WC01S"));
-
-        assert!(!is_placeholder_course("CS3000"));
-        assert!(!is_placeholder_course("MATH1341"));
-        assert!(!is_placeholder_course("ENGW1111"));
+    /// The problems of a plan with `courses`, in a degree of 12 credits.
+    fn problems(courses: &[&str]) -> (PlanCheck, Vec<String>) {
+        let yaml = r#"
+degree: {id: t, institution: T, program: T, total_credits: 12, gpa_minimum: 2.0}
+requirements:
+  core: {name: Core, type: all, category: major, courses: [CS200, "{MATH1, MATH2}"]}
+courses:
+  CS100: {title: A, prefix: CS, number: "100", credits: 3}
+  CS200: {title: B, prefix: CS, number: "200", credits: 3, prerequisites_raw: "CS100 & MATH1"}
+  CS300: {title: C, prefix: CS, number: "300", credits: 3, prerequisites_raw: "(CS100 & CS200) | STAT1"}
+  MATH1: {title: D, prefix: MATH, number: "1", credits: 3}
+  MATH2: {title: E, prefix: MATH, number: "2", credits: 3}
+  STAT1: {title: F, prefix: STAT, number: "1", credits: 3}
+"#;
+        let (program, _) = crate::core::degree::parse_degree_auto(yaml).expect("parses");
+        let graph = CourseGraph::from_degree_program(&program).graph;
+        let equivalences = build_equivalence_map(&program.requirements);
+        let choices = courses.iter().map(|course| (*course).to_string()).collect();
+        let credits = program.courses.iter();
+        let credits = credits.map(|(key, course)| (key.clone(), course.credit_hours));
+        let plan = PlanVariant::new(
+            HashMap::from([("all".to_string(), choices)]),
+            &credits.collect(),
+        );
+        let check = check_plan(&plan, &program, &graph, &equivalences);
+        let problems = check.problems.clone();
+        (check, problems)
     }
 
     #[test]
-    fn test_validation_result_format() {
-        let mut result = PlanValidationResult::new();
-        result.stats.total_courses = 40;
-        result.stats.total_credits = 120.0;
-        result.add_warning(PlanValidationWarning::PlaceholderCourse {
-            course: "ELEC001".to_string(),
-        });
+    fn a_sound_plan_has_no_problems() {
+        let (check, found) = problems(&["CS100", "CS200", "MATH1", "FE01"]);
+        assert!(found.is_empty(), "{found:?}");
+        assert_eq!((check.courses, check.placeholders), (4, 1));
+        assert!((check.credits - 12.0).abs() < f32::EPSILON);
 
-        let report = result.format_report();
-        assert!(report.contains("Plan is valid"));
-        assert!(report.contains("40"));
-        assert!(report.contains("120.0"));
+        let (_, found) = problems(&["CS100", "CS200", "MATH2", "FE01"]);
+        assert!(found.is_empty(), "MATH2 stands in for MATH1: {found:?}");
     }
 
     #[test]
-    fn test_validation_with_errors() {
-        let mut result = PlanValidationResult::new();
-        result.add_error(PlanValidationError::MissingPrerequisite {
-            course: "CS3500".to_string(),
-            prerequisite: "CS2500".to_string(),
-        });
-
-        assert!(!result.is_valid);
-        let report = result.format_report();
-        assert!(report.contains("validation errors"));
-        assert!(report.contains("CS3500"));
-        assert!(report.contains("CS2500"));
-    }
-
-    /// A course listed under two requirements counts toward the first in key order. Each
-    /// `HashMap` hashes with its own seed, so a hash-order search would split these runs.
-    #[test]
-    fn test_collect_statistics_credits_a_shared_course_to_the_same_requirement() {
-        let courses = HashMap::new();
-        let graph = CourseGraph::default();
-        let validator = PlanValidator::new(&courses, &graph, PlanValidatorConfig::default());
-        let credits = HashMap::new();
-        for _ in 0..32 {
-            let choices = HashMap::from([
-                ("b_second".to_string(), vec!["CS100".to_string()]),
-                ("a_first".to_string(), vec!["CS100".to_string()]),
-                ("c_third".to_string(), vec!["CS100".to_string()]),
-            ]);
-            let stats = validator
-                .validate(&PlanVariant::new(choices, &credits))
-                .stats;
-            assert_eq!(
-                stats.courses_by_category,
-                HashMap::from([("a_first".to_string(), 1)])
-            );
+    fn what_a_course_needs_is_named() {
+        for (courses, expected) in [
+            (["CS200", "MATH1", "FE01", "FE02"], "CS200 needs CS100"),
+            (
+                ["CS300", "CS100", "FE01", "FE02"],
+                "CS300 needs one of CS100 & CS200, STAT1",
+            ),
+            (
+                ["CS100", "BIO500", "FE01", "FE02"],
+                "BIO500 is not defined under courses",
+            ),
+        ] {
+            assert_eq!(problems(&courses).1, [expected]);
         }
+        let (_, found) = problems(&["CS100"]);
+        assert_eq!(found, ["3 credits where the degree asks for 12"]);
     }
 }

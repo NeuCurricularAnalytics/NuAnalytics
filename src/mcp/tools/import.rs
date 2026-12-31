@@ -16,9 +16,8 @@
 use std::sync::Arc;
 
 use crate::core::database::import::{execute_import, ImportOptions, ImportOutcome, ImportResult};
-use crate::core::database::DbClient;
-use crate::core::json::error_json;
-use crate::mcp::tools::shared::bad_arguments;
+use crate::core::database::{DatabaseError, DbClient};
+use crate::mcp::tools::shared::{bad_arguments, shorten_quotes};
 use rmcp::schemars;
 use serde::Deserialize;
 
@@ -43,7 +42,7 @@ pub struct ImportDegreeRequest {
     /// Filesystem path to a report JSON file the server will read. Mutually
     /// exclusive with `json_content`; exactly one is required.
     #[schemars(
-        description = "Path to a report JSON file on the MCP server's filesystem. Mutually exclusive with json_content; provide exactly one."
+        description = "Path to a report .json file on the MCP server's filesystem. Mutually exclusive with json_content; provide exactly one."
     )]
     pub json_path: Option<String>,
 
@@ -123,8 +122,8 @@ pub struct ImportDegreeRequest {
 ///
 /// Resolves the report text from `json_content` / `json_path` (exactly one
 /// required), builds [`ImportOptions`], runs the import core, and maps the
-/// [`ImportOutcome`] to a structured JSON string. Transport/parse failures
-/// surface via [`error_json`].
+/// [`ImportOutcome`] to a structured JSON string. A failure names its kind
+/// ([`DatabaseError::to_json`]), as every other database tool's does.
 pub async fn execute_json(client: &Arc<DbClient>, req: ImportDegreeRequest) -> String {
     let text = match resolve_report_text(req.json_content, req.json_path) {
         Ok(t) => t,
@@ -156,8 +155,18 @@ pub async fn execute_json(client: &Arc<DbClient>, req: ImportDegreeRequest) -> S
 
     match execute_import(client, &text, &opts).await {
         Ok(outcome) => outcome_to_json(&outcome).to_string(),
-        Err(e) => error_json(e),
+        Err(e) => failure_json(e, client.endpoint()),
     }
+}
+
+/// An import that failed, under its own kind (`unreachable`, `parse_failed`, …).
+fn failure_json(error: DatabaseError, endpoint: &str) -> String {
+    let error = match error {
+        // The parser quotes the report it could not read.
+        DatabaseError::ParseError(message) => DatabaseError::ParseError(shorten_quotes(&message)),
+        other => other,
+    };
+    error.to_json("importing the degree", endpoint)
 }
 
 /// Resolve the report text from exactly one of `json_content` / `json_path`.
@@ -169,10 +178,10 @@ fn resolve_report_text(
     json_path: Option<String>,
 ) -> Result<String, String> {
     match (json_content, json_path) {
-        (Some(_), Some(_)) => Err(error_json(
+        (Some(_), Some(_)) => Err(bad_arguments(
             "Provide exactly one of: json_content or json_path (not both)",
         )),
-        (None, None) => Err(error_json(
+        (None, None) => Err(bad_arguments(
             "Must provide exactly one of: json_content or json_path",
         )),
         (Some(c), None) => Ok(c),
@@ -188,7 +197,7 @@ fn resolve_report_text(
 /// their extra payload (`reason` / `institution_candidates` / `errors`).
 fn outcome_to_json(outcome: &ImportOutcome) -> serde_json::Value {
     let mut value = serde_json::json!({
-        "result": result_tag(&outcome.result),
+        "result": outcome.result.tag(),
         "program_key": outcome.program_key,
         "resolved_unitid": outcome.resolved_unitid,
         "institution_ref": outcome.institution_ref,
@@ -229,18 +238,6 @@ fn outcome_to_json(outcome: &ImportOutcome) -> serde_json::Value {
     }
 
     value
-}
-
-/// Stable lowercase tag for an [`ImportResult`] variant.
-const fn result_tag(result: &ImportResult) -> &'static str {
-    match result {
-        ImportResult::Created => "created",
-        ImportResult::Updated => "updated",
-        ImportResult::Skipped => "skipped",
-        ImportResult::NeedsConfirmation(_) => "needs_confirmation",
-        ImportResult::InstitutionAmbiguous(_) => "institution_ambiguous",
-        ImportResult::Rejected(_) => "rejected",
-    }
 }
 
 #[cfg(test)]
@@ -447,5 +444,33 @@ mod tests {
         assert!(value.get("reason").is_none());
         assert!(value.get("institution_candidates").is_none());
         assert!(value.get("errors").is_none());
+    }
+
+    #[test]
+    fn a_failed_import_keeps_its_kind_and_a_bad_source_its_code() {
+        let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let failure = |error| json(&failure_json(error, "https://db.example.org"));
+        let down = failure(DatabaseError::ConnectionError("refused".into()));
+        assert_eq!(down["kind"], "unreachable");
+        assert!(down["next_steps"].to_string().contains("db.example.org"));
+        // The report's own text is not repeated whole.
+        let long = "x".repeat(500);
+        let unparsed = failure(DatabaseError::ParseError(format!(
+            "failed to parse degree: string \"{long}\", expected a map"
+        )));
+        assert_eq!(unparsed["kind"], "parse_failed");
+        let error = unparsed["error"].as_str().unwrap();
+        assert!(
+            !error.contains(&long) && error.ends_with("expected a map"),
+            "{error}"
+        );
+
+        for (content, path) in [
+            (None, None),
+            (Some("{}".to_string()), Some("x.json".to_string())),
+        ] {
+            let refused = json(&resolve_report_text(content, path).unwrap_err());
+            assert_eq!(refused["code"], "bad_arguments", "{refused}");
+        }
     }
 }

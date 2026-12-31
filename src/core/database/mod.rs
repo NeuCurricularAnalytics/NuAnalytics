@@ -27,10 +27,10 @@ pub mod cips;
 pub mod client;
 pub mod doctor;
 pub mod error;
-#[cfg(feature = "database")]
 pub mod filters;
 pub mod import;
 pub mod ipeds;
+pub mod management;
 pub mod models;
 pub mod prune;
 #[cfg(test)]
@@ -60,6 +60,12 @@ pub mod functions {
 pub mod codes {
     /// `PostgREST`: no function with this name and these arguments in its schema cache.
     pub const FUNCTION_NOT_FOUND: &str = "PGRST202";
+    /// `PostgREST`: no table with this name in its schema cache (version 13 and later;
+    /// earlier versions report [`UNDEFINED_TABLE`]).
+    pub const TABLE_NOT_FOUND: &str = "PGRST205";
+    /// `insufficient_privilege` — the role was not granted the table or function, or a
+    /// policy refused the row.
+    pub const INSUFFICIENT_PRIVILEGE: &str = "42501";
     /// A write inside a read-only transaction.
     pub const READ_ONLY_TRANSACTION: &str = "25006";
     /// Cancelled — `statement_timeout` expired.
@@ -118,6 +124,24 @@ pub mod program_kinds {
     /// The kinds IPEDS counts under the major they belong to, not as awards of their own.
     pub const COUNTED_UNDER_PARENT: &[&str] = &[CONCENTRATION, TRACK, SPECIALIZATION, EMPHASIS];
 
+    /// A kind with its article: "a track", "an emphasis".
+    #[must_use]
+    pub fn with_article(kind: &str) -> String {
+        let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
+            "an"
+        } else {
+            "a"
+        };
+        format!("{article} {kind}")
+    }
+
+    /// Whether a degree type names a second major, which IPEDS counts apart from the first.
+    #[must_use]
+    pub fn is_second_major(degree_type: Option<&str>) -> bool {
+        let named = |t: &str| t.contains("additional major") || t.contains("second major");
+        degree_type.is_some_and(|t| named(&t.to_lowercase()))
+    }
+
     /// Whether a degree type names a minor, which IPEDS has no line for.
     #[must_use]
     pub fn is_minor(degree_type: Option<&str>) -> bool {
@@ -134,7 +158,7 @@ pub mod tables {
     /// IPEDS degree completions — every row of the `C_A` file: all CIP codes, both major
     /// numbers, ~313,000 rows per survey year. Not filtered.
     pub const COMPLETIONS: &str = "completions";
-    /// Stored degree program YAML definitions
+    /// Not used: stored programs are in [`PROGRAMS`]. Kept because the schema still makes it.
     pub const DEGREES: &str = "degrees";
     /// Pre-aggregated completion totals per institution/award-level/year (denomination cache)
     pub const INSTITUTION_COMPLETION_TOTALS: &str = "institution_completion_totals";
@@ -213,7 +237,4 @@ pub use auth::{
 pub use client::DbClient;
 pub use error::{BackendError, DatabaseError, DatabaseResult};
 pub use filters::QueryFilters;
-pub use models::{
-    CipCode, Completion, DemographicRepresentation, Institution, InstitutionCompletionTotal,
-    StoredDegree,
-};
+pub use models::{Completion, DemographicRepresentation, Institution, InstitutionCompletionTotal};

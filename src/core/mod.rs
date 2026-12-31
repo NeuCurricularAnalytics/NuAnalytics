@@ -12,6 +12,9 @@ pub mod prerequisite_parser;
 pub mod report;
 pub mod statistics;
 
+/// Text and paths that someone else may have written.
+pub mod untrusted;
+
 // Re-export degree module types for convenience
 pub use degree::{
     load_degree_from_yaml, parse_degree_yaml, save_degree_to_yaml, serialize_degree_yaml,
@@ -20,7 +23,7 @@ pub use degree::{
 };
 
 // Re-export statistics types for convenience
-pub use statistics::{CalculationStrategy, DescriptiveStats, MeanStrategy, MedianStrategy};
+pub use statistics::DescriptiveStats;
 
 // Database integration (feature-gated)
 #[cfg(feature = "database")]
@@ -35,5 +38,3 @@ pub mod query;
 pub const fn get_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
-
-// The `logger` module moved to standalone crate; use `logger` directly.

@@ -13,7 +13,6 @@ use nu_analytics::core::metrics_export::{export_metrics_csv, CurriculumSummary};
 use nu_analytics::core::models::CourseGraph;
 use nu_analytics::core::planner::parse_curriculum_csv;
 use nu_analytics::core::report::term_scheduler::{SchedulerConfig, TermScheduler};
-use nu_analytics::core::statistics::DescriptiveStats;
 use std::collections::HashMap;
 use tempfile::TempDir;
 
@@ -255,29 +254,24 @@ fn test_term_scheduler_prerequisite_order() {
     let course_keys: Vec<_> = school.plans[0].courses.clone();
     let plan = scheduler.schedule(&course_keys);
 
-    // Build course-to-term mapping
-    let mut course_term: HashMap<String, usize> = HashMap::new();
-    for (term_idx, term) in plan.terms.iter().enumerate() {
-        for course in &term.courses {
-            course_term.insert(course.clone(), term_idx);
-        }
-    }
+    let course_term: HashMap<&String, usize> = plan
+        .terms
+        .iter()
+        .flat_map(|term| term.courses.iter().map(|course| (course, term.number)))
+        .collect();
 
-    // Verify prerequisites come in earlier or same term
-    for course_key in &course_keys {
-        if let Some(&course_term_idx) = course_term.get(course_key) {
-            if let Some(prereqs) = dag.get_prerequisites(course_key) {
-                for prereq in prereqs {
-                    if let Some(&prereq_term_idx) = course_term.get(prereq) {
-                        assert!(
-                            prereq_term_idx <= course_term_idx,
-                            "Prerequisite {prereq} (term {prereq_term_idx}) should come before or with {course_key} (term {course_term_idx})"
-                        );
-                    }
-                }
-            }
+    let mut checked = 0;
+    for course in &course_keys {
+        for prereq in dag.get_prerequisites(course).into_iter().flatten() {
+            let (before, term) = (course_term[prereq], course_term[course]);
+            assert!(
+                before < term,
+                "{prereq} (term {before}) comes before {course} (term {term})"
+            );
+            checked += 1;
         }
     }
+    assert!(checked > 10, "only {checked} prerequisites");
 }
 
 /// Test that all courses are scheduled
@@ -309,54 +303,6 @@ fn test_term_scheduler_completeness() {
 }
 
 // ============================================================================
-// Statistics Tests
-// ============================================================================
-
-/// Test descriptive statistics on computed metrics
-#[test]
-fn test_statistics_on_plan_metrics() {
-    let school = parse_curriculum_csv("samples/plans/Colostate_CSDegree.csv")
-        .expect("Failed to parse curriculum CSV");
-
-    let dag = school.build_dag();
-    let metrics = compute_all_metrics(&dag).expect("Should compute metrics");
-
-    // Collect complexity values
-    let complexities: Vec<f64> = metrics.values().map(|m| m.complexity as f64).collect();
-
-    let stats = DescriptiveStats::from_values(&complexities);
-
-    assert!(stats.count > 0, "Should have counted values");
-    assert!(
-        stats.min >= 0.0,
-        "Minimum complexity should be non-negative"
-    );
-    assert!(stats.max >= stats.min, "Max should be >= min");
-    assert!(
-        stats.median >= stats.min && stats.median <= stats.max,
-        "Median should be within range"
-    );
-}
-
-/// Test that statistics handle edge cases
-#[test]
-fn test_statistics_edge_cases() {
-    // Empty data
-    let empty_stats = DescriptiveStats::from_values(&[]);
-    assert_eq!(empty_stats.count, 0);
-
-    // Single value
-    let single_stats = DescriptiveStats::from_values(&[42.0]);
-    assert_eq!(single_stats.count, 1);
-    assert!((single_stats.median - 42.0).abs() < f64::EPSILON);
-
-    // Two values
-    let two_stats = DescriptiveStats::from_values(&[10.0, 20.0]);
-    assert_eq!(two_stats.count, 2);
-    assert!((two_stats.median - 15.0).abs() < f64::EPSILON);
-}
-
-// ============================================================================
 // Summary Computation Tests
 // ============================================================================
 
@@ -370,7 +316,7 @@ fn test_curriculum_summary_computation() {
     let metrics = compute_all_metrics(&dag).expect("Should compute metrics");
 
     let plan = &school.plans[0];
-    let summary = CurriculumSummary::from_metrics(plan, &school, &metrics);
+    let summary = CurriculumSummary::from_metrics(plan, &metrics);
 
     assert!(summary.total_complexity > 0, "Should have complexity");
     assert!(summary.longest_delay > 0, "Should have longest delay");
@@ -390,7 +336,7 @@ fn test_highest_centrality_identification() {
     let metrics = compute_all_metrics(&dag).expect("Should compute metrics");
 
     let plan = &school.plans[0];
-    let summary = CurriculumSummary::from_metrics(plan, &school, &metrics);
+    let summary = CurriculumSummary::from_metrics(plan, &metrics);
 
     // Verify the identified course has the reported centrality
     if !summary.highest_centrality_course.is_empty() {
@@ -436,41 +382,6 @@ fn test_different_plans_different_metrics() {
     );
 }
 
-// ============================================================================
-// Gen-Ed Tracking Integration Tests
-// ============================================================================
-
-/// Test that gen-ed tracking correctly identifies satisfied requirements
-#[test]
-fn test_gen_ed_tracking_in_degree() {
-    use nu_analytics::core::degree::GenEdTracker;
-
-    // Load UHM degree which has gen-ed requirements
-    let program = load_degree_from_yaml("samples/degrees/uhm-ics-bscs-general.yaml")
-        .unwrap_or_else(|_| panic!("Failed to load UHM degree"));
-
-    // Build gen-ed tracker and record some courses
-    let mut tracker = GenEdTracker::new();
-
-    // Set up FQ requirement (3 credits)
-    tracker.required_credits.insert("FQ".to_string(), 3.0);
-
-    // Record ICS141 which has FQ attribute
-    if let Some(course) = program.courses.get("ICS141") {
-        tracker.record_course("ICS141", course);
-    }
-
-    // FQ should now be satisfied
-    assert!(
-        tracker.satisfied_credits("FQ") >= 3.0,
-        "FQ should be satisfied by ICS141"
-    );
-    assert!(
-        tracker.is_satisfied("FQ"),
-        "FQ requirement should be marked satisfied"
-    );
-}
-
 /// Test that plan credits are reasonable for degrees
 #[test]
 fn test_degree_credit_totals_reasonable() {
@@ -489,7 +400,7 @@ fn test_degree_credit_totals_reasonable() {
         };
 
         let generator = PlanGenerator::new(&program.requirements, &program.courses, config);
-        let (plans, _stats) = generator.generate_all();
+        let plans = generator.generate_all();
 
         assert!(!plans.is_empty(), "Should generate at least one plan");
 

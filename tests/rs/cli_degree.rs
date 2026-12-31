@@ -422,9 +422,8 @@ fn test_degree_analyze_command() {
     );
 
     // Check that HTML report was created
-    let report_files: Vec<_> = std::fs::read_dir(&report_dir)
-        .map(|dir| dir.filter_map(Result::ok).collect())
-        .unwrap_or_default();
+    let report_files: Vec<_> =
+        std::fs::read_dir(&report_dir).map_or_default(|dir| dir.filter_map(Result::ok).collect());
     assert!(
         !report_files.is_empty(),
         "Should have generated HTML report in {report_dir:?}"
@@ -434,8 +433,7 @@ fn test_degree_analyze_command() {
     let plans_dir = metrics_dir.join("plans");
     if plans_dir.exists() {
         let csv_files: Vec<_> = std::fs::read_dir(&plans_dir)
-            .map(|dir| dir.filter_map(Result::ok).collect())
-            .unwrap_or_default();
+            .map_or_default(|dir| dir.filter_map(Result::ok).collect());
         assert!(
             !csv_files.is_empty(),
             "Should have generated CSV files in {plans_dir:?}"
@@ -461,13 +459,11 @@ fn analyze_files_written(flags: &[&str]) -> (Vec<String>, Vec<String>) {
         .expect("Failed to execute command");
     assert!(output.status.success(), "{flags:?} should succeed");
     let list = |dir: &std::path::Path| -> Vec<String> {
-        let mut names: Vec<String> = std::fs::read_dir(dir)
-            .map(|d| {
-                d.filter_map(Result::ok)
-                    .map(|e| e.file_name().to_string_lossy().into_owned())
-                    .collect()
-            })
-            .unwrap_or_default();
+        let mut names: Vec<String> = std::fs::read_dir(dir).map_or_default(|d| {
+            d.filter_map(Result::ok)
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .collect()
+        });
         names.sort();
         names
     };
@@ -523,8 +519,7 @@ fn test_degree_analyze_no_metrics_batch_writes_nothing() {
             String::from_utf8_lossy(&output.stderr)
         );
         let written: Vec<std::ffi::OsString> = std::fs::read_dir(&out)
-            .map(|d| d.filter_map(Result::ok).map(|e| e.file_name()).collect())
-            .unwrap_or_default();
+            .map_or_default(|d| d.filter_map(Result::ok).map(|e| e.file_name()).collect());
         assert!(written.is_empty(), "{mode:?} wrote {written:?}");
     }
 }
@@ -1070,7 +1065,7 @@ fn test_degree_convert_cluster_expands_to_multiple_files() {
         String::from_utf8_lossy(&output.stderr)
     );
 
-    // safe_filename maps spaces to '_', so "CS BS" -> "CS_BS".
+    // sanitize_filename maps spaces to '_', so "CS BS" -> "CS_BS".
     let cs = out_dir.join("bigu__CS_BS.unified.json");
     let ai = out_dir.join("bigu__AI_Minor.unified.json");
     assert!(cs.exists(), "expected {}", cs.display());
@@ -1231,6 +1226,95 @@ fn test_degree_analyze_parallel_isolates_failure() {
     );
 }
 
+/// `failures.log` is promised with `--no-metrics` too, when nothing else has made the
+/// metrics directory.
+#[test]
+fn test_degree_analyze_pool_logs_failures_without_other_metrics() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    write_min_degree(&dir.path().join("good.unified.json"), "good");
+    std::fs::write(dir.path().join("bad.unified.json"), "{}").unwrap();
+    let out = dir.path().join("metrics");
+    let output = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "analyze"])
+        .arg(dir.path().join("good.unified.json"))
+        .arg(dir.path().join("bad.unified.json"))
+        .args(["-j", "2", "--no-report", "--no-metrics", "--metrics-dir"])
+        .arg(&out)
+        .output()
+        .expect("run analyze pool");
+    assert_eq!(output.status.code(), Some(1));
+    let failures = std::fs::read_to_string(out.join("failures.log")).expect("failures.log");
+    assert!(failures.contains("bad.unified.json"), "{failures}");
+}
+
+/// The report JSON is what `db import` reads, so a run that cannot write it has failed, and
+/// says so without `-v`. A directory in its place stands in for a full disk.
+#[test]
+fn test_degree_analyze_fails_when_the_report_json_cannot_be_written() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let input = dir.path().join("alpha.unified.json");
+    write_min_degree(&input, "alpha");
+    let out = dir.path().join("metrics");
+    std::fs::create_dir_all(out.join("alpha_report.json")).unwrap();
+    let output = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "analyze", "--no-report", "--metrics-dir"])
+        .arg(&out)
+        .arg(&input)
+        .output()
+        .expect("run analyze");
+    assert_eq!(output.status.code(), Some(1));
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains("alpha_report.json"), "{stderr}");
+}
+
+/// A file `degree normalize` cannot read fails the run, as it does for every other batch
+/// command, and the files it can read are still written.
+#[test]
+fn test_degree_normalize_fails_when_a_file_does() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let good = dir.path().join("good.json");
+    write_min_degree(&good, "good");
+    let output = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "normalize"])
+        .arg(dir.path().join("missing.json"))
+        .arg(&good)
+        .output()
+        .expect("run normalize");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("missing.json"));
+    assert!(dir.path().join("good.normalized.json").exists());
+}
+
+/// Two programs whose names differ only in characters a filename loses each get a file.
+#[test]
+fn test_degree_normalize_keeps_programs_with_alike_names_apart() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let input = dir.path().join("bigu.json");
+    let program = |title: &str| {
+        serde_json::json!({"results": {"university": "Big U", "degree": "BS CS", "courses": {
+            "cs_course_core": [{"course_code": "CS 101", "title": title, "course_hours": "4"}],
+        }}})
+    };
+    let cluster = serde_json::json!({
+        "course_verifier": {"CS (BS)": program("one"), "CS [BS]": program("two")},
+    });
+    std::fs::write(&input, cluster.to_string()).unwrap();
+    let out = dir.path().join("out");
+    let output = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "normalize", "-o"])
+        .arg(&out)
+        .arg(&input)
+        .output()
+        .expect("run normalize");
+    assert!(output.status.success());
+    let titles: std::collections::BTreeSet<bool> = std::fs::read_dir(&out)
+        .expect("output directory")
+        .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+        .map(|text| text.contains("\"one\""))
+        .collect();
+    assert_eq!(titles.len(), 2, "one file for each program");
+}
+
 /// `-j 1` forces the in-process path even for a multi-file batch: reports are
 /// still produced, but no worker-pool banner is printed.
 #[test]
@@ -1266,4 +1350,266 @@ fn test_degree_analyze_jobs_one_runs_in_process() {
         .filter(|e| e.file_name().to_string_lossy().ends_with("_report.json"))
         .count();
     assert_eq!(reports, 2, "one report JSON per program even in-process");
+}
+
+/// The pool looks the graduates up once and hands each worker its own, so a worker makes no
+/// connection of its own. This is such a worker, without any database.
+#[test]
+#[cfg(feature = "database")]
+fn a_worker_reads_the_graduates_from_its_pool() {
+    use std::process::Stdio;
+
+    let dir = tempfile::tempdir().expect("a directory");
+    let run = |input: &str| {
+        let mut worker = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+            .args([
+                "degree",
+                "analyze",
+                "samples/degrees/csu-cs-bscs-general.yaml",
+            ])
+            .args(["--max-plans", "2", "--no-metrics", "--include-demographics"])
+            .arg("--report-dir")
+            .arg(dir.path())
+            .env("NU_ANALYZE_WORKER", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("starts");
+        let mut stdin = worker.stdin.take().expect("a pipe");
+        stdin.write_all(input.as_bytes()).expect("takes it");
+        drop(stdin);
+        worker.wait().expect("ends").success()
+    };
+    assert!(run(r#"{"Unknown":"There are none, for a test."}"#));
+    let page = dir.path().join("csu-cs-bscs-general-analysis.html");
+    let page = std::fs::read_to_string(page).expect("the report");
+    assert!(page.contains("<h2>Graduates</h2>") && page.contains("There are none, for a test."));
+    assert!(!run("{"), "half an answer is not taken for none");
+}
+
+/// A degree can hold any text, and a control character in it could move the cursor, recolour the
+/// terminal, or write a line that looks like the program's own.
+#[test]
+fn no_control_character_of_a_degree_reaches_the_terminal() {
+    const HOSTILE: &str = "\\u001b[2J\\u0007\\u009b31mX";
+    // Of a course, without the bracket, which would make its end a minimum grade.
+    const HOSTILE_KEY: &str = "\\u0007\\u009b31mX";
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("hostile.json");
+    let text = r#"{
+      "degree": { "id": "h%", "name": "N%", "degree_type": "BS%", "system_type": "s%",
+        "institution": "I%", "total_credits": 120, "major_subjects": ["A^"] },
+      "requirements": {
+        "r%": { "name": "R%", "type": "all", "category": "major", "courses": ["A^1", "A^2", "Z^9"] },
+        "free%": { "name": "Free electives%", "type": "select", "category": "elective",
+          "credits": 60, "from": { "include": ["*:*"] } }
+      },
+      "courses": {
+        "A^1": { "name": "C%", "prefix": "A^", "number": "3001", "credit_hours": 3 },
+        "A^2": { "name": "C%", "prefix": "A^", "number": "4002", "credit_hours": 3,
+          "prerequisites": "A^1" },
+        "B^3": { "name": "C%", "prefix": "B^", "number": "3", "credit_hours": 3,
+          "prerequisites": "Q^7", "corequisites": ["B^4"] },
+        "B^4": { "name": "C%", "prefix": "B^", "number": "4", "credit_hours": 3,
+          "prerequisites": "B^3" },
+        "L^1": { "name": "C%", "prefix": "L^", "number": "1", "credit_hours": 3, "prerequisites": "L^2" },
+        "L^2": { "name": "C%", "prefix": "L^", "number": "2", "credit_hours": 3, "prerequisites": "L^1" },
+        "A^5": { "name": "C%", "prefix": "A^", "number": "5001", "credit_hours": 3, "prerequisites": "A^2" },
+        "A^6": { "name": "C%", "prefix": "A^", "number": "6001", "credit_hours": 3, "prerequisites": "A^5" },
+        "A^7": { "name": "C%", "prefix": "A^", "number": "7001", "credit_hours": 3, "prerequisites": "A^6" }
+      }
+    }"#;
+    let text = text.replace('%', HOSTILE).replace('^', HOSTILE_KEY);
+    std::fs::write(&file, &text).expect("writes");
+    // The message about a file that cannot be read quotes it.
+    let broken = dir.path().join("broken.json");
+    let unknown = text.replace(r#""type": "all""#, &format!(r#""type": "all{HOSTILE}""#));
+    assert_ne!(unknown, text);
+    std::fs::write(&broken, unknown).expect("writes");
+    let out = dir.path().join("out");
+    let commands = [
+        &["validate"][..],
+        &["audit"],
+        &["print-graph"],
+        &["trim", "-o"],
+        &["convert", "--format", "yaml", "-o"],
+        &[
+            "analyze",
+            "--max-plans",
+            "2",
+            "--no-metrics",
+            "--report-dir",
+        ],
+    ];
+    for (command, file) in commands.iter().flat_map(|c| [(*c, &file), (*c, &broken)]) {
+        let mut run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"));
+        run.args(["-v", "degree"]).args(command);
+        if command.len() > 1 {
+            run.arg(&out);
+        }
+        let output = run.arg(file).output().expect("runs");
+        let said = [output.stdout, output.stderr].concat();
+        let said = String::from_utf8_lossy(&said);
+        let found = said
+            .chars()
+            .find(|c| c.is_control() && !matches!(c, '\n' | '\t'));
+        assert_eq!(found, None, "{command:?}: {said:?}");
+        assert!(
+            said.contains('\u{fffd}'),
+            "{command:?} says nothing of the degree: {said}"
+        );
+        let _ = std::fs::remove_dir_all(&out).or_else(|_| std::fs::remove_file(&out));
+    }
+}
+
+/// A copy that has less than its original says so, and so does a course that is not there.
+#[test]
+fn what_a_copy_leaves_out_and_an_unknown_include_are_said() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("grades.yaml");
+    let text = "degree: {id: g, institution: E, program: G, total_credits: 6}\n\
+                requirements:\n  core: {name: C, type: all, category: major, courses: [CS1, CS2]}\n\
+                courses:\n  CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+                CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+    std::fs::write(&file, text).expect("writes");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+            .current_dir(dir.path())
+            .arg("degree")
+            .args(args)
+            .output()
+            .expect("runs");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let grades = "1 minimum grade in prerequisites";
+    let unknown = "included, but not defined in the document: NOPE1.";
+    assert!(run(&["convert", "grades.yaml"]).contains(grades));
+    let as_yaml = run(&[
+        "convert",
+        "grades.yaml",
+        "--format",
+        "yaml",
+        "-o",
+        "copy.yaml",
+    ]);
+    assert!(!as_yaml.contains("minimum grade"), "{as_yaml}");
+    let copy = std::fs::read_to_string(dir.path().join("copy.yaml")).expect("the copy");
+    assert!(copy.contains("CS1[C]"), "{copy}");
+    let trimmed = run(&["trim", "grades.yaml", "--include", "NOPE1"]);
+    assert!(
+        trimmed.contains(grades) && trimmed.contains(unknown),
+        "{trimmed}"
+    );
+    let analyze = ["analyze", "grades.yaml", "--no-report", "--no-metrics"];
+    assert!(run(&[&analyze[..], &["--include", "CS1,NOPE1"]].concat()).contains(unknown));
+    assert!(!run(&analyze).contains("not defined"));
+}
+
+/// `| head` closes the pipe while there is more to print. There is more here than a pipe holds, so
+/// the command cannot be done before.
+#[test]
+#[cfg(unix)]
+fn output_that_nobody_reads_ends_the_command_quietly() {
+    use std::process::Stdio;
+
+    let mut run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "validate"])
+        .args(["samples/degrees/csu-cs-bscs-general.yaml"; 12])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("starts");
+    drop(run.stdout.take());
+    let out = run.wait_with_output().expect("ends");
+    assert_eq!(out.status.code(), Some(141), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains("panicked"), "{said}");
+}
+
+/// A degree whose prerequisites have too many paths to follow: the audit says how many courses it
+/// did not check, and not that there is nothing to find.
+#[test]
+fn an_audit_says_how_many_courses_it_did_not_check() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("ladder.json");
+    let mut courses = serde_json::Map::new();
+    for term in 0..40 {
+        for side in ["A", "B"] {
+            let mut course = serde_json::json!({
+                "name": "C", "prefix": side, "number": term.to_string(), "credit_hours": 3,
+            });
+            if term > 0 {
+                course["prerequisites"] = format!("A{0} & B{0}", term - 1).into();
+            }
+            courses.insert(format!("{side}{term}"), course);
+        }
+    }
+    let degree = serde_json::json!({
+        "degree": { "id": "l", "name": "L", "degree_type": "BS", "system_type": "semester",
+                    "major_subjects": ["A", "B"] },
+        "requirements": { "core": { "type": "all", "courses": ["A39"] } },
+        "courses": courses,
+    });
+    std::fs::write(&file, degree.to_string()).expect("writes");
+    let audit = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "audit"])
+        .arg(&file)
+        .output()
+        .expect("runs");
+    let said = String::from_utf8_lossy(&audit.stdout);
+    assert!(
+        said.contains("course(s) were not checked: the prerequisites have too many paths"),
+        "{said}"
+    );
+    // Nor that it found nothing, when no chain it looked at is as deep as that.
+    let settings = "[audit]\nprerequisite_chain_threshold = 1000\n";
+    std::fs::write(dir.path().join("nuanalytics.toml"), settings).expect("writes");
+    let audit = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .current_dir(dir.path())
+        .args(["degree", "audit", "ladder.json"])
+        .output()
+        .expect("runs");
+    let said = String::from_utf8_lossy(&audit.stdout);
+    assert!(said.contains("were not checked"), "{said}");
+    assert!(!said.contains("prerequisite chains >="), "{said}");
+}
+
+/// `--calc-strategy` was only recorded with the run.
+#[test]
+fn the_figure_that_is_shown_is_the_one_asked_for() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let analyze = |strategy: &str| {
+        let run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+            .args([
+                "degree",
+                "analyze",
+                "samples/degrees/uhm-ics-bscs-general.yaml",
+            ])
+            .args([
+                "--max-plans",
+                "30",
+                "--no-metrics",
+                "--calc-strategy",
+                strategy,
+            ])
+            .arg("--report-dir")
+            .arg(folder.path())
+            .env("HOME", folder.path())
+            .output()
+            .expect("runs");
+        let page = folder.path().join("uhm-ics-bscs-general-analysis.html");
+        let page = std::fs::read_to_string(page).expect("the report");
+        (String::from_utf8_lossy(&run.stdout).into_owned(), page)
+    };
+    for (strategy, heading, other) in [("median", "Median", "Mean"), ("mean", "Mean", "Median")] {
+        let (said, page) = analyze(strategy);
+        assert!(said.contains(&format!("Complexity: {strategy} ")), "{said}");
+        let columns = |heading: &str| {
+            page.matches(&format!("<th>{heading} / Min / Max</th>"))
+                .count()
+        };
+        assert_eq!((columns(heading), columns(other)), (4, 0), "{strategy}");
+    }
 }

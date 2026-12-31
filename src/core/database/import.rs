@@ -280,6 +280,21 @@ pub enum ImportResult {
     Rejected(Vec<String>),
 }
 
+impl ImportResult {
+    /// Its name in the JSON answer. The command prints the same with spaces.
+    #[must_use]
+    pub const fn tag(&self) -> &'static str {
+        match self {
+            Self::Created => "created",
+            Self::Updated => "updated",
+            Self::Skipped => "skipped",
+            Self::NeedsConfirmation(_) => "needs_confirmation",
+            Self::InstitutionAmbiguous(_) => "institution_ambiguous",
+            Self::Rejected(_) => "rejected",
+        }
+    }
+}
+
 /// The full result of one import (counts + diagnostics).
 #[derive(Debug, Clone)]
 pub struct ImportOutcome {
@@ -295,8 +310,9 @@ pub struct ImportOutcome {
     pub variant: String,
     /// Institution name from the degree (raw), for display.
     pub institution: Option<String>,
-    /// Plan variations enumerated/sampled by the analysis run; `None` when the
-    /// upload carried no metrics (a degree-only upload).
+    /// Plan variations enumerated/sampled by the uploaded analysis run, stored or not
+    /// ([`Self::run_written`]); `None` when the upload carried no metrics (a degree-only
+    /// upload).
     pub variations_run: Option<i32>,
     /// Plan sampling strategy used by the analysis run, if any.
     pub sample_type: Option<String>,
@@ -319,9 +335,9 @@ pub struct ImportOutcome {
 /// A fully-built set of rows ready to write — produced without touching the DB.
 #[derive(Debug, Clone)]
 pub struct ImportPlan {
-    /// The program row (always populated; the executor decides whether to write
-    /// it based on [`Self::is_full`] and the existence decision).
-    pub program: Option<StoredProgram>,
+    /// The program row. The executor decides whether to write it, by [`Self::is_full`] and
+    /// what is stored already.
+    pub program: StoredProgram,
     /// Whether the variant is the canonical `full` upload.
     pub is_full: bool,
     /// Shared course catalog rows.
@@ -592,8 +608,7 @@ fn derive_program_kind(degree: &crate::core::models::Degree) -> String {
         degree
             .tags
             .as_ref()
-            .map(|t| t.join(" ").to_lowercase())
-            .unwrap_or_default()
+            .map_or_default(|t| t.join(" ").to_lowercase())
     );
     for &kind in super::program_kinds::ALL {
         if haystack.contains(kind) {
@@ -797,37 +812,47 @@ fn flatten_requirement(
     }
 }
 
+/// The rows of all requirements, in the order of their keys.
+fn requirement_rows(
+    program: &DegreeProgram,
+    program_key: &str,
+    generation: i64,
+) -> Vec<StoredProgramRequirement> {
+    let context = ReqContext {
+        program_key,
+        program_default: program.degree.allow_double_counting,
+        generation,
+    };
+    let mut keys: Vec<&String> = program.requirements.keys().collect();
+    keys.sort();
+    let mut rows = Vec::new();
+    for key in keys {
+        let address = ReqAddress {
+            req_path: key,
+            parent_path: None,
+            map_key: Some(key),
+            option_id: None,
+            option_name: None,
+        };
+        flatten_requirement(&program.requirements[key], &context, &address, &mut rows);
+    }
+    rows
+}
+
 /// Build the full set of rows for an import without touching the database.
 ///
 /// `resolved_unitid` and `generation` are supplied by the executor (or a test).
-///
-/// # Errors
-/// Returns [`DatabaseError::ParseError`] when the report text cannot be parsed
-/// as a degree or serialized back to the canonical document.
-pub fn build_import_plan(
-    report_text: &str,
-    opts: &ImportOptions,
-    resolved_unitid: Option<i32>,
-    generation: i64,
-) -> Result<(ImportPlan, Vec<String>), DatabaseError> {
-    build_import_plan_with(report_text, opts, resolved_unitid, generation, &[])
-}
-
-/// [`build_import_plan`] with the program's confirmed CIPs.
-///
 /// `confirmed_cips` are the `program_cips` rows for its school and `degree_id`: the one
 /// in force for its catalog year replaces the document's CIP, unless `--cip` was given,
 /// which wins (with a warning when the two disagree).
 ///
 /// # Errors
-/// As [`build_import_plan`].
-// Top-level sequential assembly of one `ImportPlan`. The sub-steps already
-// delegate to helpers (`build_course`, `flatten_requirement`, `build_analysis_run`);
-// the remaining length is the flat field-by-field `StoredProgram` mapping, which
-// reads clearer inline than behind a 9-field args struct — so the line-count lint
-// is allowed here by design.
+/// Returns [`DatabaseError::ParseError`] when the report text cannot be parsed
+/// as a degree or serialized back to the canonical document.
+// Its length is the field-by-field mapping of the program's row, which reads clearer here than
+// behind a struct of nine arguments.
 #[allow(clippy::too_many_lines)]
-pub fn build_import_plan_with(
+pub fn build_import_plan(
     report_text: &str,
     opts: &ImportOptions,
     resolved_unitid: Option<i32>,
@@ -892,31 +917,7 @@ pub fn build_import_plan_with(
         });
     }
 
-    // ---- requirements (recursive, deterministic by map key) -------------
-    let mut requirements = Vec::new();
-    let mut req_keys: Vec<&String> = program.requirements.keys().collect();
-    req_keys.sort();
-    let req_ctx = ReqContext {
-        program_key: &program_key,
-        program_default: degree.allow_double_counting,
-        generation,
-    };
-    for key in &req_keys {
-        let req = &program.requirements[*key];
-        flatten_requirement(
-            req,
-            &req_ctx,
-            &ReqAddress {
-                req_path: key,
-                parent_path: None,
-                map_key: Some(key),
-                option_id: None,
-                option_name: None,
-            },
-            &mut requirements,
-        );
-    }
-
+    let requirements = requirement_rows(&program, &program_key, generation);
     let has_impossible = requirements.iter().any(|r| r.is_impossible);
 
     // ---- program row (always built; executor decides whether to write) --
@@ -960,27 +961,27 @@ pub fn build_import_plan_with(
     };
 
     // ---- analysis run + children (only when report has `analysis`) ------
-    let (run, course_metrics, plans) = match raw.get("analysis").filter(|v| !v.is_null()) {
-        Some(analysis) => {
+    let analysis = raw.get("analysis").filter(|v| !v.is_null());
+    let (run, course_metrics, plans) = analysis.map_or_else(
+        || (None, Vec::new(), Vec::new()),
+        |analysis| {
             let run = build_analysis_run(BuildRunArgs {
                 analysis,
-                program: &program,
                 program_key: &program_key,
                 variant: &variant,
                 is_full,
                 document,
                 document_hash,
                 generation,
-            })?;
+            });
             let course_metrics = build_course_metrics(&raw, &run.run_key, &program_key, generation);
             let plans = build_plans(&raw, &run.run_key, &program_key, generation);
             (Some(run), course_metrics, plans)
-        }
-        None => (None, Vec::new(), Vec::new()),
-    };
+        },
+    );
 
     let plan = ImportPlan {
-        program: Some(stored_program),
+        program: stored_program,
         is_full,
         courses,
         program_courses,
@@ -996,13 +997,11 @@ pub fn build_import_plan_with(
 /// argument-count limit).
 struct BuildRunArgs<'a> {
     analysis: &'a Value,
-    program: &'a DegreeProgram,
     program_key: &'a str,
     variant: &'a str,
     is_full: bool,
-    /// The canonical document (consumed for a non-full variant's `analyzed_document`).
+    /// The degree the run analyzed, and its hash.
     document: Value,
-    /// The canonical document hash (reused for a full run).
     document_hash: String,
     generation: i64,
 }
@@ -1059,10 +1058,9 @@ impl RunParams {
 }
 
 /// Build the [`StoredAnalysisRun`] from a report's `analysis` block.
-fn build_analysis_run(args: BuildRunArgs) -> Result<StoredAnalysisRun, DatabaseError> {
+fn build_analysis_run(args: BuildRunArgs) -> StoredAnalysisRun {
     let BuildRunArgs {
         analysis,
-        program,
         program_key,
         variant,
         is_full,
@@ -1081,17 +1079,8 @@ fn build_analysis_run(args: BuildRunArgs) -> Result<StoredAnalysisRun, DatabaseE
         .map(str::to_string);
     let degree_metrics = analysis.get("metrics").cloned();
 
-    // For non-full variants the analyzed artifact differs from the program
-    // document, so we record this variant's own hash + the document value.
-    let analyzed_document_hash =
-        if is_full {
-            document_hash
-        } else {
-            content_hash(&serialize_degree_json(program, false).map_err(|e| {
-                DatabaseError::ParseError(format!("failed to serialize variant: {e}"))
-            })?)
-        };
-    let analyzed_document = if is_full { None } else { Some(document) };
+    // A run of another variant analyzed another degree than the stored one, so it carries its own.
+    let analyzed_document = (!is_full).then_some(document);
 
     let params = RunParams::from_analysis(analysis);
 
@@ -1104,13 +1093,13 @@ fn build_analysis_run(args: BuildRunArgs) -> Result<StoredAnalysisRun, DatabaseE
     let run_key = new_run_id();
 
     let config_fingerprint = content_hash(&format!(
-        "{program_key}|{analyzed_document_hash}|{variant}|{}|{}|{}|{}|{}|{}|{}|{}",
-        variations_run.map(|v| v.to_string()).unwrap_or_default(),
+        "{program_key}|{document_hash}|{variant}|{}|{}|{}|{}|{}|{}|{}|{}",
+        variations_run.map_or_default(|v| v.to_string()),
         sample_type.clone().unwrap_or_default(),
         params.calc_strategy.clone().unwrap_or_default(),
         params.sampling_strategy.clone().unwrap_or_default(),
-        params.max_plans.map(|v| v.to_string()).unwrap_or_default(),
-        params.full_run.map(|v| v.to_string()).unwrap_or_default(),
+        params.max_plans.map_or_default(|v| v.to_string()),
+        params.full_run.map_or_default(|v| v.to_string()),
         params
             .included_courses
             .clone()
@@ -1128,11 +1117,11 @@ fn build_analysis_run(args: BuildRunArgs) -> Result<StoredAnalysisRun, DatabaseE
             )
         });
 
-    Ok(StoredAnalysisRun {
+    StoredAnalysisRun {
         id: None,
         run_key,
         program_key: program_key.to_string(),
-        analyzed_document_hash,
+        analyzed_document_hash: document_hash,
         variant: variant.to_string(),
         trimmed: !is_full && variant.eq_ignore_ascii_case(super::variants::TRIMMED),
         analyzed_document,
@@ -1154,7 +1143,7 @@ fn build_analysis_run(args: BuildRunArgs) -> Result<StoredAnalysisRun, DatabaseE
         generation,
         created_at: None,
         updated_at: None,
-    })
+    }
 }
 
 /// Build per-course metric rows from the raw report's `courses.*.metrics`.
@@ -1405,7 +1394,7 @@ pub async fn execute_import(
     // 3. the program's confirmed CIPs, then the plan.
     let (confirmed_cips, registry_note) =
         confirmed_cips_for(client, &degree, opts, intl.as_ref(), resolved_unitid).await;
-    let (plan, mut conversion_warnings) = build_import_plan_with(
+    let (mut plan, mut conversion_warnings) = build_import_plan(
         report_text,
         opts,
         resolved_unitid,
@@ -1413,32 +1402,41 @@ pub async fn execute_import(
         &confirmed_cips,
     )?;
     conversion_warnings.extend(registry_note);
-    let program_key = plan
-        .program
-        .as_ref()
-        .map(|p| p.program_key.clone())
-        .unwrap_or_default();
 
     // 4. existence decision.
-    let document_hash = plan
-        .program
-        .as_ref()
-        .map(|p| p.document_hash.clone())
-        .unwrap_or_default();
+    let program_key = plan.program.program_key.clone();
     let existing = fetch_existing_program(client, &program_key).await?;
-    let decision = decide_existence(existing.as_ref(), &document_hash, plan.is_full, opts);
+    let hash = &plan.program.document_hash;
+    let mut decision = decide_existence(existing.as_ref(), hash, plan.is_full, opts);
+    // Read before a run that will not be stored is dropped, so the outcome can still say
+    // the upload had one.
+    let (variations_run, sample_type) = plan
+        .run
+        .as_ref()
+        .map_or((None, None), |r| (r.variations_run, r.sample_type.clone()));
+    if !decision.write_run && plan.run.is_some() {
+        plan.run = None;
+        plan.plans.clear();
+        plan.course_metrics.clear();
+        decision
+            .messages
+            .push("the analysis run was not stored: it is of a different document".to_string());
+    }
 
+    // The course and requirement rows are written with the program and not without it, so a dry
+    // run counts none for a program that stays as it is.
+    let rows_of = |rows: usize| if decision.write_program { rows } else { 0 };
     let mut outcome = ImportOutcome {
-        program_key: program_key.clone(),
+        program_key,
+        courses_written: rows_of(plan.courses.len()),
+        requirements_written: rows_of(plan.requirements.len()),
         result: decision.result,
         resolved_unitid,
         institution_ref: intl.map(|r| r.reference),
         variant: opts.variant.clone(),
         institution: display_institution(&degree, opts),
-        variations_run: plan.run.as_ref().and_then(|r| r.variations_run),
-        sample_type: plan.run.as_ref().and_then(|r| r.sample_type.clone()),
-        courses_written: plan.courses.len(),
-        requirements_written: plan.requirements.len(),
+        variations_run,
+        sample_type,
         run_written: plan.run.is_some(),
         plans_written: plan.plans.len(),
         course_metrics_written: plan.course_metrics.len(),
@@ -1527,12 +1525,17 @@ struct ExistenceDecision {
     write_program: bool,
     /// Whether to upsert a minimal flagged programs row (non-full, missing).
     write_minimal_program: bool,
+    /// Whether to store the analysis run.
+    write_run: bool,
     messages: Vec<String>,
 }
 
-/// Decide what to do with an existing program. `write_program` gates whether we
-/// upsert the canonical programs row; the run/metrics are always allowed even
-/// when the program itself is skipped.
+/// Decide what to do with an existing program, and whether the run can be stored.
+///
+/// A run is always read beside the degree it analyzed. A non-full run carries that degree
+/// itself, so it can be attached whatever the stored program says. A full run does not: it
+/// is read beside `programs.document`, so it is stored only when that document is the one
+/// it analyzed — written by this import, or already identical.
 fn decide_existence(
     existing: Option<&ExistingProgram>,
     document_hash: &str,
@@ -1542,6 +1545,13 @@ fn decide_existence(
     let mut messages = Vec::new();
     let (result, write_program) = match existing {
         None => (ImportResult::Created, is_full),
+        Some(_) if !is_full => {
+            messages.push(format!(
+                "attached the `{}` run; the stored program is left as it is",
+                opts.variant
+            ));
+            (ImportResult::Skipped, false)
+        }
         Some(_) if opts.skip_existing => {
             messages.push("program exists; --skip-existing set".to_string());
             (ImportResult::Skipped, false)
@@ -1562,8 +1572,10 @@ fn decide_existence(
             ),
             false,
         ),
-        Some(_) => (ImportResult::Updated, is_full),
+        Some(_) => (ImportResult::Updated, true),
     };
+    let write_run =
+        !is_full || write_program || existing.is_some_and(|e| e.document_hash == document_hash);
     // For a non-full variant whose program is missing, write a minimal flagged
     // program row so the run isn't orphaned.
     let write_minimal_program = !is_full && existing.is_none();
@@ -1571,13 +1583,13 @@ fn decide_existence(
         result,
         write_program,
         write_minimal_program,
+        write_run,
         messages,
     }
 }
 
 /// Upsert the plan's rows: children first, the analysis run after its children,
-/// then the programs row as the commit marker. Updates `outcome` counts when a
-/// projection/program write is skipped.
+/// then the programs row as the commit marker. Says in `outcome` what is worth knowing of it.
 async fn write_import_plan(
     client: &DbClient,
     plan: ImportPlan,
@@ -1585,13 +1597,8 @@ async fn write_import_plan(
     write_minimal_program: bool,
     outcome: &mut ImportOutcome,
 ) -> DatabaseResult<()> {
-    // Projection rows: only on a canonical (full) create/update.
-    if plan.is_full
-        && matches!(
-            outcome.result,
-            ImportResult::Created | ImportResult::Updated
-        )
-    {
+    // The program's courses and requirements, only with the program itself.
+    if write_program {
         client
             .upsert_batch(
                 tables::COURSES,
@@ -1615,10 +1622,6 @@ async fn write_import_plan(
                 &["program_key", "req_path"],
             )
             .await?;
-    } else {
-        // Non-full variant or skipped program: don't touch the projection rows.
-        outcome.courses_written = 0;
-        outcome.requirements_written = 0;
     }
 
     // Analysis run + children (always allowed when present): children first.
@@ -1648,27 +1651,57 @@ async fn write_import_plan(
 
     // Program row (commit marker) LAST. Full canonical write, or a minimal
     // flagged row for a non-full variant whose program does not yet exist.
-    if let Some(program_row) = plan.program {
-        if write_program {
-            client
-                .upsert_batch(tables::PROGRAMS, vec![program_row], &["program_key"])
-                .await?;
-        } else if write_minimal_program {
-            client
-                .upsert_batch(tables::PROGRAMS, vec![program_row], &["program_key"])
-                .await?;
-            outcome
-                .messages
-                .push("created minimal program row for non-full variant".to_string());
+    let (key, generation) = (plan.program.program_key.clone(), plan.program.generation);
+    if write_program || write_minimal_program {
+        client
+            .upsert_batch(tables::PROGRAMS, vec![plan.program], &["program_key"])
+            .await?;
+    }
+    if write_program {
+        if let Err(e) = remove_superseded_rows(client, &key, generation).await {
+            outcome.messages.push(format!(
+                "rows for courses or requirements the program no longer has could not be \
+                 removed: {e}"
+            ));
         }
+    } else if write_minimal_program {
+        outcome
+            .messages
+            .push("created minimal program row for non-full variant".to_string());
     }
 
+    Ok(())
+}
+
+/// Delete the program's course and requirement rows from before `generation`: those the
+/// new document no longer has, since every row it does have was just written.
+async fn remove_superseded_rows(
+    client: &DbClient,
+    program_key: &str,
+    generation: i64,
+) -> DatabaseResult<()> {
+    let superseded = QueryFilters::new()
+        .eq("program_key", Some(program_key))
+        .lte("generation", Some(generation - 1));
+    for table in [tables::PROGRAM_COURSES, tables::PROGRAM_REQUIREMENTS] {
+        client.delete_where(table, &superseded).await?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [`super::build_import_plan`] for a program without a confirmed CIP.
+    fn build_import_plan(
+        report: &str,
+        opts: &ImportOptions,
+        unitid: Option<i32>,
+        generation: i64,
+    ) -> Result<(ImportPlan, Vec<String>), DatabaseError> {
+        super::build_import_plan(report, opts, unitid, generation, &[])
+    }
 
     fn opts() -> ImportOptions {
         ImportOptions::default()
@@ -1739,7 +1772,7 @@ mod tests {
     fn test_program_key_unitid_tier() {
         let report = sample_report();
         let (plan, _) = build_import_plan(&report, &opts(), Some(167_358), 1).unwrap();
-        let key = &plan.program.as_ref().unwrap().program_key;
+        let key = &plan.program.program_key;
         assert_eq!(key, "prog:167358|2024-2025|BS|Computer Science");
     }
 
@@ -1934,6 +1967,65 @@ mod tests {
     }
 
     #[test]
+    fn a_full_run_is_stored_only_beside_the_document_it_analyzed() {
+        let existing = ExistingProgram {
+            document_hash: "old".to_string(),
+            verified: false,
+        };
+        let with = |replace, skip_existing| ImportOptions {
+            replace,
+            skip_existing,
+            ..opts()
+        };
+        let stored =
+            |hash, o: &ImportOptions| decide_existence(Some(&existing), hash, true, o).write_run;
+        assert!(stored("old", &with(false, false)), "same document");
+        assert!(stored("old", &with(false, true)), "same document, skipped");
+        assert!(stored("new", &with(true, false)), "document replaced too");
+        assert!(!stored("new", &with(false, false)), "document kept");
+        assert!(!stored("new", &with(false, true)), "document kept, skipped");
+        assert!(decide_existence(None, "new", true, &opts()).write_run);
+    }
+
+    #[test]
+    fn a_trimmed_run_attaches_to_an_existing_program_without_confirmation() {
+        let trimmed = ImportOptions {
+            variant: "trimmed".to_string(),
+            ..opts()
+        };
+        for verified in [false, true] {
+            let existing = ExistingProgram {
+                document_hash: "full".to_string(),
+                verified,
+            };
+            let d = decide_existence(Some(&existing), "trimmed", false, &trimmed);
+            assert!(matches!(d.result, ImportResult::Skipped), "{:?}", d.result);
+            assert!(d.write_run && !d.write_program && !d.write_minimal_program);
+        }
+        let d = decide_existence(None, "trimmed", false, &trimmed);
+        assert!(matches!(d.result, ImportResult::Created) && d.write_minimal_program);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_program_loses_the_rows_its_new_document_does_not_have() {
+        let backend = crate::core::database::test_backend::routed(Vec::new()).await;
+        remove_superseded_rows(&backend.client, "prog:1|2025|BS|cs", 100)
+            .await
+            .unwrap();
+        let requests = backend.requests();
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        for (request, table) in requests
+            .iter()
+            .zip(["program_courses", "program_requirements"])
+        {
+            assert!(request.starts_with("DELETE "), "{request}");
+            assert!(request.contains(table), "{request}");
+            assert!(request.contains("program_key=eq.prog%3A1"), "{request}");
+            assert!(request.contains("generation=lte.99"), "{request}");
+        }
+    }
+
+    #[test]
     fn a_degree_id_override_is_the_discriminator() {
         let o = ImportOptions {
             degree_id: Some("test-cs".to_string()),
@@ -2037,8 +2129,8 @@ mod tests {
         rows: &[super::super::cips::ProgramCip],
     ) -> (StoredProgram, Vec<String>) {
         let (plan, warnings) =
-            build_import_plan_with(&sample_report(), opts, Some(167_358), 1, rows).unwrap();
-        (plan.program.unwrap(), warnings)
+            super::build_import_plan(&sample_report(), opts, Some(167_358), 1, rows).unwrap();
+        (plan.program, warnings)
     }
 
     #[test]
@@ -2094,8 +2186,8 @@ mod tests {
         let report = sample_report().replace(r#""catalog_year": "2024-2025","#, "");
         let rows = [confirmed(None, "11.0101"), confirmed(Some(2025), "11.0102")];
         let (plan, warnings) =
-            build_import_plan_with(&report, &opts(), Some(167_358), 1, &rows).unwrap();
-        assert_eq!(plan.program.unwrap().cip_code.as_deref(), Some("11.0102"));
+            super::build_import_plan(&report, &opts(), Some(167_358), 1, &rows).unwrap();
+        assert_eq!(plan.program.cip_code.as_deref(), Some("11.0102"));
         assert!(
             warnings.iter().any(|w| w.contains("has no year in it")),
             "{warnings:?}"
@@ -2117,7 +2209,7 @@ mod tests {
         };
         let (rows, note) =
             confirmed_cips_for(&client, &degree, &with_id, None, Some(167_358)).await;
-        assert!(rows.is_empty());
+        crate::test_util::assert_empty(&rows);
         assert!(note.unwrap().contains("confirmed CIPs not checked"));
     }
 
@@ -2148,14 +2240,56 @@ mod tests {
         assert_eq!(backend.write_count(), 0);
     }
 
+    /// A dry run said it would write the courses of a program that stays as it is.
+    #[tokio::test]
+    async fn a_dry_run_counts_the_rows_the_import_then_writes() {
+        let stored = |hash: &str| {
+            let row = serde_json::json!([{ "document_hash": hash, "verified": false }]);
+            vec![("/rest/v1/programs", row.to_string())]
+        };
+        let options = |variant: &str, dry_run| ImportOptions {
+            variant: variant.to_string(),
+            unitid: Some(167_358),
+            replace: true,
+            dry_run,
+            ..opts()
+        };
+        let (plan, _) =
+            build_import_plan(&sample_report(), &options("full", true), Some(167_358), 1)
+                .expect("builds");
+        let unchanged = plan.program.document_hash;
+        for (what, variant, stored, courses) in [
+            ("new", "full", Vec::new(), 5),
+            ("changed", "full", stored("another"), 5),
+            ("unchanged", "full", stored(&unchanged), 0),
+            ("another variant", "trimmed", stored(&unchanged), 0),
+        ] {
+            let backend = crate::core::database::test_backend::routed(stored).await;
+            for dry_run in [true, false] {
+                let options = options(variant, dry_run);
+                let outcome = execute_import(&backend.client, &sample_report(), &options)
+                    .await
+                    .expect("an outcome");
+                assert_eq!(
+                    outcome.courses_written, courses,
+                    "{what}, dry run {dry_run}"
+                );
+                assert_eq!(outcome.requirements_written == 0, courses == 0, "{what}");
+            }
+            let wrote_courses = backend.requests().iter().any(|r| r.contains("/courses?"));
+            assert_eq!(wrote_courses, courses > 0, "{what}");
+        }
+    }
+
     #[test]
     fn a_version_date_stands_in_for_an_unreadable_catalog_year() {
         let report = sample_report().replace(r#""catalog_year": "2024-2025","#, "");
         let rows = [confirmed(None, "11.0101"), confirmed(Some(2026), "11.0102")];
         let (plan, warnings) =
-            build_import_plan_with(&report, &dated("2026-03-15"), Some(167_358), 1, &rows).unwrap();
+            super::build_import_plan(&report, &dated("2026-03-15"), Some(167_358), 1, &rows)
+                .unwrap();
         assert_eq!(
-            plan.program.unwrap().cip_code.as_deref(),
+            plan.program.cip_code.as_deref(),
             Some("11.0101"),
             "2026-03-15 is in 2025-2026, before the 2026 row"
         );
@@ -2223,7 +2357,6 @@ mod tests {
                 .unwrap()
                 .0
                 .program
-                .unwrap()
                 .program_key
         };
         assert_ne!(
@@ -2242,7 +2375,7 @@ mod tests {
             "requirements": {}, "courses": {}
         }"#;
         let (plan, _) = build_import_plan(report, &opts(), None, 1).unwrap();
-        let key = &plan.program.as_ref().unwrap().program_key;
+        let key = &plan.program.program_key;
         assert_eq!(key, "prog:test-cs-2024|2024-2025");
     }
 
@@ -2258,8 +2391,8 @@ mod tests {
         let r2025 = base.replace("CATYEAR", "2025-2026");
         let (p2024, _) = build_import_plan(&r2024, &opts(), None, 1).unwrap();
         let (p2025, _) = build_import_plan(&r2025, &opts(), None, 1).unwrap();
-        let k24 = &p2024.program.as_ref().unwrap().program_key;
-        let k25 = &p2025.program.as_ref().unwrap().program_key;
+        let k24 = &p2024.program.program_key;
+        let k25 = &p2025.program.program_key;
         assert!(
             k24.starts_with("fp:"),
             "expected fingerprint key, got {k24}"
@@ -2306,7 +2439,6 @@ mod tests {
             .unwrap()
             .0
             .program
-            .unwrap()
     }
 
     fn dated(date: &str) -> ImportOptions {
@@ -2377,7 +2509,7 @@ mod tests {
         let (plan, _) =
             build_import_plan(&sample_report(), &trimmed_opts, Some(167_358), 2).unwrap();
         assert!(!plan.is_full);
-        assert_eq!(plan.program.unwrap().program_key, full.program_key);
+        assert_eq!(plan.program.program_key, full.program_key);
         assert_eq!(plan.run.unwrap().program_key, full.program_key);
         let other_date = key_of(&sample_report(), &dated("2026-09-01"), Some(167_358));
         assert_ne!(other_date.program_key, full.program_key);
@@ -2403,7 +2535,7 @@ mod tests {
             ..intl("ca:university-of-toronto")
         };
         let (plan, _) = build_import_plan(&sample_report(), &opts, Some(167_358), 1).unwrap();
-        let p = plan.program.unwrap();
+        let p = plan.program;
         assert_eq!(
             p.program_key,
             "prog:ca:university-of-toronto|2024-2025|BS|Computer Science|v2026-03-15"
@@ -2499,7 +2631,7 @@ mod tests {
                 matches!(outcome.result, ImportResult::Rejected(_)),
                 "{bad:?}"
             );
-            assert!(outcome.program_key.is_empty());
+            assert_eq!(outcome.program_key, "");
             assert!(!outcome.run_written && outcome.courses_written == 0);
         }
     }
@@ -2733,8 +2865,7 @@ mod tests {
 
         // `document` is the column documented as the lossless source of truth, so the
         // provenance that has no typed column must still be inside it.
-        let doc =
-            serde_json::to_string(&plan.program.as_ref().expect("program row").document).unwrap();
+        let doc = serde_json::to_string(&plan.program.document).unwrap();
         assert!(
             doc.contains("cip_code inferred from program name"),
             "conversion_warnings must survive into programs.document"
@@ -2753,8 +2884,7 @@ mod tests {
         let (plan, _) = build_import_plan(&report_with_recovered_fields(), &opts(), Some(1), 1)
             .expect("report builds an import plan");
 
-        let mut rows =
-            vec![serde_json::to_value(plan.program.as_ref().expect("program row")).unwrap()];
+        let mut rows = vec![serde_json::to_value(plan.program).unwrap()];
         rows.extend(
             plan.program_courses
                 .iter()
@@ -2790,7 +2920,7 @@ mod tests {
         assert_eq!(plan.plans.len(), 1);
         assert_eq!(plan.course_metrics.len(), 0);
         // Generation propagated.
-        assert_eq!(plan.program.as_ref().unwrap().generation, 7);
+        assert_eq!(plan.program.generation, 7);
         // Degree-level means promoted off analysis.metrics.
         let run = plan.run.as_ref().unwrap();
         assert!((run.complexity_mean.unwrap() - 12.5).abs() < f32::EPSILON);
@@ -2800,10 +2930,7 @@ mod tests {
         // Full run: analyzed_document not stored, not trimmed.
         assert!(run.analyzed_document.is_none());
         assert!(!run.trimmed);
-        assert_eq!(
-            run.analyzed_document_hash,
-            plan.program.as_ref().unwrap().document_hash
-        );
+        assert_eq!(run.analyzed_document_hash, plan.program.document_hash);
         // Structured prereq tree built for CS201.
         let cs201 = plan
             .courses

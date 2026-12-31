@@ -30,7 +30,7 @@ use super::error::{DatabaseError, DatabaseResult};
 use super::filters::QueryFilters;
 use super::ipeds::ingest::{
     build_completion, build_institution, find_col, open_csv, parse_ipeds_code, read_file_or_zip,
-    uppercase_headers, DemoCols, HdCols, HD_CARNEGIE_CANDIDATES,
+    read_headers, require_col, DemoCols, HdCols, HD_CARNEGIE_CANDIDATES,
 };
 use super::models::{Completion, Institution};
 use super::tables;
@@ -510,11 +510,7 @@ impl SurveyKind {
 pub fn survey_kind_of(path: &Path) -> DatabaseResult<SurveyKind> {
     let content = read_file_or_zip(path)?;
     let mut reader = open_csv(&content);
-    let raw = reader
-        .headers()
-        .map_err(|e| DatabaseError::ParseError(format!("CSV header error: {e}")))?
-        .clone();
-    let headers = uppercase_headers(&raw);
+    let headers = read_headers(&mut reader)?;
     SurveyKind::from_headers(&headers).ok_or_else(|| {
         DatabaseError::ParseError(format!(
             "{} is neither an HD nor a completions file — no INSTNM, and no CIPCODE+AWLEVEL",
@@ -534,18 +530,10 @@ pub fn survey_kind_of(path: &Path) -> DatabaseResult<SurveyKind> {
 pub fn read_institutions(path: &Path, year: u16) -> DatabaseResult<BTreeMap<i32, Institution>> {
     let content = read_file_or_zip(path)?;
     let mut reader = open_csv(&content);
-    let raw = reader
-        .headers()
-        .map_err(|e| DatabaseError::ParseError(format!("CSV header error: {e}")))?
-        .clone();
-    let headers = uppercase_headers(&raw);
+    let headers = read_headers(&mut reader)?;
 
-    let col_unitid = find_col(&headers, &["UNITID"]).ok_or_else(|| {
-        DatabaseError::ParseError(format!("{} has no UNITID column", path.display()))
-    })?;
-    let col_name = find_col(&headers, &["INSTNM"]).ok_or_else(|| {
-        DatabaseError::ParseError(format!("{} has no INSTNM column", path.display()))
-    })?;
+    let col_unitid = require_col(&headers, &["UNITID"], path)?;
+    let col_name = require_col(&headers, &["INSTNM"], path)?;
     let cols = HdCols::for_hd(&headers);
 
     let mut out = BTreeMap::new();
@@ -580,15 +568,9 @@ pub type CandidateValues = (String, BTreeMap<i32, Option<i32>>);
 pub fn read_carnegie_candidates(path: &Path) -> DatabaseResult<Vec<CandidateValues>> {
     let content = read_file_or_zip(path)?;
     let mut reader = open_csv(&content);
-    let raw = reader
-        .headers()
-        .map_err(|e| DatabaseError::ParseError(format!("CSV header error: {e}")))?
-        .clone();
-    let headers = uppercase_headers(&raw);
+    let headers = read_headers(&mut reader)?;
 
-    let col_unitid = find_col(&headers, &["UNITID"]).ok_or_else(|| {
-        DatabaseError::ParseError(format!("{} has no UNITID column", path.display()))
-    })?;
+    let col_unitid = require_col(&headers, &["UNITID"], path)?;
     // Same constant the importer selects from, not a copy of it.
     let present: Vec<(String, usize)> = HD_CARNEGIE_CANDIDATES
         .iter()
@@ -619,36 +601,15 @@ pub fn read_carnegie_candidates(path: &Path) -> DatabaseResult<Vec<CandidateValu
 /// Fetch every stored institution, keyed by `unitid`.
 ///
 /// # Errors
-/// Whatever [`DbClient::select`] reports.
+/// Whatever [`DbClient::select_all`] reports.
 pub async fn fetch_institutions(client: &DbClient) -> DatabaseResult<BTreeMap<i32, Institution>> {
-    let filters = QueryFilters::new();
-    let expected = client.count_rows(tables::INSTITUTIONS).await?;
     let body = client
-        .select(tables::INSTITUTIONS, "*", &filters, Some(FETCH_LIMIT))
+        .select_all(tables::INSTITUTIONS, "*", &QueryFilters::new())
         .await?;
     let rows: Vec<Institution> = serde_json::from_value(body)
         .map_err(|e| DatabaseError::ParseError(format!("cannot read stored institutions: {e}")))?;
-    // A capped read is an HTTP 200 with fewer rows and nothing to say so, and every
-    // absent row would then be reported as "in the file, not in the backend" — a
-    // confident wrong diagnosis. `count=exact` is not subject to the cap, so comparing
-    // the two turns a silent truncation into a refusal to guess.
-    if u64::try_from(rows.len()).is_ok_and(|got| got != expected) {
-        return Err(DatabaseError::QueryError(format!(
-            "read {} of {expected} institutions — the backend truncated the response. Run \
-             `nuanalytics db doctor` and check its row-limit line (PGRST_DB_MAX_ROWS)",
-            rows.len()
-        )));
-    }
     Ok(rows.into_iter().map(|i| (i.unitid, i)).collect())
 }
-
-/// Upper bound on rows fetched for a comparison.
-///
-/// `institutions` is ~6.5k rows, so one request covers it. A backend capping responses
-/// below this would make the comparison wrong rather than slow — which is exactly what
-/// `db doctor`'s row-limit check is for, and why `db validate` reports coverage counts
-/// instead of assuming it saw everything.
-const FETCH_LIMIT: usize = 50_000;
 
 // ============================================================================
 // Completions
@@ -777,17 +738,9 @@ pub fn read_completions(
 ) -> DatabaseResult<(usize, usize, BTreeMap<CompletionKey, Completion>)> {
     let content = read_file_or_zip(path)?;
     let mut reader = open_csv(&content);
-    let raw = reader
-        .headers()
-        .map_err(|e| DatabaseError::ParseError(format!("CSV header error: {e}")))?
-        .clone();
-    let headers = uppercase_headers(&raw);
+    let headers = read_headers(&mut reader)?;
 
-    let col = |name: &str| {
-        find_col(&headers, &[name]).ok_or_else(|| {
-            DatabaseError::ParseError(format!("{} has no {name} column", path.display()))
-        })
-    };
+    let col = |name: &str| require_col(&headers, &[name], path);
     let (col_unitid, col_cip, col_awlevel) = (col("UNITID")?, col("CIPCODE")?, col("AWLEVEL")?);
     let col_majornum = find_col(&headers, &["MAJORNUM"]);
     let demo = DemoCols::for_completions(&headers);
@@ -844,7 +797,7 @@ pub fn read_completions(
 /// Fetch the stored completions for a set of institutions in one year.
 ///
 /// # Errors
-/// Whatever [`DbClient::select`] reports.
+/// Whatever [`DbClient::select_all`] reports.
 pub async fn fetch_completions(
     client: &DbClient,
     year: u16,
@@ -856,7 +809,7 @@ pub async fn fetch_completions(
         .in_list("unitid", &list);
 
     let body = client
-        .select(tables::COMPLETIONS, "*", &filters, Some(FETCH_LIMIT))
+        .select_all(tables::COMPLETIONS, "*", &filters)
         .await?;
     let rows: Vec<Completion> = serde_json::from_value(body)
         .map_err(|e| DatabaseError::ParseError(format!("cannot read stored completions: {e}")))?;
@@ -1424,7 +1377,7 @@ mod tests {
     #[test]
     fn carnegie_candidates_are_empty_when_the_file_has_none() {
         let (_dir, path) = csv_file("UNITID,INSTNM\n1,A College\n");
-        assert!(read_carnegie_candidates(&path).expect("read").is_empty());
+        crate::test_util::assert_empty(&read_carnegie_candidates(&path).expect("read"));
     }
 
     #[test]

@@ -48,14 +48,11 @@ pub fn error_json(msg: impl std::fmt::Display) -> String {
 /// Items that fail to deserialize are silently skipped.
 #[must_use]
 pub fn parse_json_array<T: serde::de::DeserializeOwned>(value: &serde_json::Value) -> Vec<T> {
-    value
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|item| serde_json::from_value(item.clone()).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    value.as_array().map_or_default(|arr| {
+        arr.iter()
+            .filter_map(|item| serde_json::from_value(item.clone()).ok())
+            .collect()
+    })
 }
 
 /// Deserialize the first element of a JSON array into `T`.
@@ -70,6 +67,16 @@ pub fn parse_first<T: serde::de::DeserializeOwned>(value: &serde_json::Value) ->
         .as_array()?
         .first()
         .and_then(|item| serde_json::from_value(item.clone()).ok())
+}
+
+/// Cut `rows`, read up to one more than `limit`, to `limit`. Returns whether there was more.
+///
+/// A list that stops at its limit looks like all there is, and its `count` like a total. So
+/// each search reads one row more than it gives, and says `"truncated": true` when it got it.
+pub fn cut_to<T>(rows: &mut Vec<T>, limit: usize) -> bool {
+    let is_cut = rows.len() > limit;
+    rows.truncate(limit);
+    is_cut
 }
 
 /// Parse a comma-separated list of trimmed, non-empty strings.
@@ -153,15 +160,6 @@ pub fn deserialize_opt_usize<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u
 /// not an integer, or otherwise unparseable.
 pub fn deserialize_opt_u64<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
     coerce_opt::<u64>(serde_json::Value::deserialize(d)?).map_err(de::Error::custom)
-}
-
-/// Deserialize `Option<f32>` accepting `1.5`, `"1.5"`, `null`, or `""`.
-///
-/// # Errors
-/// Returns the underlying deserializer error if the input is neither a
-/// valid native float nor a parseable numeric string.
-pub fn deserialize_opt_f32<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f32>, D::Error> {
-    coerce_opt::<f32>(serde_json::Value::deserialize(d)?).map_err(de::Error::custom)
 }
 
 /// Deserialize `Option<f64>` accepting `1.5`, `"1.5"`, `null`, or `""`.
@@ -257,7 +255,7 @@ mod tests {
     fn test_parse_json_array_non_array_returns_empty() {
         let json = serde_json::json!({"not": "an array"});
         let items: Vec<serde_json::Value> = parse_json_array(&json);
-        assert!(items.is_empty());
+        crate::test_util::assert_empty(&items);
     }
 
     #[test]
@@ -303,6 +301,15 @@ mod tests {
     }
 
     #[test]
+    fn rows_beyond_the_limit_are_cut_and_said_to_be() {
+        for (read, kept, is_cut) in [(0, 0, false), (3, 3, false), (4, 3, true)] {
+            let mut rows = vec![(); read];
+            assert_eq!(cut_to(&mut rows, 3), is_cut, "{read}");
+            assert_eq!(rows.len(), kept);
+        }
+    }
+
+    #[test]
     fn test_parse_comma_list_basic() {
         assert_eq!(
             parse_comma_list("11.0101,11.0701"),
@@ -312,7 +319,7 @@ mod tests {
 
     #[test]
     fn test_parse_comma_list_empty_string() {
-        assert!(parse_comma_list("").is_empty());
+        crate::test_util::assert_empty(&parse_comma_list(""));
     }
 
     #[test]
@@ -334,7 +341,7 @@ mod tests {
 
     #[test]
     fn test_parse_comma_list_only_commas_returns_empty() {
-        assert!(parse_comma_list(",,,").is_empty());
+        crate::test_util::assert_empty(&parse_comma_list(",,,"));
     }
 
     #[test]
@@ -407,20 +414,6 @@ mod tests {
         // Negatives can't fit in usize via either path
         assert!(parse(serde_json::json!({"x": -1})).is_err());
         assert!(parse(serde_json::json!({"x": "-1"})).is_err());
-    }
-
-    #[test]
-    fn test_deserialize_opt_f32_accepts_all_input_shapes() {
-        #[derive(Deserialize)]
-        struct R {
-            #[serde(default, deserialize_with = "deserialize_opt_f32")]
-            x: Option<f32>,
-        }
-        let parse = |v| serde_json::from_value::<R>(v).map(|r| r.x);
-        assert_eq!(parse(serde_json::json!({"x": 1.5})).unwrap(), Some(1.5));
-        assert_eq!(parse(serde_json::json!({"x": "1.5"})).unwrap(), Some(1.5));
-        assert_eq!(parse(serde_json::json!({"x": null})).unwrap(), None);
-        assert!(parse(serde_json::json!({"x": "nope"})).is_err());
     }
 
     #[test]

@@ -24,6 +24,82 @@ pub type CentralityByCourse = HashMap<String, usize>;
 /// course?" independent of what comes after it.
 pub type ChainLengthByCourse = HashMap<String, usize>;
 
+/// A course that holds up others, and how many.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BlockingCourse {
+    /// Its key.
+    pub course: String,
+    /// How many courses it holds up.
+    pub blocking: usize,
+}
+
+/// What a plan's complexity is made of. Two plans with the same complexity can be hard for
+/// different reasons: courses on long sequences, or courses that hold up many others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComplexityParts {
+    /// The delay factors of all courses added up. Not the longest delay, which is that of the
+    /// longest single chain.
+    pub total_delay: usize,
+    /// The blocking factors of all courses added up.
+    pub total_blocking: usize,
+    /// The course that holds up the most others. The first by name where several hold up as
+    /// many, and none where no course holds up another.
+    pub highest_blocking: Option<BlockingCourse>,
+}
+
+impl ComplexityParts {
+    /// The parts of a plan with these courses.
+    #[must_use]
+    pub fn of(courses: &CurriculumMetrics) -> Self {
+        let blocking = courses.iter().map(|(key, course)| (key, course.blocking));
+        let highest = blocking.max_by(|(a, more), (b, less)| more.cmp(less).then(b.cmp(a)));
+        Self {
+            total_delay: courses.values().map(|course| course.delay).sum(),
+            total_blocking: courses.values().map(|course| course.blocking).sum(),
+            highest_blocking: highest.filter(|(_, blocking)| *blocking > 0).map(
+                |(key, blocking)| BlockingCourse {
+                    course: key.clone(),
+                    blocking,
+                },
+            ),
+        }
+    }
+
+    /// The part of the complexity that comes from courses holding up others. `None` for a
+    /// plan without courses.
+    #[must_use]
+    pub fn blocking_share(&self) -> Option<f64> {
+        let complexity = self.total_delay + self.total_blocking;
+        // Sums over the courses of one plan, far below where an f64 stops being exact.
+        #[allow(clippy::cast_precision_loss)]
+        (complexity > 0).then(|| self.total_blocking as f64 / complexity as f64)
+    }
+
+    /// These as the outputs give them for a plan.
+    #[must_use]
+    pub fn report(&self) -> ComplexityPartsReport {
+        ComplexityPartsReport {
+            total_delay: self.total_delay,
+            total_blocking: self.total_blocking,
+            blocking_share: self.blocking_share(),
+            highest_blocking_course: self.highest_blocking.clone(),
+        }
+    }
+}
+
+/// [`ComplexityParts`] as the outputs give them for a plan.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ComplexityPartsReport {
+    /// The delay factors of all courses added up.
+    pub total_delay: usize,
+    /// The blocking factors of all courses added up.
+    pub total_blocking: usize,
+    /// The part of the complexity that is blocking.
+    pub blocking_share: Option<f64>,
+    /// The course that holds up the most others.
+    pub highest_blocking_course: Option<BlockingCourse>,
+}
+
 /// Metrics for a single course
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CourseMetrics {
@@ -121,6 +197,32 @@ pub fn compute_delay(dag: &DAG) -> Result<DelayByCourse, String> {
     Ok(delays)
 }
 
+/// The courses of the longest path, from its first to its last: as many as the longest delay.
+///
+/// It starts at the course of that delay that blocks the most, ties going to the first key.
+/// A delay is that of the longest path *through* a course, so the course after next can have the
+/// same one: only its chain length tells the next course of the path from a shortcut.
+#[must_use]
+pub fn longest_chain(dag: &DAG, metrics: &CurriculumMetrics) -> Vec<String> {
+    let longest = metrics.values().map(|m| m.delay).max().unwrap_or(0);
+    let mut next = metrics
+        .iter()
+        .filter(|(_, m)| m.delay == longest)
+        .max_by(|(ka, ma), (kb, mb)| ma.blocking.cmp(&mb.blocking).then_with(|| kb.cmp(ka)));
+    let mut chain = Vec::new();
+    while let Some((course, at)) = next {
+        chain.push(course.clone());
+        let needed_by = [dag.get_dependents(course), dag.get_coreq_dependents(course)];
+        let needed_by = needed_by.into_iter().flatten().flatten();
+        next = needed_by
+            .filter_map(|dependent| metrics.get_key_value(dependent))
+            .filter(|(_, m)| m.delay == longest && m.chain_length == at.chain_length + 1)
+            // By key and not by place: the courses of a curriculum CSV come in no fixed order.
+            .max_by(|(one, _), (other, _)| one.cmp(other));
+    }
+    chain
+}
+
 /// Compute the blocking factor for every course in the requisite graph.
 ///
 /// The blocking factor of a course is the number of other courses in the
@@ -186,13 +288,8 @@ pub fn compute_complexity(
 /// This metric identifies courses that are central to many pathways through
 /// the curriculum.
 ///
-/// # Performance Characteristics
-///
-/// - **Typical time complexity**: $O(P \times E)$ where P = number of unique paths, E = edges
-/// - **Worst-case complexity**: $O(2^E)$ for highly connected DAGs with many diamonds
-/// - **Note**: For curricula with highly parallel course sequences (many independent prerequisites
-///   leading to the same courses), the number of paths can grow exponentially. This can make
-///   computation slow for large, complex curricula.
+/// The paths are counted and not walked: a ladder of 24 levels, each needing both courses of
+/// the one before, has 16 million of them. A sum too large for a `usize` is the largest one.
 ///
 /// # Errors
 ///
@@ -202,39 +299,68 @@ pub fn compute_centrality(dag: &DAG) -> Result<CentralityByCourse, String> {
     let incoming = build_incoming_edges(dag);
     let indegree = build_indegree_counts(dag);
 
-    // Verify DAG is acyclic
-    let _ = topological_order(&dag.courses, &outgoing, &indegree)
+    let order = topological_order(&dag.courses, &outgoing, &indegree)
         .map_err(|e| format!("cannot compute centrality: {e}"))?;
+    let up_to = count_paths(order.iter(), &incoming);
+    let on_from = count_paths(order.iter().rev(), &outgoing);
 
-    // Find sources (no incoming edges) and sinks (no outgoing edges)
-    let sources: Vec<String> = dag
-        .courses
-        .iter()
-        .filter(|c| incoming.get(*c).is_none_or(Vec::is_empty))
-        .cloned()
-        .collect();
+    let is_between = |course: &String| {
+        let has = |edges: &HashMap<String, Vec<String>>| {
+            edges.get(course).is_some_and(|others| !others.is_empty())
+        };
+        has(&incoming) && has(&outgoing)
+    };
+    let centrality = dag.courses.iter().map(|course| {
+        let through = match (up_to.get(course), on_from.get(course)) {
+            (Some(before), Some(after)) if is_between(course) => before.joined_courses(after),
+            _ => 0,
+        };
+        (course.clone(), through)
+    });
+    Ok(centrality.collect())
+}
 
-    let sinks: Vec<String> = dag
-        .courses
-        .iter()
-        .filter(|c| outgoing.get(*c).is_none_or(Vec::is_empty))
-        .cloned()
-        .collect();
+/// The paths that start or end at one course.
+#[derive(Debug, Clone, Copy)]
+struct Paths {
+    /// How many there are.
+    count: u64,
+    /// How many courses they have in all, that one counted in each.
+    courses: u64,
+}
 
-    // Initialize centrality to 0 for all courses
-    let mut centrality: HashMap<String, usize> =
-        dag.courses.iter().map(|c| (c.clone(), 0)).collect();
-
-    // For each source, enumerate all paths to all sinks
-    for source in &sources {
-        for sink in &sinks {
-            if source != sink {
-                enumerate_paths_and_update_centrality(source, sink, &outgoing, &mut centrality);
-            }
-        }
+impl Paths {
+    /// Courses, in all, on the paths that go on along one of `after` where one of these ends.
+    /// The course they meet at is in both.
+    fn joined_courses(&self, after: &Self) -> usize {
+        let [count, courses] = [self.count, self.courses].map(u128::from);
+        let [after_count, after_courses] = [after.count, after.courses].map(u128::from);
+        // Taken off first, so that nothing wraps: each path has the course itself.
+        let before = (courses - count) * after_count;
+        usize::try_from(before.saturating_add(count * after_courses)).unwrap_or(usize::MAX)
     }
+}
 
-    Ok(centrality)
+/// The paths between each course and the far ends of the graph, by way of `neighbors`. The
+/// courses come in an `order` that has the neighbors of each before it.
+fn count_paths<'a>(
+    order: impl Iterator<Item = &'a String>,
+    neighbors: &HashMap<String, Vec<String>>,
+) -> HashMap<&'a String, Paths> {
+    let mut counted: HashMap<&String, Paths> = HashMap::new();
+    for course in order {
+        let nearer = neighbors.get(course).into_iter().flatten();
+        let through: Vec<Paths> = nearer.filter_map(|c| counted.get(c).copied()).collect();
+        let sum = |of: fn(&Paths) -> u64| through.iter().map(of).fold(0, u64::saturating_add);
+        let count = if through.is_empty() {
+            1
+        } else {
+            sum(|p| p.count)
+        };
+        let courses = sum(|p| p.courses).saturating_add(count);
+        counted.insert(course, Paths { count, courses });
+    }
+    counted
 }
 
 /// Compute the chain length for every course in the requisite graph.
@@ -268,96 +394,6 @@ pub fn compute_chain_length(dag: &DAG) -> Result<ChainLengthByCourse, String> {
         .collect();
 
     Ok(chain_lengths)
-}
-
-/// Enumerate all paths from source to sink and update centrality counts.
-///
-/// This helper function initiates a depth-first search to find all paths between
-/// two nodes in the curriculum graph. For each path found, the centrality count
-/// is incremented for all intermediate nodes (excluding source and sink).
-///
-/// # Arguments
-/// * `source` - Starting node for the path search
-/// * `sink` - Target node to reach
-/// * `outgoing` - Map of outgoing edges from each course
-/// * `centrality` - Mutable map to accumulate centrality counts
-///
-/// # Behavior
-/// Only intermediate nodes (not source or sink) receive centrality updates.
-/// If a path contains only 2 nodes, no intermediate nodes exist and nothing is updated.
-fn enumerate_paths_and_update_centrality(
-    source: &str,
-    sink: &str,
-    outgoing: &HashMap<String, Vec<String>>,
-    centrality: &mut HashMap<String, usize>,
-) {
-    let mut path = Vec::new();
-    let mut visited = HashSet::new();
-
-    path.push(source.to_string());
-    visited.insert(source.to_string());
-
-    dfs_paths(source, sink, &mut path, &mut visited, outgoing, centrality);
-}
-
-/// DFS helper to find all paths from current node to target.
-///
-/// Uses depth-first search with backtracking to enumerate all possible paths
-/// from the current node to a target node. For each complete path discovered,
-/// the centrality counts are updated for all intermediate nodes.
-///
-/// # Arguments
-/// * `current` - The node currently being explored
-/// * `target` - The destination node to reach
-/// * `path` - The current path being built (includes nodes visited so far)
-/// * `visited` - Set of nodes already in the current path (prevents cycles)
-/// * `outgoing` - Map of outgoing edges from each course
-/// * `centrality` - Mutable map to accumulate centrality counts
-///
-/// # Algorithm
-/// Uses backtracking to explore all neighbors of the current node. When the target
-/// is reached, intermediate nodes (all except first and last) have their centrality
-/// incremented by the path length. The visited set prevents revisiting nodes within
-/// a single path (necessary for correctness even though DAG shouldn't have cycles).
-fn dfs_paths(
-    current: &str,
-    target: &str,
-    path: &mut Vec<String>,
-    visited: &mut HashSet<String>,
-    outgoing: &HashMap<String, Vec<String>>,
-    centrality: &mut HashMap<String, usize>,
-) {
-    if current == target {
-        // Found a complete path - add its length to centrality of intermediate nodes only
-        // (exclude the source at path[0] and sink at path[len-1])
-        if path.len() <= 2 {
-            // If path has only source and sink, no intermediate nodes
-            return;
-        }
-
-        let path_length = path.len();
-        // Skip first (source) and last (sink) elements
-        for course in path.iter().skip(1).take(path.len() - 2) {
-            if let Some(count) = centrality.get_mut(course) {
-                *count += path_length;
-            }
-        }
-        return;
-    }
-
-    if let Some(neighbors) = outgoing.get(current) {
-        for neighbor in neighbors {
-            if !visited.contains(neighbor) {
-                visited.insert(neighbor.clone());
-                path.push(neighbor.clone());
-
-                dfs_paths(neighbor, target, path, visited, outgoing, centrality);
-
-                path.pop();
-                visited.remove(neighbor);
-            }
-        }
-    }
 }
 
 /// Collect related courses (prerequisites and corequisites) for a given course.
@@ -654,6 +690,58 @@ mod tests {
         parse_curriculum_csv(SAMPLE_CURRICULUM_CSV).expect("parse sample curriculum")
     }
 
+    /// Fresh `HashMap`s iterate in different orders; the answer must not.
+    #[test]
+    fn the_longest_chain_breaks_a_tie_by_blocking_and_then_by_key() {
+        let tied = CourseMetrics {
+            delay: 3,
+            blocking: 2,
+            complexity: 5,
+            centrality: 0,
+            chain_length: 1,
+        };
+        for _ in 0..32 {
+            let mut metrics: CurriculumMetrics = ["CS300", "CS200", "CS100"]
+                .into_iter()
+                .map(|course| (course.to_string(), tied.clone()))
+                .collect();
+            // Blocking decides before the key: CS050 sorts first but blocks less.
+            let less = CourseMetrics {
+                blocking: 1,
+                ..tied.clone()
+            };
+            metrics.insert("CS050".to_string(), less);
+            assert_eq!(longest_chain(&DAG::new(), &metrics), ["CS100"]);
+        }
+    }
+
+    /// CS102 needs CS101, and CS103 needs both: all three have delay 3, and the path is not
+    /// CS101 to CS103.
+    #[test]
+    fn the_longest_chain_does_not_take_a_shortcut() {
+        let mut dag = DAG::new();
+        for (course, prerequisite) in [("CS102", "CS101"), ("CS103", "CS101"), ("CS103", "CS102")] {
+            dag.add_course(course.to_string());
+            dag.add_course(prerequisite.to_string());
+            dag.add_prerequisite(course.to_string(), prerequisite);
+        }
+        let metrics = compute_all_metrics(&dag).expect("no cycle");
+        assert_eq!(longest_chain(&dag, &metrics), ["CS101", "CS102", "CS103"]);
+
+        // Two courses that would do as the next one, added in either order.
+        for order in [["B", "C"], ["C", "B"]] {
+            let mut dag = DAG::new();
+            for course in order {
+                dag.add_course(course.to_string());
+                dag.add_course("A".to_string());
+                dag.add_prerequisite(course.to_string(), "A");
+            }
+            let metrics = compute_all_metrics(&dag).expect("no cycle");
+            assert_eq!(longest_chain(&dag, &metrics), ["A", "C"]);
+        }
+        crate::test_util::assert_empty(&longest_chain(&DAG::new(), &CurriculumMetrics::new()));
+    }
+
     #[test]
     fn computes_delay_on_simple_dag() {
         let mut dag = DAG::new();
@@ -815,6 +903,87 @@ mod tests {
         assert_eq!(centrality.get("D"), Some(&0));
     }
 
+    /// Centrality by its definition: walk every path from a source to a sink, and add its
+    /// length to each course between.
+    fn centrality_by_walking(dag: &DAG) -> HashMap<String, usize> {
+        fn walk(
+            path: &mut Vec<String>,
+            outgoing: &HashMap<String, Vec<String>>,
+            sums: &mut HashMap<String, usize>,
+        ) {
+            let next = &outgoing[&path[path.len() - 1]];
+            if next.is_empty() {
+                let length = path.len();
+                for course in path.iter().take(length - 1).skip(1) {
+                    *sums.get_mut(course).expect("a course") += length;
+                }
+            }
+            for course in next {
+                path.push(course.clone());
+                walk(path, outgoing, sums);
+                path.pop();
+            }
+        }
+        let (outgoing, incoming) = (build_outgoing_edges(dag), build_incoming_edges(dag));
+        let mut sums: HashMap<String, usize> = dag.courses.iter().map(|c| (c.clone(), 0)).collect();
+        for source in dag.courses.iter().filter(|c| incoming[*c].is_empty()) {
+            walk(&mut vec![source.clone()], &outgoing, &mut sums);
+        }
+        sums
+    }
+
+    #[test]
+    fn centrality_is_the_sum_over_every_path_on_random_graphs() {
+        // A small fixed generator, so that a failure can be seen again.
+        let mut state = 0x9E37_79B9_7F4A_7C15_u64;
+        let mut random = |below: u64| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state % below
+        };
+        let mut most = 0;
+        for _ in 0..400 {
+            let size = 1 + random(14);
+            let mut dag = DAG::new();
+            for course in 0..size {
+                dag.add_course(format!("C{course}"));
+                for earlier in 0..course {
+                    match random(6) {
+                        0 | 1 => dag.add_prerequisite(format!("C{course}"), &format!("C{earlier}")),
+                        2 => dag.add_corequisite(format!("C{course}"), &format!("C{earlier}")),
+                        _ => {}
+                    }
+                }
+            }
+            let walked = centrality_by_walking(&dag);
+            most = most.max(walked.values().copied().max().unwrap_or(0));
+            assert_eq!(compute_centrality(&dag).expect("no cycle"), walked);
+        }
+        assert!(most > 1_000, "the graphs have many paths: {most}");
+    }
+
+    #[test]
+    fn centrality_of_a_long_ladder_is_counted_at_once() {
+        // Each level has two courses that need both of the level before.
+        let ladder = |levels: usize| {
+            let mut dag = DAG::new();
+            for level in 1..levels {
+                for (side, below) in [("A", "A"), ("A", "B"), ("B", "A"), ("B", "B")] {
+                    dag.add_prerequisite(
+                        format!("{side}{level}"),
+                        &format!("{below}{}", level - 1),
+                    );
+                }
+            }
+            compute_centrality(&dag).expect("no cycle")
+        };
+        // 2^30 paths of 30 courses, half of them through each course between the ends.
+        let thirty = ladder(30);
+        assert_eq!((thirty["A0"], thirty["B15"]), (0, 30 << 29));
+        assert_eq!(ladder(200)["A100"], usize::MAX);
+    }
+
     #[test]
     fn matches_sample_centrality_values() {
         let school = sample_school();
@@ -829,6 +998,46 @@ mod tests {
         // Intermediate courses should have non-zero centrality
         assert_eq!(centrality.get("CS164"), Some(&44));
         assert_eq!(centrality.get("CS220"), Some(&12));
+    }
+
+    #[test]
+    fn the_same_complexity_can_be_sequences_or_courses_that_hold_up_others() {
+        // Issue 33: each course with its prerequisites.
+        let parts = |courses: &[(&str, &[&str])]| {
+            let mut dag = DAG::new();
+            for (course, needs) in courses {
+                dag.add_course((*course).to_string());
+                for needed in *needs {
+                    dag.add_prerequisite((*course).to_string(), needed);
+                }
+            }
+            ComplexityParts::of(&compute_all_metrics(&dag).expect("no cycle"))
+        };
+        let chain = parts(&[("A", &[]), ("B", &["A"]), ("C", &["B"])]);
+        assert_eq!((chain.total_delay, chain.total_blocking), (9, 3));
+        assert_eq!(chain.blocking_share(), Some(0.25));
+        let top = BlockingCourse {
+            course: "A".to_string(),
+            blocking: 2,
+        };
+        assert_eq!(chain.highest_blocking, Some(top.clone()));
+
+        let gates = parts(&[
+            ("A", &[]),
+            ("B", &[]),
+            ("C", &["A", "B"]),
+            ("D", &["A", "B"]),
+        ]);
+        assert_eq!((gates.total_delay, gates.total_blocking), (8, 4));
+        assert_eq!(gates.blocking_share(), Some(4.0 / 12.0));
+        // Both hold up two courses, so the first by name.
+        assert_eq!(gates.highest_blocking, Some(top));
+
+        let apart = parts(&[("A", &[]), ("B", &[]), ("C", &[])]);
+        assert_eq!((apart.total_delay, apart.total_blocking), (3, 0));
+        assert_eq!(apart.blocking_share(), Some(0.0));
+        assert_eq!(apart.highest_blocking, None);
+        assert_eq!(parts(&[]).blocking_share(), None, "no courses");
     }
 
     #[test]

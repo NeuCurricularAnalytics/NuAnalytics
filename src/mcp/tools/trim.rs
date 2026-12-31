@@ -8,14 +8,16 @@
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::path::Path;
 
 use crate::core::degree::{
     parse_degree_auto, serialize_degree_yaml, trim_program, DegreeParseError, TrimOptions,
     TrimReport,
 };
+use crate::core::untrusted::is_same_file;
 use crate::mcp::cache::yaml_cache;
 use crate::mcp::tools::shared::{
-    format_degree_parse_error, format_yaml_context, write_output, DegreeSourceArgs, ToolFollowup,
+    write_output, DegreeSourceArgs, FileKind, ParseFailure, ToolFollowup, WriteRefusal,
     TOOL_AUDIT_DEGREE, TOOL_VALIDATE_DEGREE,
 };
 
@@ -97,7 +99,7 @@ impl From<TrimReport> for TrimReportInfo {
 }
 
 /// Response body for the `trim_degree` tool.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct TrimResponse {
     /// Whether the trim succeeded. `false` for parse errors, refused
     /// overwrites, and I/O failures on the optional disk write.
@@ -139,6 +141,10 @@ pub struct TrimResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_path: Option<String>,
 
+    /// What the trimmed degree leaves out, or was asked to include and does not define.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+
     /// Structured summary of the trim's protected-subject decision and the
     /// orphans it pruned.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -177,9 +183,8 @@ pub fn execute(
         Ok(s) => s,
         Err(e) => {
             return TrimResponse {
-                success: false,
                 error: Some(format!("Failed to serialise trimmed YAML: {e}")),
-                ..empty_response()
+                ..TrimResponse::default()
             };
         }
     };
@@ -189,10 +194,9 @@ pub fn execute(
         Some(Ok(out)) => Some(out),
         Some(Err(refusal)) => {
             return TrimResponse {
-                success: false,
                 error: Some(refusal.message),
                 code: Some(refusal.code),
-                ..empty_response()
+                ..TrimResponse::default()
             }
         }
     };
@@ -202,17 +206,19 @@ pub fn execute(
 
     TrimResponse {
         success: true,
-        parse_error: None,
-        parse_error_line: None,
-        parse_error_column: None,
-        parse_error_context: None,
-        error: None,
-        code: None,
         trimmed_yaml: Some(yaml),
         trimmed_degree: Some(handle),
         output_path: written_path,
+        notes: [
+            program.grades_left_out(trimmed.minimum_grades()),
+            program.undefined_includes(include),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         report: Some(report.into()),
         tool_followups: followups,
+        ..TrimResponse::default()
     }
 }
 
@@ -229,72 +235,29 @@ pub fn execute_json(
 
 /// Write the trimmed YAML to `out`, never over the input file.
 ///
-/// The input is compared by canonical path, so another spelling of it (`sub/../in.yaml`)
-/// is still refused, with or without `overwrite`.
-fn write_trimmed(
-    out: &str,
-    yaml: &str,
-    output: &TrimOutput<'_>,
-) -> Result<String, crate::mcp::tools::shared::WriteRefusal> {
-    if output.source_path.is_some_and(|src| same_file(out, src)) {
-        return Err(crate::mcp::tools::shared::WriteRefusal {
-            code: crate::core::json::error_code::BAD_ARGUMENTS,
-            message: format!(
-                "refusing to overwrite the input file {out}; choose a different output_path"
-            ),
-        });
+/// Another spelling of the input (`sub/../in.yaml`) is refused too, with or without `overwrite`.
+fn write_trimmed(out: &str, yaml: &str, output: &TrimOutput<'_>) -> Result<String, WriteRefusal> {
+    let is_input = |source: &str| is_same_file(Path::new(out), Path::new(source));
+    if output.source_path.is_some_and(is_input) {
+        return Err(WriteRefusal::bad_arguments(format!(
+            "refusing to overwrite the input file {out}; choose a different output_path"
+        )));
     }
-    write_output(out, yaml, output.overwrite).map(|()| out.to_string())
-}
-
-/// Whether two paths name the same existing file. A path that does not exist names no
-/// file, so it is never the (existing) input.
-fn same_file(a: &str, b: &str) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
+    write_output(out, yaml, output.overwrite, FileKind::Degree).map(|()| out.to_string())
 }
 
 // ============================================================================
 // Helpers
 // ============================================================================
 
-/// Skeleton response — all fields zeroed except the ones the caller will set.
-/// Centralised so the various error branches don't drift apart.
-const fn empty_response() -> TrimResponse {
-    TrimResponse {
-        success: false,
-        parse_error: None,
-        parse_error_line: None,
-        parse_error_column: None,
-        parse_error_context: None,
-        error: None,
-        trimmed_yaml: None,
-        code: None,
-        trimmed_degree: None,
-        output_path: None,
-        report: None,
-        tool_followups: Vec::new(),
-    }
-}
-
 fn parse_error_response(e: &DegreeParseError, yaml: &str) -> TrimResponse {
-    let (line, column) = match e {
-        DegreeParseError::YamlError { line, column, .. } => (*line, *column),
-        DegreeParseError::IoError(_) | DegreeParseError::JsonError(_) => (None, None),
-    };
-    let context = match (line, column) {
-        (Some(l), Some(c)) => Some(format_yaml_context(yaml, l, c)),
-        _ => None,
-    };
+    let failure = ParseFailure::new(e, yaml);
     TrimResponse {
-        success: false,
-        parse_error: Some(format_degree_parse_error(e)),
-        parse_error_line: line,
-        parse_error_column: column,
-        parse_error_context: context,
-        ..empty_response()
+        parse_error: Some(failure.message),
+        parse_error_line: failure.line,
+        parse_error_column: failure.column,
+        parse_error_context: failure.context,
+        ..TrimResponse::default()
     }
 }
 
@@ -360,6 +323,24 @@ courses:
     number: "241"
     credits: 4
 "#;
+
+    #[test]
+    fn what_a_trimmed_degree_leaves_out_or_does_not_define_is_in_the_notes() {
+        let text = "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+         requirements:\n  core: {type: all, category: major, courses: [CS2]}\ncourses:\n  \
+         CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+         CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+        let include = ["CS1".to_string(), "NOPE1".to_string()];
+        let output = TrimOutput {
+            path: None,
+            overwrite: false,
+            source_path: None,
+        };
+        let notes = execute(text, &[], &include, &output).notes;
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].starts_with("1 minimum grade"), "{notes:?}");
+        assert!(notes[1].contains("in the document: NOPE1."), "{notes:?}");
+    }
 
     #[test]
     fn trim_happy_path_returns_yaml_report_and_cache_id() {

@@ -1,7 +1,8 @@
 [package]
 name = "nu-analytics"
-version = "0.7.1"
+version = "0.9.0"
 edition = "2021"
+rust-version = "1.100"
 authors = ["Albert Lionelle <a.lionelle@northeastern.edu>","Hasnain Sikora <sikora.h@northeastern.edu>"]
 description = "A CLI and MCP server for curricular analytics: curriculum metrics from CurricularAnalytics.org (delay, blocking, complexity, centrality), degree-plan enumeration and reports, and an optional Supabase store of IPEDS data and degree programs."
 license = "MIT"
@@ -9,6 +10,19 @@ repository = "https://github.com/NeuCurricularAnalytics/NuAnalytics"
 keywords = ["curricular-analytics", "curriculum", "research", "cli", "metrics"]
 readme = "Readme.md"
 categories = ["command-line-utilities", "science"]
+# Maintainer notes and repository tooling: no use to someone installing the crate. The
+# leading slashes matter, since `src/assets/init/` holds the skills `init` writes out.
+exclude = [
+    "/.claude/",
+    "/.github/",
+    "/.DS_Store",
+    "/.pre-commit-config.yaml",
+    "/CLAUDE.md",
+    "/docs/clean-up-analysis-todo.md",
+    "/docs/database-audit-todo.md",
+    "/docs/design/RoadMap.md",
+    "/scripts/",
+]
 
 [lib]
 name = "nu_analytics"
@@ -29,6 +43,8 @@ toml = "1.1"
 dirs = "6.0"
 fastrand = "2.0"
 chrono = "0.4"
+# The HTML a PDF is printed from goes to a file nobody else can name in advance.
+tempfile = "3.10"
 
 # MCP server dependencies (optional feature)
 # Declared directly rather than reached through `rmcp::schemars`, so the query
@@ -45,7 +61,7 @@ tokio = { version = "1", features = ["rt-multi-thread", "macros", "io-std", "fs"
 supabase-client-sdk = { version = "0.2", features = ["auth"], optional = true }
 reqwest = { version = "0.12", features = ["json", "rustls-tls"], default-features = false, optional = true }
 csv = { version = "1.3", optional = true }
-zip = { version = "8", optional = true }
+zip = { version = "9", optional = true }
 form_urlencoded = { version = "1.2", optional = true }
 sha2 = { version = "0.10", optional = true }
 # Already in the tree via reqwest, so declaring it adds no new crate to the build.
@@ -57,7 +73,6 @@ encoding_rs = { version = "0.8", optional = true }
 rpassword = { version = "7", optional = true }
 
 [dev-dependencies]
-tempfile = "3.10"
 criterion = "0.5"
 
 [[bench]]
@@ -67,10 +82,9 @@ harness = false
 # No WASM target dependencies; CLI-only
 
 [features]
-default = ["log-info", "log-debug", "verbose", "file-logging", "database", "mcp"]
+default = ["log-info", "log-debug", "file-logging", "database", "mcp"]
 log-info = []
 log-debug = []
-verbose = []
 file-logging = []
 database = ["dep:schemars", "dep:supabase-client-sdk", "dep:reqwest", "dep:csv", "dep:zip", "dep:tokio", "dep:form_urlencoded", "dep:sha2", "dep:encoding_rs", "dep:rpassword"]
 mcp = ["dep:rmcp", "dep:tokio", "database"]

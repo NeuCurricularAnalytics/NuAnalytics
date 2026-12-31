@@ -18,7 +18,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::core::degree::placeholder::ELECTIVE_PREFIX;
+use crate::core::degree::placeholder::{is_elective_filler, PlaceholderSize};
+use crate::core::degree::plan_selector::has_calculus;
 use crate::core::degree::plan_variant::{ELECTIVE_PLACEHOLDERS_KEY, PREREQUISITES_KEY};
 use crate::core::degree::{
     default_seed_for_program, PlanGenerationStats, PlanGenerator, PlanGeneratorConfig,
@@ -27,12 +28,12 @@ use crate::core::degree::{
 use crate::core::metrics::compute_all_metrics;
 use crate::core::models::course_graph::{CourseNode, PrerequisiteEdge, PrerequisiteType};
 use crate::core::models::{CourseGraph, DegreeProgram, School, DAG};
-use crate::core::report::inputs::{build_equivalence_map, build_school_from_program};
+use crate::core::report::inputs::{build_equivalence_map, build_school_from_program, Equivalences};
 use crate::core::report::report_stats::ReportStats;
 use crate::core::report::term_scheduler::{
-    course_credits_with_fallback, SchedulerConfig, TermScheduler,
+    course_credits_with_fallback, SchedulerConfig, TermScheduler, DEFAULT_TERM_CREDITS,
 };
-use crate::core::statistics::aggregator::{AggregatorConfig, MetricsAggregator};
+use crate::core::statistics::aggregator::MetricsAggregator;
 
 /// How an analysis run is bounded and what it computes beyond the aggregate metrics.
 ///
@@ -147,7 +148,7 @@ pub struct DegreeAnalysis {
     /// Its courses, keyed by document key.
     pub school: School,
     /// Each course's equivalents, from `{A, B}` groups.
-    pub equivalences: HashMap<String, HashSet<String>>,
+    pub equivalences: Equivalences,
     /// The generator configuration the run used, seed included.
     pub gen_config: PlanGeneratorConfig,
     /// Every analyzed plan's metrics.
@@ -156,7 +157,7 @@ pub struct DegreeAnalysis {
     pub report_stats: ReportStats,
     /// Shortest, longest, calc-ready and Random Sample plans.
     pub selected: SelectedPlans,
-    /// The generator's estimates; `total_possible` bounds the distinct plans.
+    /// What the generator estimates about the plan space.
     pub stats: PlanGenerationStats,
     /// Plans analyzed.
     pub plans_processed: usize,
@@ -177,17 +178,18 @@ impl DegreeAnalysis {
         self.gen_config.max_plans
     }
 
-    /// True when every distinct plan was analyzed: the time limit did not stop the run,
-    /// and the cap was either not hit or hit by a population no larger than it.
+    /// True when every distinct plan was analyzed: the time limit did not stop the run, the
+    /// plan space is no larger than the cap, and no pool in it was sampled.
+    ///
+    /// The number processed proves nothing: a sample drops its duplicate plans, so it
+    /// regularly ends a few short of the cap.
     #[must_use]
     pub const fn is_full_population(&self) -> bool {
-        !(self.time_limit_reached
-            || (self.plans_processed >= self.max_plans()
-                && self.stats.total_possible > self.max_plans()))
+        !self.time_limit_reached && self.stats.fits_within(self.max_plans())
     }
 
-    /// The processed count when the run covered everything, otherwise the estimate of
-    /// all distinct plans (an upper bound — it counts combinations, not distinct plans).
+    /// The processed count when the run covered everything, otherwise the estimate of all
+    /// distinct plans: see [`PlanGenerationStats::total_possible`] for what it counts.
     #[must_use]
     pub const fn population_size(&self) -> usize {
         if self.is_full_population() {
@@ -239,18 +241,16 @@ pub fn analyze(
         config: &gen_config,
     });
 
-    let mut aggregator = MetricsAggregator::new(AggregatorConfig {
-        reservoir_size: 1000,
-        track_per_course: true,
-        exact_mode: stats.total_possible <= 10000,
-    });
+    let placeholder_size = PlaceholderSize::of(&program.courses);
+    let scheduler_config = SchedulerConfig::of_degree(&program.degree, DEFAULT_TERM_CREDITS)
+        .scaled(placeholder_size.scale());
+    let mut aggregator = MetricsAggregator::default();
     let mut selector = PlanSelector::new(
         &school,
         PlanSelectorConfig {
             sample_count: gen_config.sample_count,
-            scheduler_config: SchedulerConfig::default(),
+            scheduler_config: scheduler_config.clone(),
             random_seed: Some(seed_used),
-            ..Default::default()
         },
     );
 
@@ -261,6 +261,8 @@ pub fn analyze(
         equivalences: &equivalences,
         exclude_from_prereqs: &exclude_from_prereqs,
         gen_config: &gen_config,
+        placeholder_size,
+        scheduler_config,
     };
     let loop_start = Instant::now();
     let outcome = run_plans(
@@ -307,9 +309,11 @@ struct LoopContext<'a> {
     program: &'a DegreeProgram,
     graph: &'a CourseGraph,
     school: &'a School,
-    equivalences: &'a HashMap<String, HashSet<String>>,
+    equivalences: &'a Equivalences,
     exclude_from_prereqs: &'a HashSet<String>,
     gen_config: &'a PlanGeneratorConfig,
+    placeholder_size: PlaceholderSize,
+    scheduler_config: SchedulerConfig,
 }
 
 /// What the plan loop found, beyond what it put in the aggregator and selector.
@@ -325,7 +329,7 @@ struct LoopOutcome {
 /// Stops at `max_plans`, at `deadline`, or when the generator runs out.
 fn run_plans(
     ctx: &LoopContext<'_>,
-    generator: &PlanGenerator<'_>,
+    generator: &PlanGenerator,
     deadline: Option<Instant>,
     target_course: Option<&str>,
     aggregator: &mut MetricsAggregator,
@@ -378,10 +382,10 @@ fn run_plans(
         // list — the selector's input — so a course without prerequisites is not placed in
         // a term it would not really occupy.
         if let Some(term) =
-            target_course.and_then(|c| scheduled_term(ctx.school, &plan_dag, &expanded_variant, c))
+            target_course.and_then(|c| scheduled_term(ctx, &plan_dag, &expanded_variant, c))
         {
             outcome.target_all_terms.push(term);
-            if selector.is_calc_ready_plan(&variant) {
+            if has_calculus(&variant) {
                 outcome.target_calc_ready_terms.push(term);
             }
         }
@@ -431,6 +435,7 @@ fn build_plan(
         &expanded_courses,
         ctx.school,
         ctx.gen_config.target_credits,
+        ctx.placeholder_size,
         fill.as_ref(),
     );
 
@@ -458,15 +463,15 @@ fn resize_fill_blocks(
         &variant.requirement_choices,
         fill_ids,
         target as f32,
+        ctx.placeholder_size,
         |c| course_credits_with_fallback(ctx.school, c),
         |c| ctx.school.get_course(c).is_some(),
-        |c| c.starts_with(ELECTIVE_PREFIX),
     )
 }
 
 /// The term `course` is scheduled in, when the plan contains it.
 fn scheduled_term(
-    school: &School,
+    ctx: &LoopContext<'_>,
     plan_dag: &crate::core::models::DAG,
     plan: &PlanVariant,
     course: &str,
@@ -474,7 +479,7 @@ fn scheduled_term(
     if !plan.courses.iter().any(|c| c == course) {
         return None;
     }
-    TermScheduler::new(school, plan_dag, SchedulerConfig::default())
+    TermScheduler::new(ctx.school, plan_dag, ctx.scheduler_config.clone())
         .schedule(&plan.courses)
         .terms
         .iter()
@@ -556,30 +561,23 @@ fn build_exclude_set(include_courses: &[String], graph: &CourseGraph) -> HashSet
         }
     }
 
-    // Phase 2: Expand exclusions to include "pathway" courses
-    // These are courses that REQUIRE excluded courses as prerequisites
-    // We iterate until no new exclusions are found
-    let mut changed = true;
-    while changed {
-        changed = false;
-        let current_excludes: Vec<String> = exclude_set.iter().cloned().collect();
-
-        for (course_key, node) in graph.iter() {
-            // Skip if already excluded or included
-            if exclude_set.contains(course_key) || include_set.contains(course_key.as_str()) {
-                continue;
-            }
-
-            // Check if this course REQUIRES any excluded course
-            // (i.e., all OR-alternatives for a prereq group are excluded)
-            if course_requires_excluded(node, &current_excludes, &include_set, graph) {
-                exclude_set.insert(course_key.clone());
-                changed = true;
-            }
+    // Phase 2: a course that cannot be had without an excluded one is excluded too, and so on
+    // until nothing is added.
+    loop {
+        let blocked: Vec<String> = graph
+            .iter()
+            .filter(|(key, node)| {
+                !exclude_set.contains(*key)
+                    && !include_set.contains(key.as_str())
+                    && requires_excluded(node, &exclude_set, &include_set)
+            })
+            .map(|(key, _)| key.clone())
+            .collect();
+        if blocked.is_empty() {
+            return exclude_set;
         }
+        exclude_set.extend(blocked);
     }
-
-    exclude_set
 }
 
 /// Find courses that should be excluded based on included course's prereq OR-groups
@@ -652,160 +650,28 @@ fn find_excluded_prereq_paths(node: &CourseNode, graph: &CourseGraph) -> HashSet
     excluded
 }
 
-/// Check if a course requires an excluded course (no valid alternative)
-///
-/// Returns true if the course has a prerequisite OR-group where ALL options
-/// are either excluded or their prerequisites require excluded courses.
-fn course_requires_excluded(
+/// Whether a course has a prerequisite that only excluded courses meet. A course that needs one of
+/// those further back is excluded in an earlier round of [`build_exclude_set`].
+fn requires_excluded(
     node: &CourseNode,
-    exclude_set: &[String],
+    exclude_set: &HashSet<String>,
     include_set: &HashSet<&str>,
-    graph: &CourseGraph,
 ) -> bool {
-    let or_groups = group_prereqs_by_or_group(&node.prerequisites);
-
-    // Check each OR-group
-    for (group_id, edges) in or_groups {
-        // Handle required prerequisites (not part of any OR-group)
-        if group_id.is_none() {
-            for edge in &edges {
-                if edge.prereq_type == PrerequisiteType::Required
-                    && exclude_set.contains(&edge.prerequisite)
-                    && !include_set.contains(edge.prerequisite.as_str())
-                {
-                    return true;
-                }
-            }
-            continue;
-        }
-
-        // Groups with multi-course branches are checked by branch below.
-        if group_id.is_some_and(|g| node.or_branches.contains_key(&g)) {
-            continue;
-        }
-
-        // For OR-groups, check if ALL options are problematic
-        // (excluded directly, or their prereqs are exclusively excluded)
-        let all_problematic = edges.iter().all(|edge| {
-            let prereq = &edge.prerequisite;
-
-            // Directly excluded
-            if exclude_set.contains(prereq) && !include_set.contains(prereq.as_str()) {
-                return true;
-            }
-
-            // Check if this prereq's prerequisites eventually require excluded courses
-            prereq_chain_requires_excluded(
-                prereq,
-                exclude_set,
-                include_set,
-                graph,
-                &mut HashSet::new(),
-            )
-        });
-
-        if all_problematic && !edges.is_empty() {
-            return true;
-        }
-    }
-
-    // A multi-course group is blocked when every branch needs an excluded course.
-    let problematic = |course: &String| {
-        (exclude_set.contains(course) && !include_set.contains(course.as_str()))
-            || prereq_chain_requires_excluded(
-                course,
-                exclude_set,
-                include_set,
-                graph,
-                &mut HashSet::new(),
-            )
+    let is_out =
+        |course: &String| exclude_set.contains(course) && !include_set.contains(course.as_str());
+    let blocked = |(group, edges): (Option<usize>, Vec<&PrerequisiteEdge>)| match group {
+        None => edges.iter().any(|edge| {
+            edge.prereq_type == PrerequisiteType::Required && is_out(&edge.prerequisite)
+        }),
+        // Read by branch below.
+        Some(group) if node.or_branches.contains_key(&group) => false,
+        Some(_) => edges.iter().all(|edge| is_out(&edge.prerequisite)),
     };
-    node.or_branches
-        .values()
-        .any(|branches| !branches.is_empty() && branches.iter().all(|b| b.iter().any(problematic)))
-}
-
-/// Recursively check if a course's prerequisite chain requires excluded courses
-///
-/// Returns true if ALL prerequisite options for ANY OR-group lead to excluded courses.
-/// This handles transitive exclusions where a course's prerequisites eventually
-/// require an excluded course with no valid alternatives.
-///
-/// `path` holds the courses on the prerequisite path being walked, to stop a cycle. It is
-/// a path, not a memo: a course is removed once its answer is known, because a course two
-/// branches share must count against both. As a memo, `(A & B) | (A & C)` with `A`
-/// excluded read as open — the second branch found `A` already visited.
-fn prereq_chain_requires_excluded(
-    course: &str,
-    exclude_set: &[String],
-    include_set: &HashSet<&str>,
-    graph: &CourseGraph,
-    path: &mut HashSet<String>,
-) -> bool {
-    if !path.insert(course.to_string()) {
-        return false;
-    }
-    let requires = chain_requires_excluded(course, exclude_set, include_set, graph, path);
-    path.remove(course);
-    requires
-}
-
-/// [`prereq_chain_requires_excluded`] for a course not already on the path.
-fn chain_requires_excluded(
-    course: &str,
-    exclude_set: &[String],
-    include_set: &HashSet<&str>,
-    graph: &CourseGraph,
-    path: &mut HashSet<String>,
-) -> bool {
-    // If included, it's fine
-    if include_set.contains(course) {
-        return false;
-    }
-
-    // If excluded, this path requires excluded courses
-    if exclude_set.contains(&course.to_string()) {
-        return true;
-    }
-
-    // Check the course's prerequisites
-    let Some(node) = graph.get(course) else {
-        return false;
-    };
-
-    let or_groups = group_prereqs_by_or_group(&node.prerequisites);
-
-    // Check if any OR-group has all options leading to excluded courses
-    for (group_id, edges) in or_groups {
-        // Groups with multi-course branches are checked by branch below.
-        if edges.is_empty() || group_id.is_some_and(|g| node.or_branches.contains_key(&g)) {
-            continue;
-        }
-
-        let all_require_excluded = edges.iter().all(|edge| {
-            prereq_chain_requires_excluded(
-                &edge.prerequisite,
-                exclude_set,
-                include_set,
-                graph,
-                path,
-            )
-        });
-
-        if all_require_excluded {
-            return true;
-        }
-    }
-
-    // A multi-course group leads to excluded courses when every branch has one that does.
-    node.or_branches.values().any(|branches| {
-        !branches.is_empty()
-            && branches.iter().all(|branch| {
-                branch.iter().any(|course| {
-                    prereq_chain_requires_excluded(course, exclude_set, include_set, graph, path)
-                })
-            })
-    })
+    let mut groups = group_prereqs_by_or_group(&node.prerequisites).into_iter();
+    groups.any(blocked)
+        || node.or_branches.values().any(|branches| {
+            !branches.is_empty() && branches.iter().all(|branch| branch.iter().any(is_out))
+        })
 }
 
 /// Group prerequisite edges by their OR-group
@@ -845,20 +711,16 @@ fn group_prereqs_by_or_group(
 fn expand_courses_with_prerequisites(
     courses: &[String],
     graph: &CourseGraph,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     exclude_from_prereqs: &HashSet<String>,
     protected_courses: &HashSet<String>,
 ) -> Vec<String> {
     // Phase 1: sorted deepest-first and consumed with `pop`, so the shallowest course is
     // expanded first. The order is baselined by the stored corpus; Phase 2 removes an
     // alternative that a later-expanded course makes redundant.
-    let mut sorted_courses: Vec<(String, usize)> = courses
-        .iter()
-        .map(|c| {
-            let depth = graph.min_prerequisite_depth(c).unwrap_or(0);
-            (c.clone(), depth)
-        })
-        .collect();
+    let depths = graph.min_prerequisite_depths(courses).into_iter();
+    let depths = depths.map(Option::unwrap_or_default);
+    let mut sorted_courses: Vec<(String, usize)> = courses.iter().cloned().zip(depths).collect();
     sorted_courses.sort_by_key(|(_, depth)| std::cmp::Reverse(*depth));
 
     let mut expanded: HashSet<String> = courses.iter().cloned().collect();
@@ -881,11 +743,9 @@ fn expand_courses_with_prerequisites(
                 // Satisfied by an equivalent already in the plan — never by the course
                 // itself, which cannot be its own prerequisite (see
                 // `plan_dag::equivalent_in_plan`).
-                let has_equivalent = equivalences.get(&prereq).is_some_and(|equivs| {
-                    equivs
-                        .iter()
-                        .any(|e| *e != course_key && expanded.contains(e))
-                });
+                let has_equivalent = equivalences
+                    .of(&prereq)
+                    .any(|e| e != course_key && expanded.contains(e));
 
                 if !has_equivalent && !expanded.contains(&prereq) {
                     expanded.insert(prereq.clone());
@@ -934,7 +794,7 @@ fn expand_courses_with_prerequisites(
 fn find_redundant_prerequisites(
     courses: &HashSet<String>,
     graph: &CourseGraph,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     include_courses: &HashSet<String>,
 ) -> Vec<String> {
     let usage = prerequisite_usage(courses, graph, include_courses);
@@ -1033,22 +893,17 @@ fn prerequisite_usage(
 /// Plan courses nothing depends on whose equivalent, also in the plan, is depended on.
 fn redundant_by_equivalence(
     courses: &HashSet<String>,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     usage: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
     let used = |c: &str| usage.get(c).is_some_and(|u| !u.is_empty());
-    let mut redundant = Vec::new();
-    for (course, equivs) in courses
-        .iter()
-        .filter_map(|c| Some((c, equivalences.get(c)?)))
-    {
-        for equiv in equivs {
-            if equiv != course && courses.contains(equiv) && !used(course) && used(equiv) {
-                redundant.push(course.clone());
-            }
-        }
-    }
-    redundant
+    // Never the course itself, which is not used.
+    let stands_in = |course: &str| {
+        let mut others = equivalences.of(course);
+        others.any(|other| courses.contains(other) && used(other))
+    };
+    let redundant = courses.iter().filter(|c| !used(c) && stands_in(c));
+    redundant.cloned().collect()
 }
 
 /// Options of an OR-group with several options in the plan that nothing depends on,
@@ -1098,14 +953,14 @@ fn redundant_or_options(
 ///
 /// Takes the original variant and creates a new one with the expanded course list,
 /// preserving requirement choice metadata. Re-fits the `ELEC` filler so the plan reaches
-/// the target credits: exactly for an integral shortfall, overshooting by under one credit
-/// for a fractional one, and with no filler at all when real courses already reach it.
+/// the target credits exactly, with none when real courses already reach them.
 ///
 /// # Arguments
 /// * `original` - The original plan variant before prerequisite expansion
 /// * `expanded_courses` - All courses including added prerequisites
 /// * `school` - School data for credit lookup
 /// * `target_credits` - Target total credits for the degree
+/// * `size` - The credits of a full placeholder
 /// * `fill` - How fill-to-total blocks were resized for this plan, if any; its removed
 ///   and added placeholders are applied to the requirement choices
 fn create_expanded_variant(
@@ -1113,6 +968,7 @@ fn create_expanded_variant(
     expanded_courses: &[String],
     school: &School,
     target_credits: Option<u32>,
+    size: PlaceholderSize,
     fill: Option<&crate::core::degree::fill_electives::FillResize>,
 ) -> PlanVariant {
     let mut new_choices = original.requirement_choices.clone();
@@ -1148,12 +1004,12 @@ fn create_expanded_variant(
     // and the real courses' credits decide how much filler the plan still needs.
     let non_electives: Vec<String> = expanded_courses
         .iter()
-        .filter(|c| !c.starts_with(ELECTIVE_PREFIX))
+        .filter(|c| !is_elective_filler(c, |key| school.get_course(key).is_some()))
         .cloned()
         .collect();
     let final_courses = target_credits.map_or_else(
         || expanded_courses.to_vec(),
-        |target| refit_electives(non_electives, school, target, &mut new_choices),
+        |target| refit_electives(non_electives, school, target, size, &mut new_choices),
     );
 
     let total_credits: f32 = final_courses
@@ -1171,6 +1027,7 @@ fn refit_electives(
     non_electives: Vec<String>,
     school: &School,
     target: u32,
+    size: PlaceholderSize,
     choices: &mut HashMap<String, Vec<String>>,
 ) -> Vec<String> {
     let credits: f32 = non_electives
@@ -1183,7 +1040,7 @@ fn refit_electives(
         choices.remove(ELECTIVE_PLACEHOLDERS_KEY);
         return non_electives;
     }
-    let electives = crate::core::degree::placeholder::elective_placeholders(target - credits);
+    let electives = size.electives(target - credits);
     if electives.is_empty() {
         choices.remove(ELECTIVE_PLACEHOLDERS_KEY);
     } else {
@@ -1203,12 +1060,96 @@ mod tests {
         xs.iter().map(ToString::to_string).collect()
     }
 
+    /// `ELEC` is the filler's prefix and a real subject: a required course with it stays in
+    /// the plan, and the filler is still fitted around it.
+    #[test]
+    fn test_a_catalog_course_with_the_filler_prefix_stays_in_every_plan() {
+        let program = crate::core::degree::parse_degree_yaml(
+            "degree: {id: t, institution: T, name: T, total_credits: 12}\n\
+             requirements:\n  core: {type: all, category: major, courses: [ELEC2200, ELEC2210]}\n\
+             courses:\n  \
+             ELEC2200: {title: Circuits, prefix: ELEC, number: '2200', credits: 3}\n  \
+             ELEC2210: {title: Digital, prefix: ELEC, number: '2210', credits: 4, \
+             prerequisites: ELEC2200}\n",
+        )
+        .expect("parses");
+        let defaults = crate::core::config::Config::from_defaults().degree_analysis;
+        let analysis = analyze(
+            program,
+            &AnalysisConfig::from_config(&defaults),
+            &mut |_| {},
+        );
+        let plan = analysis.selected.shortest.expect("a plan").variant;
+        assert_eq!(
+            plan.courses,
+            ["ELEC001", "ELEC002S", "ELEC2200", "ELEC2210"]
+        );
+        assert!((plan.total_credits - 12.0).abs() < f32::EPSILON);
+    }
+
+    /// 4,000 units where a course is 100 are forty courses in eight semesters or twelve quarters,
+    /// and not 1,300 in a hundred.
+    #[test]
+    fn a_plan_is_filled_in_the_units_and_the_terms_of_the_school() {
+        let analyze = |units: u32, system: &str| {
+            let program = crate::core::degree::parse_degree_yaml(&format!(
+                "degree: {{id: t, institution: T, name: T, total_credits: {total}, system_type: {system}}}\n\
+                 requirements:\n  \
+                 core: {{type: all, category: major, courses: [CS1, CS2]}}\n  \
+                 general_education: {{type: select, category: gen_ed, credits: {general}, from: {{include: ['*:*']}}}}\n\
+                 courses:\n  \
+                 CS1: {{title: One, prefix: CS, number: '1', credits: {units}}}\n  \
+                 CS2: {{title: Two, prefix: CS, number: '2', credits: {units}, prerequisites: CS1}}\n",
+                total = units * 40,
+                general = units * 4,
+            ))
+            .expect("parses");
+            let defaults = crate::core::config::Config::from_defaults().degree_analysis;
+            let config = AnalysisConfig::from_config(&defaults);
+            let analysis = analyze(program, &config, &mut |_| {});
+            analysis.selected.shortest.expect("a plan")
+        };
+        // As many courses, and as many terms, whatever a course is worth.
+        for units in [1, 3, 12, 100] {
+            for (system, terms) in [("semester", 8), ("quarter", 12)] {
+                let plan = analyze(units, system);
+                let courses = &plan.variant.courses;
+                assert_eq!(courses.len(), 40, "{units}: {courses:?}");
+                assert_eq!(plan.score.terms_required, terms, "{units} {system}");
+                assert_eq!(plan.schedule.is_quarter_system, system == "quarter");
+                let general = courses.iter().filter(|course| course.starts_with("GE"));
+                assert_eq!(general.count(), 4, "{units}");
+            }
+        }
+    }
+
+    /// A course gives way to a stand-in only when that one is needed.
+    #[test]
+    fn a_course_nothing_needs_gives_way_to_a_stand_in_that_is_needed() {
+        let same: Equivalences = std::iter::once(set(&["MATH124", "MATH999"])).collect();
+        let redundant = |courses: &[&str], usage: &[(&str, &str)]| {
+            let usage = usage
+                .iter()
+                .map(|(of, by)| ((*of).to_string(), vec![(*by).to_string()]));
+            redundant_by_equivalence(&set(courses), &same, &usage.collect())
+        };
+        let both = ["MATH124", "MATH999", "CS101"];
+        assert_eq!(redundant(&both, &[("MATH999", "CS101")]), ["MATH124"]);
+        assert_eq!(redundant(&both, &[("MATH124", "CS101")]), ["MATH999"]);
+        crate::test_util::assert_empty(&redundant(&both, &[]));
+        crate::test_util::assert_empty(&redundant(
+            &both,
+            &[("MATH124", "CS101"), ("MATH999", "CS101")],
+        ));
+        crate::test_util::assert_empty(&redundant(&both[..1], &[("MATH999", "CS101")]));
+    }
+
     /// With both branches in the plan the smaller is drawn, so the other branch's courses
     /// are redundant — unless something else in the plan needs them.
     #[test]
     fn test_redundancy_prunes_the_branch_the_dag_does_not_draw() {
         let graph = math156_graph();
-        let none = HashMap::new();
+        let none = Equivalences::default();
         let mut redundant = find_redundant_prerequisites(
             &set(&["MATH124", "MATH126", "MATH127", "MATH156"]),
             &graph,
@@ -1245,26 +1186,45 @@ mod tests {
     fn test_a_course_requires_excluded_only_when_every_branch_does() {
         let graph = math156_graph();
         let node = graph.get("MATH156").unwrap();
-        let no_includes = HashSet::new();
-        let excluded = |xs: &[&str]| xs.iter().map(ToString::to_string).collect::<Vec<_>>();
-        assert!(!course_requires_excluded(
-            node,
-            &excluded(&["MATH124"]),
-            &no_includes,
-            &graph
-        ));
-        assert!(!course_requires_excluded(
-            node,
-            &excluded(&["MATH127"]),
-            &no_includes,
-            &graph
-        ));
-        assert!(course_requires_excluded(
-            node,
-            &excluded(&["MATH124", "MATH127"]),
-            &no_includes,
-            &graph
-        ));
+        for (excluded, expected) in [
+            (vec!["MATH124"], false),
+            (vec!["MATH127"], false),
+            (vec!["MATH124", "MATH127"], true),
+        ] {
+            let excluded = excluded.into_iter().map(String::from).collect();
+            let got = requires_excluded(node, &excluded, &HashSet::new());
+            assert_eq!(got, expected, "{excluded:?}");
+        }
+    }
+
+    /// Every course needs one of two and one of two others a level below: 4 to the power of the
+    /// level ways back, each of which was walked for every course.
+    #[test]
+    fn test_an_included_course_with_many_ways_back_is_quick() {
+        let course = |name: &str, level: usize| {
+            let needs = level.checked_sub(1).map_or_default(|below| {
+                format!(", prerequisites_raw: \"(A{below}|B{below}) & (C{below}|D{below})\"")
+            });
+            format!(
+                "  {name}{level}: {{title: T, prefix: {name}, number: \"{level}\", credits: 0{needs}}}\n"
+            )
+        };
+        let courses: String = (0..60)
+            .flat_map(|level| ["A", "B", "C", "D"].map(|name| course(name, level)))
+            .collect();
+        let yaml = format!(
+            "degree: {{id: t, institution: T, program: T, total_credits: 3, gpa_minimum: 2.0}}\n\
+             requirements:\n  core: {{name: Core, type: all, category: major, courses: [A59]}}\n\
+             courses:\n  X1: {{title: X, prefix: X, number: \"1\", credits: 3, \
+             prerequisites_raw: \"(A0 & B0) | C0\"}}\n{courses}"
+        );
+        let (program, _) = crate::core::degree::parse_degree_auto(&yaml).expect("parses");
+        let graph = CourseGraph::from_degree_program(&program).graph;
+        let started = Instant::now();
+        let excluded = build_exclude_set(&["X1".to_string()], &graph);
+        assert!(excluded.contains("A0") && excluded.contains("B0"));
+        assert!(excluded.contains("A59"), "both of A0 and B0 are out");
+        assert!(started.elapsed() < Duration::from_secs(5));
     }
 
     fn config(max_plans: usize) -> AnalysisConfig<'static> {
@@ -1327,10 +1287,7 @@ mod tests {
 
         let at_cap = analyze(program, &config(all.plans_processed), &mut |_| {});
         assert_eq!(at_cap.plans_processed, all.plans_processed);
-        assert_eq!(
-            at_cap.is_full_population(),
-            at_cap.stats.total_possible <= at_cap.plans_processed
-        );
+        assert!(at_cap.is_full_population());
     }
 
     use super::*;
@@ -1351,20 +1308,14 @@ courses:
         let graph = CourseGraph::from_degree_program(&program).graph;
         let none = HashSet::new();
         let cases: [(&[&str], bool); 3] = [
-            // On both branches: as a memo, the second branch found it visited and read open.
+            // On both branches.
             (&["MATH101"], true),
             (&["MATH102"], false),
             (&["MATH102", "MATH103"], true),
         ];
         for (excluded, want) in cases {
-            let excluded: Vec<String> = excluded.iter().map(ToString::to_string).collect();
-            let got = prereq_chain_requires_excluded(
-                "CS200",
-                &excluded,
-                &none,
-                &graph,
-                &mut HashSet::new(),
-            );
+            let excluded = excluded.iter().map(ToString::to_string).collect();
+            let got = requires_excluded(graph.get("CS200").unwrap(), &excluded, &none);
             assert_eq!(got, want, "{excluded:?}");
         }
     }
@@ -1387,7 +1338,7 @@ courses:
         let equivalences =
             crate::core::report::inputs::build_equivalence_map(&program.requirements);
         assert!(
-            equivalences["CS4820"].contains("CS2800"),
+            equivalences.of("CS4820").any(|course| course == "CS2800"),
             "the slot is an equivalence"
         );
         let none = HashSet::new();
@@ -1437,7 +1388,7 @@ courses:
         let (program, _) = crate::core::degree::parse_degree_auto(yaml).expect("parse degree");
 
         let graph = CourseGraph::from_degree_program(&program).graph;
-        let equivalences = HashMap::new();
+        let equivalences = Equivalences::default();
         let exclude = HashSet::new();
         let protected = HashSet::new();
         // The plan as the generator produces it: both required core courses plus

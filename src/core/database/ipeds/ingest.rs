@@ -37,7 +37,7 @@
 use std::io::{Cursor, Read};
 use std::path::Path;
 
-use crate::core::database::client::DbClient;
+use crate::core::database::client::{DbClient, WRITE_BATCH_SIZE};
 use crate::core::database::error::{DatabaseError, DatabaseResult};
 use crate::core::database::models::{Completion, Institution, InstitutionCompletionTotal};
 use crate::core::database::tables;
@@ -55,26 +55,14 @@ pub struct IngestStats {
     pub rows_skipped: usize,
 }
 
-/// Batch size for Supabase upsert operations — balances memory usage and network round-trips.
-const UPSERT_BATCH_SIZE: usize = 500;
+/// Rows gathered before they are sent: what one request holds.
+const UPSERT_BATCH_SIZE: usize = WRITE_BATCH_SIZE;
 
 /// Conflict-resolution columns for the `completions` upsert.
 const COMPLETIONS_CONFLICT: &[&str] = &["unitid", "cip_code", "award_level", "major_num", "year"];
 
 /// Conflict-resolution columns for the `institution_completion_totals` upsert.
 const INST_TOTALS_CONFLICT: &[&str] = &["unitid", "award_level", "year"];
-
-/// Returns `true` if a CIP code is in scope for ingestion.
-///
-/// Relevant codes: CIP family 11 (Computer and Information Sciences),
-/// `30.7099` (Multi/Interdisciplinary Studies, Other), and `30.7001` (Data Science).
-///
-/// Accepts both dot-notation (`"11.0101"`) and raw integer form (`"110101"`).
-#[must_use]
-pub fn is_relevant_cip(code: &str) -> bool {
-    let normalized: String = code.chars().filter(char::is_ascii_digit).collect();
-    normalized.starts_with("11") || normalized == "307099" || normalized == "307001"
-}
 
 /// Explain why importing `importing` would discard newer data, or `None` if it is safe.
 ///
@@ -124,7 +112,11 @@ fn pick_csv_entry<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
 ) -> Option<usize> {
     let names: Vec<(usize, String)> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok().map(|f| (i, f.name().to_string())))
+        .filter_map(|i| {
+            let entry = archive.by_index(i).ok()?;
+            let name = entry.name().ok()?.into_owned();
+            Some((i, name))
+        })
         .filter(|(_, name)| {
             std::path::Path::new(name)
                 .extension()
@@ -165,7 +157,10 @@ pub(crate) fn read_file_or_zip(path: &Path) -> DatabaseResult<String> {
         let mut file = archive
             .by_index(csv_index)
             .map_err(|e| DatabaseError::IngestError(format!("Cannot read zip entry: {e}")))?;
-        let entry_name = file.name().to_string();
+        let entry_name = file
+            .name()
+            .map_err(|e| DatabaseError::IngestError(format!("Cannot read zip entry: {e}")))?
+            .into_owned();
         let mut entry_bytes = Vec::new();
         file.read_to_end(&mut entry_bytes).map_err(|e| {
             DatabaseError::IngestError(format!(
@@ -378,9 +373,8 @@ pub(crate) fn find_col(headers_upper: &[String], candidates: &[&str]) -> Option<
 }
 
 /// [`find_col`] that returns a `ParseError` naming the first candidate and the
-/// source file when no candidate matches — used during column-resolution at the
-/// top of each ingest pass.
-fn require_col(
+/// source file when no candidate matches.
+pub(crate) fn require_col(
     headers_upper: &[String],
     candidates: &[&str],
     path: &Path,
@@ -394,13 +388,19 @@ fn require_col(
     })
 }
 
-/// Trim and uppercase all CSV headers once, for reuse across all [`find_col`] calls.
+/// The column names of a survey file, trimmed and in capitals, for [`find_col`].
 ///
 /// Trimmed because IPEDS pads some: the last column of `c2022_a.csv` and
 /// `c2022_a_rv.csv` is `CNRALW` followed by two spaces, which an exact match never found,
 /// so every 2022 completion was stored with no count of nonresident women.
-pub(crate) fn uppercase_headers(record: &csv::StringRecord) -> Vec<String> {
-    record.iter().map(|h| h.trim().to_uppercase()).collect()
+///
+/// # Errors
+/// [`DatabaseError::ParseError`] when the first line cannot be read.
+pub(crate) fn read_headers(reader: &mut csv::Reader<&[u8]>) -> DatabaseResult<Vec<String>> {
+    let headers = reader
+        .headers()
+        .map_err(|e| DatabaseError::ParseError(format!("CSV header error: {e}")))?;
+    Ok(headers.iter().map(|h| h.trim().to_uppercase()).collect())
 }
 
 /// Open a CSV reader from file content.
@@ -442,11 +442,7 @@ pub async fn ingest_institutions(
     let content = read_file_or_zip(path)?;
     let mut reader = open_csv(&content);
 
-    let raw_headers = reader
-        .headers()
-        .map_err(|e| DatabaseError::ParseError(format!("CSV header error: {e}")))?
-        .clone();
-    let headers = uppercase_headers(&raw_headers);
+    let headers = read_headers(&mut reader)?;
 
     let col_unitid = require_col(&headers, &["UNITID"], path)?;
     let col_name = require_col(&headers, &["INSTNM"], path)?;
@@ -599,11 +595,7 @@ pub async fn ingest_completions(
     let content = read_file_or_zip(path)?;
     let mut reader = open_csv(&content);
 
-    let raw_headers = reader
-        .headers()
-        .map_err(|e| DatabaseError::ParseError(format!("CSV header error: {e}")))?
-        .clone();
-    let headers = uppercase_headers(&raw_headers);
+    let headers = read_headers(&mut reader)?;
 
     macro_rules! col {
         ($($name:expr),+) => { find_col(&headers, &[$($name),+]) };
@@ -830,16 +822,13 @@ async fn flush_institution_totals(
         })
         .collect();
 
-    for chunk in rows.chunks(UPSERT_BATCH_SIZE) {
-        client
-            .upsert_batch(
-                tables::INSTITUTION_COMPLETION_TOTALS,
-                chunk.to_vec(),
-                INST_TOTALS_CONFLICT,
-            )
-            .await?;
-    }
-    Ok(())
+    client
+        .upsert_batch(
+            tables::INSTITUTION_COMPLETION_TOTALS,
+            rows,
+            INST_TOTALS_CONFLICT,
+        )
+        .await
 }
 
 /// Normalize a CIP code to standard dot notation (`"11.0101"` form).
@@ -904,29 +893,6 @@ mod tests {
         let upper = dir.path().join("C2022_A.ZIP");
         std::fs::copy(&path, &upper).expect("copy");
         assert_eq!(read_file_or_zip(&upper).expect("read .ZIP"), csv_body);
-    }
-
-    #[test]
-    fn test_is_relevant_cip_family_11() {
-        assert!(is_relevant_cip("110101"));
-        assert!(is_relevant_cip("11.0101"));
-        assert!(is_relevant_cip("110201"));
-        assert!(is_relevant_cip("119999"));
-    }
-
-    #[test]
-    fn test_is_relevant_cip_data_science() {
-        assert!(is_relevant_cip("307099"));
-        assert!(is_relevant_cip("30.7099"));
-        assert!(is_relevant_cip("307001"));
-        assert!(is_relevant_cip("30.7001"));
-    }
-
-    #[test]
-    fn test_is_relevant_cip_excluded() {
-        assert!(!is_relevant_cip("140101")); // Engineering
-        assert!(!is_relevant_cip("270101")); // Mathematics
-        assert!(!is_relevant_cip("520201")); // Business
     }
 
     #[test]
@@ -1107,7 +1073,12 @@ mod tests {
             let mut archive =
                 zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("open zip");
             let idx = pick_csv_entry(&mut archive).expect("a csv");
-            let name = archive.by_index(idx).expect("entry").name().to_string();
+            let name = archive
+                .by_index(idx)
+                .expect("entry")
+                .name()
+                .expect("name")
+                .into_owned();
             assert!(
                 name.to_ascii_lowercase().contains("_rv"),
                 "picked {name} instead of the revised file"
@@ -1121,7 +1092,10 @@ mod tests {
         let bytes = zip_with(&[("hd2025.csv", "ONLY")]);
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("open zip");
         let idx = pick_csv_entry(&mut archive).expect("a csv");
-        assert_eq!(archive.by_index(idx).expect("entry").name(), "hd2025.csv");
+        assert_eq!(
+            archive.by_index(idx).expect("entry").name().expect("name"),
+            "hd2025.csv"
+        );
     }
 
     #[test]
@@ -1129,7 +1103,10 @@ mod tests {
         let bytes = zip_with(&[("readme.txt", "notes"), ("data.CSV", "rows")]);
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("open zip");
         let idx = pick_csv_entry(&mut archive).expect("a csv");
-        assert_eq!(archive.by_index(idx).expect("entry").name(), "data.CSV");
+        assert_eq!(
+            archive.by_index(idx).expect("entry").name().expect("name"),
+            "data.CSV"
+        );
 
         let none = zip_with(&[("readme.txt", "notes")]);
         let mut archive = zip::ZipArchive::new(Cursor::new(none.as_slice())).expect("open zip");
@@ -1138,7 +1115,6 @@ mod tests {
 
     #[test]
     fn test_find_col_matches_uppercase_headers() {
-        // Headers are pre-uppercased by uppercase_headers() before find_col is called
         let headers = vec!["UNITID".to_string(), "INSTNM".to_string()];
         assert_eq!(find_col(&headers, &["UNITID"]), Some(0));
         assert_eq!(find_col(&headers, &["INSTNM"]), Some(1));
@@ -1146,23 +1122,10 @@ mod tests {
     }
 
     #[test]
-    fn test_uppercase_headers_normalizes_case() {
-        use csv::StringRecord;
-        let record = StringRecord::from(vec!["unitid", "InstnM", "CITY"]);
-        let upper = uppercase_headers(&record);
-        assert_eq!(upper, vec!["UNITID", "INSTNM", "CITY"]);
-    }
-
-    #[test]
-    fn test_uppercase_headers_trims_padding() {
+    fn headers_are_read_in_capitals_and_without_padding() {
         // The real C2022_A header ends in `CNRALW  `; untrimmed, the column was never found.
-        let record = csv::StringRecord::from(vec!["UNITID", " cipcode", "CNRALW  "]);
-        let headers = uppercase_headers(&record);
-        assert_eq!(headers, vec!["UNITID", "CIPCODE", "CNRALW"]);
-        assert_eq!(
-            DemoCols::for_completions(&headers).nonresident_alien_women,
-            Some(2)
-        );
+        let headers = read_headers(&mut open_csv("unitid, CipCode,CNRALW  \n1,2,3\n")).unwrap();
+        assert_eq!(headers, ["UNITID", "CIPCODE", "CNRALW"]);
     }
 
     #[test]

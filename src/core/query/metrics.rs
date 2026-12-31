@@ -11,6 +11,7 @@ use std::sync::Arc;
 use super::degrees::resolve_program_key;
 use crate::core::database::{tables, DbClient, QueryFilters};
 use crate::core::json::{parse_json_array, to_json_pretty};
+use crate::core::statistics::aggregator::MetricStats;
 use serde::{Deserialize, Serialize};
 
 /// Columns worth returning for a run. `degree_metrics` is the full JSONB block; the
@@ -119,45 +120,41 @@ credits,course_count,is_calc_ready,critical_path,schedule";
 const COURSE_COLS: &str = "course_code,plan_count,complexity_mean,centrality_mean,delay_mean,\
 blocking_mean,chain_length_mean";
 
-/// The rows a run owns in one of its child tables, capped as the report reads them.
-struct Children {
-    table: &'static str,
-    cols: &'static str,
-    order_desc: &'static str,
-    max_rows: usize,
-}
-
-/// A run's selected plans.
-const PLANS: Children = Children {
-    table: tables::ANALYSIS_PLANS,
-    cols: PLAN_COLS,
-    order_desc: "plan_index",
-    max_rows: super::report_source::MAX_PLAN_ROWS,
-};
-
-/// A run's per-course metrics, most complex first.
-const COURSE_METRICS: Children = Children {
-    table: tables::ANALYSIS_COURSE_METRICS,
-    cols: COURSE_COLS,
-    order_desc: "complexity_mean",
-    max_rows: super::report_source::MAX_COURSE_ROWS,
-};
-
-/// Rows a run owns in `children.table`.
-async fn run_children(
+/// The plans that were selected in a run, as they were numbered when it was stored.
+///
+/// The one place they are read: without the order, "sample 2" of the report and of
+/// `render_plan_graph` could be another plan than the second one listed here.
+///
+/// # Errors
+/// When the backend fails.
+pub(super) async fn plans_of(
     client: &DbClient,
-    children: &Children,
     run_key: &str,
 ) -> Result<serde_json::Value, crate::core::database::DatabaseError> {
     let filters = QueryFilters::new()
         .eq("run_key", Some(run_key))
-        .order_desc(children.order_desc);
+        .order_asc("plan_index");
+    let limit = Some(super::report_source::MAX_PLAN_ROWS);
+    client
+        .select(tables::ANALYSIS_PLANS, PLAN_COLS, &filters, limit)
+        .await
+}
+
+/// A run's metrics of each course, the most complex first.
+async fn course_metrics_of(
+    client: &DbClient,
+    run_key: &str,
+) -> Result<serde_json::Value, crate::core::database::DatabaseError> {
+    let filters = QueryFilters::new()
+        .eq("run_key", Some(run_key))
+        .order_desc("complexity_mean");
+    let limit = Some(super::report_source::MAX_COURSE_ROWS);
     client
         .select(
-            children.table,
-            children.cols,
+            tables::ANALYSIS_COURSE_METRICS,
+            COURSE_COLS,
             &filters,
-            Some(children.max_rows),
+            limit,
         )
         .await
 }
@@ -172,31 +169,24 @@ async fn attach_children(
     req: &GetDegreeMetricsRequest,
 ) -> Result<(), String> {
     if req.include_plans.unwrap_or(false) {
-        let mut plans = run_children(client, &PLANS, &run.run_key)
-            .await
-            .map_err(|e| e.to_json(&format!("reading the plans of run {}", run.run_key)))?;
-        sort_by_key_field(&mut plans, "plan_index");
+        let plans = plans_of(client, &run.run_key).await.map_err(|e| {
+            e.to_json(
+                &format!("reading the plans of run {}", run.run_key),
+                client.endpoint(),
+            )
+        })?;
         run.plans = Some(plans);
     }
     if req.include_course_metrics.unwrap_or(false) {
-        let metrics = run_children(client, &COURSE_METRICS, &run.run_key)
-            .await
-            .map_err(|e| {
-                e.to_json(&format!(
-                    "reading the course metrics of run {}",
-                    run.run_key
-                ))
-            })?;
+        let metrics = course_metrics_of(client, &run.run_key).await.map_err(|e| {
+            e.to_json(
+                &format!("reading the course metrics of run {}", run.run_key),
+                client.endpoint(),
+            )
+        })?;
         run.course_metrics = Some(metrics);
     }
     Ok(())
-}
-
-/// Sort an array of JSON objects by an integer field, ascending.
-fn sort_by_key_field(rows: &mut serde_json::Value, field: &str) {
-    if let Some(rows) = rows.as_array_mut() {
-        rows.sort_by_key(|r| r.get(field).and_then(serde_json::Value::as_i64));
-    }
 }
 
 /// The newest run of each variant for `program_key`, in brief.
@@ -216,20 +206,39 @@ pub async fn run_summaries(
     let value = client
         .select(tables::ANALYSIS_RUNS, SUMMARY_COLS, &filters, Some(200))
         .await?;
+    Ok(newest_of_each_variant(&value).map(in_brief).collect())
+}
+
+/// The variants of `program_key` that have a run, the one analyzed last first.
+///
+/// # Errors
+/// When the backend fails.
+pub async fn run_variants(
+    client: &DbClient,
+    program_key: &str,
+) -> Result<Vec<String>, crate::core::database::DatabaseError> {
+    let filters = QueryFilters::new()
+        .eq("program_key", Some(program_key))
+        .order_desc("created_at");
+    let value = client
+        .select(tables::ANALYSIS_RUNS, "variant", &filters, Some(200))
+        .await?;
+    let variants = newest_of_each_variant(&value).filter_map(|run| {
+        let variant = run.get("variant")?.as_str()?;
+        Some(variant.to_string())
+    });
+    Ok(variants.collect())
+}
+
+/// The first of `rows` for each variant, which is its newest run where the rows come newest
+/// first.
+fn newest_of_each_variant(rows: &serde_json::Value) -> impl Iterator<Item = serde_json::Value> {
     let mut seen = std::collections::HashSet::new();
-    Ok(value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|r| {
-            let variant = r
-                .get("variant")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            seen.insert(variant.to_string())
-        })
-        .cloned()
-        .collect())
+    let newest = rows.as_array().into_iter().flatten().filter(|run| {
+        let variant = run.get("variant").and_then(serde_json::Value::as_str);
+        seen.insert(variant.unwrap_or_default().to_string())
+    });
+    newest.cloned().collect::<Vec<_>>().into_iter()
 }
 
 /// The newest `variant` run for `program_key`, in brief, or `None` when it has none.
@@ -248,12 +257,53 @@ pub async fn latest_run_summary(
     let value = client
         .select(tables::ANALYSIS_RUNS, SUMMARY_COLS, &filters, Some(1))
         .await?;
-    Ok(value.as_array().and_then(|rows| rows.first()).cloned())
+    let newest = value.as_array().and_then(|rows| rows.first());
+    Ok(newest.cloned().map(in_brief))
 }
 
-/// A run in brief: identity, provenance, headline means.
+/// A run in brief: identity, provenance, headline means and, of `degree_metrics`, only what
+/// says how much each varies.
 const SUMMARY_COLS: &str = "run_key,variant,created_at,analyzer_version,variations_run,\
-complexity_mean,delay_mean,credits_mean";
+complexity_mean,delay_mean,credits_mean,complexity:degree_metrics->complexity,\
+delay:degree_metrics->delay,credits:degree_metrics->credits,\
+blocking_share:degree_metrics->blocking_share";
+
+/// A row of [`SUMMARY_COLS`] with, in place of the full metrics, the coefficients of
+/// variation and the mean blocking share, which is null for a run from before it was kept.
+fn in_brief(mut row: serde_json::Value) -> serde_json::Value {
+    let plans = row["variations_run"].as_u64().unwrap_or(0);
+    if let Some(row) = row.as_object_mut() {
+        for metric in VARIED_METRICS {
+            let stats = row.remove(metric).unwrap_or_default();
+            row.insert(format!("{metric}_cv"), stored_cv(&stats, plans).into());
+        }
+        let share = row.remove("blocking_share").unwrap_or_default();
+        row.insert("blocking_share_mean".to_string(), share["mean"].clone());
+    }
+    row
+}
+
+/// The metrics of a run whose coefficient of variation is given.
+const VARIED_METRICS: [&str; 3] = ["complexity", "delay", "credits"];
+
+/// The coefficient of variation of a stored metric over `plans` plans. Worked out when it is
+/// read, so that a run stored without one has it too.
+fn stored_cv(metric: &serde_json::Value, plans: u64) -> Option<f64> {
+    let stats: MetricStats = serde_json::from_value(metric.clone()).ok()?;
+    stats.cv(usize::try_from(plans).ok()?)
+}
+
+/// Add the coefficient of variation to each metric of `degree_metrics`.
+fn add_cv(degree_metrics: &mut serde_json::Value, plans: u64) {
+    for metric in VARIED_METRICS {
+        if let Some(stats) = degree_metrics
+            .get_mut(metric)
+            .filter(|stats| stats.is_object())
+        {
+            stats["cv"] = stored_cv(stats, plans).into();
+        }
+    }
+}
 
 /// Drop all but the newest run of each variant.
 ///
@@ -285,7 +335,12 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetDegreeMetricsRequest) 
         .await
     {
         Ok(v) => v,
-        Err(e) => return e.to_json(&format!("reading the analysis runs of {program_key}")),
+        Err(e) => {
+            return e.to_json(
+                &format!("reading the analysis runs of {program_key}"),
+                client.endpoint(),
+            )
+        }
     };
 
     let mut runs: Vec<RunRow> = parse_json_array(&value);
@@ -296,6 +351,12 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetDegreeMetricsRequest) 
     }
 
     for run in &mut runs {
+        if let Some(metrics) = &mut run.degree_metrics {
+            let plans = run
+                .variations_run
+                .and_then(|plans| u64::try_from(plans).ok());
+            add_cv(metrics, plans.unwrap_or(0));
+        }
         if let Err(payload) = attach_children(client, run, &req).await {
             return payload;
         }
@@ -313,27 +374,75 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetDegreeMetricsRequest) 
 mod tests {
     use super::*;
 
+    /// A run from before the coefficient was written has it all the same.
     #[test]
-    fn test_sort_by_key_field_orders_by_the_field_and_leaves_non_arrays_alone() {
-        let mut rows = serde_json::json!([
-            {"plan_index": 2}, {"plan_index": 0}, {"other": 1}, {"plan_index": 1}
-        ]);
-        sort_by_key_field(&mut rows, "plan_index");
-        let order: Vec<Option<i64>> = rows
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["plan_index"].as_i64())
-            .collect();
-        assert_eq!(
-            order,
-            [None, Some(0), Some(1), Some(2)],
-            "a missing field sorts first"
-        );
+    fn a_stored_run_is_given_its_coefficients_of_variation_when_it_is_read() {
+        let stats = |mean: f64, std_dev: f64| {
+            serde_json::json!({"min": 1.0, "max": 9.0, "mean": mean, "std_dev": std_dev,
+                "median": 5.0, "q1": 3.0, "q3": 7.0})
+        };
+        let metrics = serde_json::json!({
+            "complexity": stats(200.0, 30.0), "delay": stats(8.0, 0.0),
+            "credits": {"mean": 120.0}, "avg_chain_length": stats(2.0, 1.0)
+        });
+        let mut read = metrics.clone();
+        add_cv(&mut read, 50);
+        assert_eq!(read["complexity"]["cv"], 0.15);
+        assert_eq!(read["complexity"]["mean"], 200.0);
+        assert_eq!(read["delay"]["cv"], 0.0);
+        assert!(read["credits"]["cv"].is_null(), "an incomplete summary");
+        assert!(read["avg_chain_length"].get("cv").is_none());
 
-        let mut object = serde_json::json!({"plan_index": 3});
-        sort_by_key_field(&mut object, "plan_index");
-        assert_eq!(object, serde_json::json!({"plan_index": 3}));
+        let row = |plans: serde_json::Value, metrics: &serde_json::Value| {
+            in_brief(serde_json::json!({"run_key": "r", "complexity_mean": 200.0,
+                "variations_run": plans, "complexity": metrics["complexity"],
+                "delay": metrics["delay"], "credits": metrics["credits"],
+                "blocking_share": metrics["blocking_share"]}))
+        };
+        let brief = row(50.into(), &metrics);
+        assert_eq!(
+            (&brief["complexity_cv"], &brief["delay_cv"]),
+            (&0.15.into(), &0.0.into())
+        );
+        assert!(brief["credits_cv"].is_null());
+        assert!(brief["blocking_share_mean"].is_null(), "a run from before");
+        let mut now = metrics.clone();
+        now["blocking_share"] = stats(0.4, 0.1);
+        assert_eq!(row(50.into(), &now)["blocking_share_mean"], 0.4);
+        assert_eq!(brief["complexity_mean"], 200.0);
+        assert!(brief.get("complexity").is_none(), "{brief}");
+        // One plan cannot vary, and neither can a run that says nothing of itself.
+        assert!(row(1.into(), &metrics)["complexity_cv"].is_null());
+        let empty = row(serde_json::Value::Null, &serde_json::Value::Null);
+        assert!(empty["complexity_cv"].is_null());
+    }
+
+    /// Everything a run stores about a degree is a hundred times what a list of runs needs.
+    #[test]
+    fn a_run_in_brief_asks_for_no_more_than_it_gives() {
+        for column in SUMMARY_COLS.split(',') {
+            let whole = column == "degree_metrics" || column.ends_with(":degree_metrics");
+            assert!(!whole, "{column}");
+        }
+        for metric in VARIED_METRICS.into_iter().chain(["blocking_share"]) {
+            let column = format!("{metric}:degree_metrics->{metric}");
+            assert!(SUMMARY_COLS.split(',').any(|c| c == column), "{column}");
+        }
+    }
+
+    #[test]
+    fn the_newest_run_of_each_variant_is_the_first_one_that_comes() {
+        let run =
+            |key: &str, variant: &str| serde_json::json!({"run_key": key, "variant": variant});
+        let rows = serde_json::json!([
+            run("c", "full"),
+            run("b", "trimmed"),
+            run("a", "full"),
+            run("z", "trimmed")
+        ]);
+        let keys = newest_of_each_variant(&rows).map(|run| run["run_key"].clone());
+        assert_eq!(keys.collect::<Vec<_>>(), ["c", "b"]);
+        assert_eq!(newest_of_each_variant(&serde_json::Value::Null).count(), 0);
     }
 
     fn run(variant: &str, created: &str, complexity: f64) -> RunRow {

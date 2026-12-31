@@ -9,6 +9,7 @@
 //!
 //! The auth token is user-specific and must not be committed to version control.
 
+use crate::core::config::{endpoint_label, normalize_endpoint, write_private};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 use std::path::{Path, PathBuf};
@@ -21,8 +22,16 @@ use std::path::{Path, PathBuf};
 ///
 /// Saved to disk after a successful `nuanalytics db login` and read at startup
 /// to authenticate database operations without requiring a repeated login.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct AuthState {
+    /// The backend that issued the session, and the only one it is sent to.
+    ///
+    /// The endpoint can come from a project's `nuanalytics.toml`, so from whoever wrote the
+    /// folder being worked in; without this, opening such a folder would hand them the
+    /// user's session. Blank in a file saved before 0.8.0, which therefore needs a new
+    /// sign-in.
+    #[serde(default)]
+    pub endpoint: String,
     /// JWT access token used in `Authorization: Bearer` requests
     pub access_token: String,
     /// Refresh token for obtaining a new access token when this one expires
@@ -33,7 +42,25 @@ pub struct AuthState {
     pub user_email: Option<String>,
 }
 
+/// Without the tokens, so that no log line or panic message can carry them.
+impl fmt::Debug for AuthState {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("AuthState")
+            .field("endpoint", &self.endpoint)
+            .field("expires_at", &self.expires_at)
+            .field("user_email", &self.user_email)
+            .finish_non_exhaustive()
+    }
+}
+
 impl AuthState {
+    /// Whether `endpoint` is the backend that issued this session.
+    #[must_use]
+    pub fn belongs_to(&self, endpoint: &str) -> bool {
+        !self.endpoint.is_empty()
+            && normalize_endpoint(&self.endpoint).eq_ignore_ascii_case(normalize_endpoint(endpoint))
+    }
+
     /// Returns `true` if the access token has expired (or is about to in < 60s).
     #[must_use]
     pub fn is_expired(&self) -> bool {
@@ -50,10 +77,6 @@ impl AuthState {
 }
 
 // ============================================================================
-// File path
-// ============================================================================
-
-// ============================================================================
 // Persistence helpers
 // ============================================================================
 
@@ -64,39 +87,52 @@ pub fn load_auth_state(path: &Path) -> Option<AuthState> {
     serde_json::from_str(&content).ok()
 }
 
+/// Load the saved session for use with `endpoint`; `Ok(None)` when there is none.
+///
+/// Every path that goes on to send the session reads it through here.
+///
+/// # Errors
+/// [`RefreshError::OtherBackend`] when a different backend issued it, or it does not say
+/// which one did.
+pub(crate) fn load_session_for(
+    path: &Path,
+    endpoint: &str,
+) -> Result<Option<AuthState>, RefreshError> {
+    match load_auth_state(path) {
+        Some(state) if !state.belongs_to(endpoint) => {
+            Err(RefreshError::OtherBackend(if state.endpoint.is_empty() {
+                format!(
+                    "the session saved at {} was made by a version before 0.8.0 and does not \
+                     say which backend it is for",
+                    path.display()
+                )
+            } else {
+                format!(
+                    "the session saved at {} is for {}, not {}",
+                    path.display(),
+                    state.endpoint,
+                    endpoint_label(endpoint)
+                )
+            }))
+        }
+        state => Ok(state),
+    }
+}
+
 /// Persist an auth state to disk.
 ///
-/// Creates the parent directory if it does not exist, and restricts the file to
-/// owner-only access — it holds a live access token and refresh token.
+/// Creates the parent directory if it does not exist. The file holds a live access token
+/// and refresh token, so it is owner-only from the moment it exists, and it replaces the
+/// previous one in a single step: a reader never sees half a session.
 ///
 /// # Errors
 ///
-/// Returns a string describing the failure if the file cannot be written or its
-/// permissions cannot be tightened.
+/// Returns a string describing the failure if the file cannot be written.
 pub fn save_auth_state(path: &Path, state: &AuthState) -> Result<(), String> {
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent)
-            .map_err(|e| format!("Cannot create dir {}: {e}", parent.display()))?;
-    }
     let content =
         serde_json::to_string_pretty(state).map_err(|e| format!("Serialization error: {e}"))?;
-    std::fs::write(path, content).map_err(|e| format!("Cannot write auth file: {e}"))?;
-    restrict_permissions(path)
-}
-
-/// Restrict the auth file to `0600` so other users on the machine cannot read
-/// the tokens it holds.
-#[cfg(unix)]
-fn restrict_permissions(path: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))
-        .map_err(|e| format!("Cannot restrict auth file permissions: {e}"))
-}
-
-/// No-op on non-Unix platforms, which have no comparable mode bits.
-#[cfg(not(unix))]
-fn restrict_permissions(_path: &Path) -> Result<(), String> {
-    Ok(())
+    write_private(path, &content)
+        .map_err(|e| format!("Cannot write auth file {}: {e}", path.display()))
 }
 
 /// Delete the saved auth state from disk (sign out).
@@ -155,12 +191,13 @@ struct TokenUser {
 }
 
 impl TokenResponse {
-    /// Convert a grant response into the session we persist.
+    /// Convert `endpoint`'s grant response into the session we persist.
     ///
     /// `expires_at` is computed from `expires_in` rather than read from the response,
     /// because self-hosted `GoTrue` does not always send the absolute field.
-    fn into_auth_state(self) -> AuthState {
+    fn into_auth_state(self, endpoint: &str) -> AuthState {
         AuthState {
+            endpoint: normalize_endpoint(endpoint).to_string(),
             access_token: self.access_token,
             refresh_token: self.refresh_token,
             expires_at: chrono::Utc::now().timestamp() + self.expires_in,
@@ -183,6 +220,8 @@ pub enum RefreshError {
     Rejected(String),
     /// The backend answered with a body this client could not parse.
     Malformed(String),
+    /// The saved session was issued by another backend, so nothing was sent.
+    OtherBackend(String),
 }
 
 impl RefreshError {
@@ -190,7 +229,9 @@ impl RefreshError {
     #[must_use]
     pub fn detail(&self) -> &str {
         match self {
-            Self::Transport(m) | Self::Rejected(m) | Self::Malformed(m) => m,
+            Self::Transport(m) | Self::Rejected(m) | Self::Malformed(m) | Self::OtherBackend(m) => {
+                m
+            }
         }
     }
 }
@@ -220,16 +261,9 @@ pub async fn refresh_session(
     let url = format!("{}{REFRESH_TOKEN_PATH}", endpoint.trim_end_matches('/'));
     let body = serde_json::json!({ "refresh_token": refresh_token });
 
-    let response = reqwest::Client::new()
-        .post(&url)
-        .header("apikey", anon_key)
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| {
-            RefreshError::Transport(format!("token refresh request to {url} failed: {e}"))
-        })?;
+    let response = post_grant(&url, anon_key, &body).await.map_err(|e| {
+        RefreshError::Transport(format!("token refresh request to {url} failed: {e}"))
+    })?;
 
     let status = response.status();
     if !status.is_success() {
@@ -243,7 +277,22 @@ pub async fn refresh_session(
         RefreshError::Malformed(format!("token refresh returned malformed JSON: {e}"))
     })?;
 
-    Ok(parsed.into_auth_state())
+    Ok(parsed.into_auth_state(endpoint))
+}
+
+/// Ask the auth server for a token. An answer that refuses is a success here; `Err` means
+/// no answer arrived.
+async fn post_grant(
+    url: &str,
+    anon_key: &str,
+    body: &serde_json::Value,
+) -> Result<reqwest::Response, reqwest::Error> {
+    super::client::http_client()?
+        .post(url)
+        .header("apikey", anon_key)
+        .json(body)
+        .send()
+        .await
 }
 
 // ============================================================================
@@ -320,12 +369,7 @@ pub async fn sign_in_with_password(
     let url = format!("{}{PASSWORD_GRANT_PATH}", endpoint.trim_end_matches('/'));
     let body = serde_json::json!({ "email": email, "password": password });
 
-    let response = reqwest::Client::new()
-        .post(&url)
-        .header("apikey", anon_key)
-        .header("Content-Type", "application/json")
-        .json(&body)
-        .send()
+    let response = post_grant(&url, anon_key, &body)
         .await
         .map_err(|e| SignInError::Transport(format!("sign-in request to {url} failed: {e}")))?;
 
@@ -350,7 +394,7 @@ pub async fn sign_in_with_password(
         .await
         .map_err(|e| SignInError::Malformed(format!("sign-in returned malformed JSON: {e}")))?;
 
-    Ok(parsed.into_auth_state())
+    Ok(parsed.into_auth_state(endpoint))
 }
 
 /// Load the auth file, refreshing the token if it is expired.
@@ -367,12 +411,13 @@ pub async fn sign_in_with_password(
 /// # Errors
 /// Returns a [`RefreshError`] when the file exists but the refresh call failed; the
 /// variant distinguishes "could not reach the backend" from "the backend refused it".
+/// [`RefreshError::OtherBackend`] when the saved session is not for `endpoint`.
 pub async fn load_and_refresh(
     auth_path: &Path,
     endpoint: &str,
     anon_key: &str,
 ) -> Result<Option<AuthState>, RefreshError> {
-    let Some(state) = load_auth_state(auth_path) else {
+    let Some(state) = load_session_for(auth_path, endpoint)? else {
         return Ok(None);
     };
     if state.is_valid() {
@@ -395,11 +440,24 @@ mod tests {
 
     fn make_state(expires_offset_secs: i64) -> AuthState {
         AuthState {
+            endpoint: "https://db.example.edu".to_string(),
             access_token: "tok".to_string(),
             refresh_token: "refresh".to_string(),
             expires_at: chrono::Utc::now().timestamp() + expires_offset_secs,
             user_email: Some("test@example.com".to_string()),
         }
+    }
+
+    #[test]
+    fn a_session_prints_without_its_tokens() {
+        let state = AuthState {
+            access_token: "secret-access".to_string(),
+            refresh_token: "secret-refresh".to_string(),
+            ..make_state(3600)
+        };
+        let shown = format!("{state:?}");
+        assert!(!shown.contains("secret"), "{shown}");
+        assert!(shown.contains("db.example.edu"), "{shown}");
     }
 
     #[test]
@@ -426,6 +484,7 @@ mod tests {
     #[test]
     fn test_is_valid_empty_token() {
         let state = AuthState {
+            endpoint: "https://db.example.edu".to_string(),
             access_token: String::new(),
             refresh_token: "refresh".to_string(),
             expires_at: chrono::Utc::now().timestamp() + 3600,
@@ -530,16 +589,16 @@ mod tests {
         // call wasn't attempted (otherwise it would error out).
         let tmp = tempfile::tempdir().unwrap();
         let path = tmp.path().join("auth.json");
-        let state = make_state(3600);
+        let endpoint = "http://127.0.0.1:1/this-should-not-be-called";
+        let state = AuthState {
+            endpoint: endpoint.to_string(),
+            ..make_state(3600)
+        };
         save_auth_state(&path, &state).unwrap();
 
-        let result = load_and_refresh(
-            &path,
-            "http://127.0.0.1:1/this-should-not-be-called",
-            "anon",
-        )
-        .await
-        .expect("fresh tokens must not trigger a refresh call");
+        let result = load_and_refresh(&path, endpoint, "anon")
+            .await
+            .expect("fresh tokens must not trigger a refresh call");
         let returned = result.expect("auth state should be loaded from disk");
         assert_eq!(returned.access_token, state.access_token);
         assert_eq!(returned.refresh_token, state.refresh_token);

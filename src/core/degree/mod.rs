@@ -24,7 +24,12 @@
 
 pub mod analysis;
 pub mod audit;
+pub mod audit_score;
+pub mod choice_space;
+pub(crate) mod course_pattern;
 pub mod course_reference;
+mod credit_choices;
+pub mod document_metrics;
 pub mod fill_electives;
 pub mod gen_ed_tracker;
 pub mod group_choice;
@@ -34,9 +39,12 @@ pub mod normalize;
 pub mod placeholder;
 pub mod plan_dag;
 pub mod plan_generator;
+mod plan_order;
 pub mod plan_selector;
 pub mod plan_validation;
 pub mod plan_variant;
+mod pool_groups;
+mod prerequisite_depth;
 pub mod requirement_resolver;
 #[cfg(test)]
 pub(crate) mod test_degrees;
@@ -85,12 +93,14 @@ pub use validation::{
 };
 
 // Re-export the shared per-plan DAG builder
+pub use placeholder::is_placeholder_course;
 pub use plan_dag::build_plan_dag;
 
 // Re-export plan generation types
+pub use choice_space::{Choice, ChoiceOption, ChoiceSpace, Selection};
 pub use plan_generator::{
-    default_seed_for_document, default_seed_for_program, is_placeholder_course,
-    PlanGenerationStats, PlanGenerator, PlanGeneratorConfig, SamplingStrategy,
+    default_seed_for_document, default_seed_for_program, PlanGenerationStats, PlanGenerator,
+    PlanGeneratorConfig, SamplingStrategy,
 };
 pub use plan_variant::PlanVariant;
 pub use requirement_resolver::{RequirementResolver, ResolvedRequirement};
@@ -104,13 +114,10 @@ pub use plan_selector::{
 pub use trim::{trim_program, TrimOptions, TrimReport};
 
 // Re-export plan validation types
-pub use plan_validation::{
-    PlanValidationError, PlanValidationResult, PlanValidationStats, PlanValidationWarning,
-    PlanValidator, PlanValidatorConfig,
-};
+pub use plan_validation::{check_plan, PlanCheck};
 
 // Re-export gen-ed tracking types
-pub use gen_ed_tracker::{GenEdSummary, GenEdTracker};
+pub use gen_ed_tracker::GenEdTracker;
 
 // Re-export normalize types
 pub use normalize::{normalize_program, NormalizedCourse, NormalizedProgram};

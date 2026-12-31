@@ -13,6 +13,8 @@ use std::fmt::Write as _;
 
 use clap::ValueEnum;
 
+use crate::commands::printable;
+
 /// How `db query` prints its results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
@@ -22,7 +24,7 @@ pub enum OutputFormat {
     Table,
 }
 
-/// Footer naming the columns dropped for being nested. A constant so the tests cannot
+/// Footer naming what the table leaves out for being nested. A constant so the tests cannot
 /// pass against a message that changed.
 const NESTED_NOTE: &str = "nested, use --format json: ";
 
@@ -40,8 +42,10 @@ pub fn render(json_text: &str, format: OutputFormat) -> String {
         OutputFormat::Json => json_text.to_string(),
         // Not parseable as JSON: hand back what we got rather than swallow it. An engine
         // that failed before producing JSON still has something worth reading.
-        OutputFormat::Table => serde_json::from_str::<serde_json::Value>(json_text)
-            .map_or_else(|_| json_text.to_string(), |v| render_table(&v)),
+        OutputFormat::Table => printable(
+            &serde_json::from_str::<serde_json::Value>(json_text)
+                .map_or_else(|_| json_text.to_string(), |v| render_table(&v)),
+        ),
     }
 }
 
@@ -51,18 +55,19 @@ fn render_table(value: &serde_json::Value) -> String {
     match find_rows(value) {
         Some(rows) if !rows.is_empty() => {
             let mut out = rows_to_table(rows);
-            // Silently dropping a column would make the table look like the whole answer.
-            let nested = nested_columns(rows);
+            // Silently dropping anything would make the table look like the whole answer.
+            let mut nested = nested_columns(rows);
+            nested.extend(unshown_siblings(value, rows));
             if !nested.is_empty() {
                 let _ = write!(out, "\n{NESTED_NOTE}{}", nested.join(", "));
             }
-            // Scalar siblings of the row array carry the context that makes a count
-            // meaningful ("year": 2025, "truncated": true) and would otherwise be lost.
+            // Scalar siblings of the row array, and lists of them, carry the context that
+            // makes a count meaningful ("year": 2025, "urm_groups": [..]) and would
+            // otherwise be lost.
             if let Some(obj) = value.as_object() {
                 let notes: Vec<String> = obj
                     .iter()
-                    .filter(|(_, v)| !v.is_array() && !v.is_object())
-                    .map(|(k, v)| format!("{k}: {}", scalar(v)))
+                    .filter_map(|(k, v)| Some(format!("{k}: {}", footer_value(v)?)))
                     .collect();
                 if !notes.is_empty() {
                     let _ = write!(out, "\n{}", notes.join("  |  "));
@@ -77,13 +82,23 @@ fn render_table(value: &serde_json::Value) -> String {
     }
 }
 
+/// A value short enough for the line under a table: a scalar, or a list of nothing else.
+fn footer_value(value: &serde_json::Value) -> Option<String> {
+    let is_nested = |v: &serde_json::Value| v.is_array() || v.is_object();
+    match value.as_array() {
+        Some(items) if items.is_empty() || items.iter().any(is_nested) => None,
+        Some(items) => Some(items.iter().map(scalar).collect::<Vec<_>>().join(", ")),
+        None => (!is_nested(value)).then(|| scalar(value)),
+    }
+}
+
 /// Tie-break for a response carrying more than one array, in priority order.
 ///
-/// `demographics` and `rows` win over their sibling `cross_tab`, which is the race x
+/// `demographics`, `rows` and `schools` win over their sibling `cross_tab`, which is the race x
 /// gender expansion of the same figures rather than a second subject — `cross_tab` is
 /// excluded by not appearing here at all. `runs` is defensive: `metrics` currently
 /// returns a single array and so takes the sole-array branch instead.
-const SUBJECT_KEYS: [&str; 3] = ["demographics", "rows", "runs"];
+const SUBJECT_KEYS: [&str; 4] = ["demographics", "rows", "schools", "runs"];
 
 /// The array of rows in a response.
 ///
@@ -97,6 +112,10 @@ fn find_rows(value: &serde_json::Value) -> Option<&Vec<serde_json::Value>> {
         return Some(arr);
     }
     let obj = value.as_object()?;
+    // An error may list the accepted values: rows of those would bury the error itself.
+    if obj.contains_key("error") {
+        return None;
+    }
     let mut arrays = obj.values().filter_map(serde_json::Value::as_array);
     let first = arrays.next()?;
     if arrays.next().is_none() {
@@ -152,6 +171,23 @@ fn nested_columns(rows: &[serde_json::Value]) -> Vec<String> {
     nested
 }
 
+/// The keys beside `rows` that hold more than a table's last line can: other lists of
+/// objects, and objects.
+fn unshown_siblings(value: &serde_json::Value, rows: &[serde_json::Value]) -> Vec<String> {
+    let is_rows = |v: &serde_json::Value| v.as_array().is_some_and(|a| a.as_slice() == rows);
+    let is_empty = |v: &serde_json::Value| {
+        v.as_array().is_some_and(Vec::is_empty)
+            || v.as_object().is_some_and(serde_json::Map::is_empty)
+    };
+    value
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter(|(_, v)| !is_rows(v) && !is_empty(v) && footer_value(v).is_none())
+        .map(|(k, _)| k.clone())
+        .collect()
+}
+
 /// Column order: the identity-ish columns above first, then everything else in first-seen
 /// order — which is alphabetical in the common case where every row carries the same keys,
 /// because `serde_json::Map` is a `BTreeMap`. A key only a later row has is appended after
@@ -180,7 +216,10 @@ fn columns(rows: &[serde_json::Value]) -> Vec<String> {
 fn scalar(v: &serde_json::Value) -> String {
     let raw = match v {
         serde_json::Value::Null => String::new(),
-        serde_json::Value::String(s) => s.clone(),
+        // A line break inside a value would split its row.
+        serde_json::Value::String(s) => {
+            s.replace(nu_analytics::core::untrusted::is_steering, "\u{fffd}")
+        }
         other => other.to_string(),
     };
     if raw.chars().count() > MAX_CELL {
@@ -278,6 +317,66 @@ mod tests {
         assert!(out.contains("A University"), "row missing: {out}");
         // The scalar sibling is the context for the rows and must survive.
         assert!(out.contains("count: 2"), "count note missing: {out}");
+    }
+
+    #[test]
+    fn a_list_beside_the_rows_goes_under_the_table_and_does_not_stop_it() {
+        // The shape of `db query demographics --group-by school`.
+        let text = json!({
+            "count": 1,
+            "schools": [{"unitid": 1, "name": "A University", "total_completions": 9}],
+            "urm_groups": ["Hispanic/Latino", "Black or African American"],
+            "nothing": [],
+        })
+        .to_string();
+        let out = render(&text, OutputFormat::Table);
+        assert!(out.starts_with("unitid"), "not a table: {out}");
+        assert!(
+            out.contains("urm_groups: Hispanic/Latino, Black or African American"),
+            "the list is lost: {out}"
+        );
+        assert!(
+            !out.contains("nothing"),
+            "an empty list says nothing: {out}"
+        );
+    }
+
+    #[test]
+    fn a_table_names_the_parts_of_the_answer_it_leaves_out() {
+        let text = json!({
+            "demographics": [{"group": "Women", "completions": 9, "detail": {"a": 1}}],
+            "cross_tab": [{"group": "Asian", "women_count": 1}],
+            "filters": {"year": 2025},
+            "empty": [],
+            "urm_groups": ["Hispanic/Latino"],
+            "group_by": "total",
+        })
+        .to_string();
+        let out = render(&text, OutputFormat::Table);
+        assert!(
+            out.contains(&format!("{NESTED_NOTE}detail, cross_tab, filters\n")),
+            "{out}"
+        );
+    }
+
+    #[test]
+    fn control_characters_never_reach_the_terminal() {
+        let hostile = "A\u{1b}[31mB\u{7}\nC\u{9b}2J";
+        let text = json!({"rows": [{"name": hostile}], "note": hostile, "list": [hostile]});
+        let out = render(&text.to_string(), OutputFormat::Table);
+        assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+        // Header, rule, one row, a blank line and the footer: the name added no line.
+        assert_eq!(out.lines().count(), 5, "{out:?}");
+
+        // Answers with no single list of rows print as JSON, which escapes ESC but not the
+        // one-character form of `ESC [`.
+        for answer in [
+            json!({"error": "several match", "matches": [hostile]}),
+            json!([{"document": {"name": hostile}}]),
+        ] {
+            let out = render(&answer.to_string(), OutputFormat::Table);
+            assert!(!out.chars().any(|c| c.is_control() && c != '\n'), "{out:?}");
+        }
     }
 
     #[test]

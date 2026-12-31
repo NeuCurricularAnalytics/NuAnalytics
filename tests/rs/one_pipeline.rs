@@ -98,14 +98,18 @@ fn the_mcp_and_the_cli_configuration_give_identical_results() {
             (
                 "complexity",
                 &stats.total_complexity,
-                mcp.complexity.as_ref(),
+                mcp.complexity.as_ref().map(|varied| &varied.stats),
             ),
             (
                 "longest delay",
                 &stats.longest_delay,
-                mcp.longest_delay.as_ref(),
+                mcp.longest_delay.as_ref().map(|varied| &varied.stats),
             ),
-            ("credits", &stats.total_credits, mcp.total_credits.as_ref()),
+            (
+                "credits",
+                &stats.total_credits,
+                mcp.total_credits.as_ref().map(|varied| &varied.stats),
+            ),
             (
                 "average chain length",
                 &stats.avg_chain_length,

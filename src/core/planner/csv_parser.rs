@@ -7,6 +7,7 @@
 //! 2. **Second pass**: Determine storage keys (handling duplicates)
 //! 3. **Third pass**: Add prerequisites, corequisites using resolved keys
 
+use super::csv_format;
 use crate::core::models::{Course, Degree, Plan, School};
 use std::collections::HashMap;
 use std::error::Error;
@@ -170,6 +171,9 @@ fn create_school_from_metadata(metadata: &CurriculumMetadata) -> School {
 
 /// Finds the courses section and extracts headers
 ///
+/// It starts at the row whose first cell is `Courses`, or `Courses:`. A curriculum can have the word in its
+/// name, and the file then read from its second line on.
+///
 /// The header is the first non-blank line after the `Courses` row: a blank line between
 /// them is common — empty in hand-written files, `,,,,` in spreadsheet exports — and
 /// reading it as the header made every course line fail.
@@ -182,7 +186,11 @@ fn create_school_from_metadata(metadata: &CurriculumMetadata) -> School {
 fn find_courses_section(lines: &[&str]) -> Result<(usize, Vec<String>), Box<dyn Error>> {
     let courses_row = lines
         .iter()
-        .position(|line| line.to_lowercase().contains("courses"))
+        .position(|line| {
+            let first = &parse_csv_line(line)[0];
+            let name = first.trim_end_matches(':').trim();
+            name.eq_ignore_ascii_case("courses")
+        })
         .ok_or("No 'Courses' section found in CSV")?;
 
     let header_row = (courses_row + 1..lines.len())
@@ -294,23 +302,10 @@ fn finalize_school(
     Ok(())
 }
 
-/// Normalizes a raw CSV field by stripping problematic characters
-///
-/// Removes:
-/// - Leading/trailing whitespace
-/// - Double quotes from quoted fields
-/// - Byte Order Mark (BOM) character `\u{feff}`
-/// - Zero-width space `\u{200b}`
-fn clean_field(field: &str) -> String {
-    field
-        .trim_matches(|c: char| c.is_whitespace() || c == '"' || c == '\u{feff}' || c == '\u{200b}')
-        .to_string()
-}
-
 /// A line with no content: empty, or — as a spreadsheet exports an empty row — only
 /// separators and blank fields (`,,,,`).
 fn is_blank_row(line: &str) -> bool {
-    line.split(',').all(|field| clean_field(field).is_empty())
+    parse_csv_line(line).iter().all(String::is_empty)
 }
 
 /// Parses curriculum metadata from the header section of the CSV
@@ -363,12 +358,13 @@ fn parse_metadata(lines: &[&str]) -> Result<CurriculumMetadata, Box<dyn Error>> 
     Ok(metadata)
 }
 
-/// Splits a CSV line into individual cleaned fields
-///
-/// Simple comma-based splitting with field cleanup. Does not handle
-/// quoted fields containing commas (use proper CSV parser for complex files).
+/// Splits a CSV line into individual cleaned fields. A comma inside a quoted field is part
+/// of it: `"Mind, Brain, and Behavior"` is one name, not three columns.
 fn parse_csv_line(line: &str) -> Vec<String> {
-    line.split(',').map(clean_field).collect()
+    csv_format::split_line(line)
+        .iter()
+        .map(|field| csv_format::unmarked(csv_format::clean(field)).to_string())
+        .collect()
 }
 
 /// Parses a single course line from the CSV into a Course object
@@ -379,8 +375,6 @@ fn parse_csv_line(line: &str) -> Vec<String> {
 /// # Errors
 /// Returns an error if required fields (Prefix, Number) are missing
 fn parse_course_line(line: &str, headers: &[String]) -> Result<Course, Box<dyn Error>> {
-    let _fields = parse_csv_line(line);
-
     let name = get_field(line, "Course Name", headers).unwrap_or_default();
     let prefix = get_field(line, "Prefix", headers).unwrap_or_default();
     let number = get_field(line, "Number", headers).unwrap_or_default();
@@ -553,6 +547,13 @@ mod tests {
         assert_eq!(normalize_course_key("   "), "");
     }
 
+    /// The mark that keeps a spreadsheet from running a name is not part of the name.
+    #[test]
+    fn a_name_marked_as_text_is_read_without_the_mark() {
+        let fields = parse_csv_line("1,\"'=1+1\", '@x ,'t Hooft");
+        assert_eq!(fields, ["1", "=1+1", "@x", "'t Hooft"]);
+    }
+
     #[test]
     fn test_parse_csv_line() {
         let line = "CS1800,Discrete Structures,CS,1800,CS1700,CS1801,false,4.0,";
@@ -568,28 +569,23 @@ mod tests {
     #[test]
     fn test_parse_csv_line_with_quotes() {
         let line = "1,\"Course With, Comma\",CS,101,,,3.0";
-        let fields = parse_csv_line(line);
-        // Note: Simple comma split doesn't handle quoted commas properly
-        // This documents expected behavior
-        assert!(fields.len() >= 7);
+        assert_eq!(
+            parse_csv_line(line),
+            ["1", "Course With, Comma", "CS", "101", "", "", "3.0"]
+        );
     }
 
     #[test]
-    fn test_clean_field_removes_bom() {
-        let with_bom = "\u{feff}Curriculum";
-        assert_eq!(clean_field(with_bom), "Curriculum");
-    }
-
-    #[test]
-    fn test_clean_field_removes_quotes() {
-        assert_eq!(clean_field("\"quoted\""), "quoted");
-        assert_eq!(clean_field("  \"spaced\"  "), "spaced");
-    }
-
-    #[test]
-    fn test_clean_field_removes_zero_width_space() {
-        // Zero-width space at beginning is trimmed
-        assert_eq!(clean_field("\u{200b}Test"), "Test");
+    fn test_parse_csv_line_cleans_each_field() {
+        for (line, field) in [
+            ("\u{feff}Curriculum", "Curriculum"),
+            ("\u{feff}\"Curriculum\"", "Curriculum"),
+            ("\"quoted\"", "quoted"),
+            ("  \"spaced\"  ", "spaced"),
+            ("\u{200b}Test", "Test"),
+        ] {
+            assert_eq!(parse_csv_line(line), [field], "{line:?}");
+        }
     }
 
     #[test]
@@ -659,6 +655,22 @@ mod tests {
                 (got, _) => panic!("{name}: {:?}", got.map(|s| s.courses().len())),
             }
         }
+    }
+
+    /// `degree analyze` writes the plans of a degree under its name, and that can have the word.
+    #[test]
+    fn a_curriculum_can_have_the_word_courses_in_its_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("plan.csv");
+        fs::write(
+            &path,
+            "Curriculum,Fine Arts Courses\nInstitution,T\nCourses:\n\
+             Course ID,Course Name,Prefix,Number,Credit Hours\n1,Drawing,ART,101,3\n",
+        )
+        .expect("write");
+        let school = parse_curriculum_csv(&path).expect("reads");
+        assert_eq!(school.plans[0].name, "Fine Arts Courses");
+        assert!(school.get_course("ART101").is_some());
     }
 
     #[test]

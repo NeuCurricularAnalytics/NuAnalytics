@@ -19,8 +19,8 @@ use serde_json::Value;
 use std::collections::BTreeSet;
 
 use super::degree_fixtures::{
-    ASU, BELLEVUE, BOWDOIN, CALSTATELA, COC, LIBERTY, METRO, NMSU, RIC, SYRACUSE, TULANE, TXSTATE,
-    WKU,
+    ASU, BELLEVUE, BOWDOIN, CALSTATELA, COC, CSU_CALC_READY, LIBERTY, METRO, NMSU, RIC, SYRACUSE,
+    TULANE, TXSTATE, WKU,
 };
 
 /// Key paths in a JSON document, with map keys under `courses` / `requirements`
@@ -105,7 +105,7 @@ fn parsing_and_reserializing_a_degree_keeps_every_field() {
     ];
 
     let mut report = Vec::new();
-    for (name, body) in fixtures {
+    for (name, body) in fixtures.into_iter().chain(CSU_CALC_READY) {
         let source: Value = serde_json::from_str(body).expect("fixture is valid JSON");
         let program = parse_degree_json(body).expect("fixture parses as a unified degree");
         let round_tripped = to_unified_value(&program).expect("program re-serializes");
@@ -147,7 +147,7 @@ fn parsing_and_reserializing_a_degree_keeps_every_field() {
 }
 
 /// The vendored fixtures cover the high-volume fields — `external_*` (41 nodes across 8
-/// of them) and `conversion_warnings` (all 13) — but not the rare ones: course-level
+/// of the first 13) and `conversion_warnings` (all 13) — but not the rare ones: course-level
 /// `grade_minimum`, `source_url_final`, `needs_review`, `gpa_minimum_note` and
 /// `corrections_applied` appear 520/15/1/1/1 times in a 1,088-degree corpus and in none
 /// of the 13. Note `grade_minimum` exists on both `degree` and a course; only the degree

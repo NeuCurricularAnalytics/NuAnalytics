@@ -10,7 +10,10 @@
 use rmcp::schemars;
 use serde::Deserialize;
 
+use crate::core::degree::audit::{prerequisite_remark, PrerequisiteShareLimits, RemarkLevel};
+use crate::core::degree::document_metrics::{DocumentMetrics, RecordedPrerequisites};
 use crate::core::degree::parse_degree_auto;
+use crate::core::DegreeProgram;
 use crate::mcp::tools::shared::DegreeSourceArgs;
 
 /// Where a comparison's metrics come from. Omitted, each entry follows its source: a
@@ -22,7 +25,7 @@ pub enum CompareMetrics {
     Fresh,
     /// The newest stored run of `variant`. Reproducible and cheap; stored programs only.
     Stored,
-    /// Identity only.
+    /// Identity and the document's own metrics only.
     None,
 }
 
@@ -47,13 +50,13 @@ pub struct CompareDegreesRequest {
     pub sources: Vec<CompareSource>,
     /// Where the metrics come from.
     #[schemars(
-        description = "Omitted: each stored program's newest stored run, and a fresh enumeration for any other source. \"fresh\" enumerates every degree now, stored programs included; \"stored\" reads stored runs only (stored programs); \"none\" gives identity only."
+        description = "Omitted: each stored program's newest stored run, and a fresh enumeration for any other source. \"fresh\" enumerates every degree now, stored programs included; \"stored\" reads stored runs only (stored programs); \"none\" gives identity and document_metrics only."
     )]
     #[serde(default)]
     pub metrics: Option<CompareMetrics>,
     /// Stored metrics: which variant's run.
     #[schemars(
-        description = "Stored metrics only: the run variant, \"full\" (default) or \"trimmed\""
+        description = "Stored metrics only: the run variant, \"full\" (default) or \"trimmed\", read for every stored program among the sources"
     )]
     pub variant: Option<String>,
     /// Fresh metrics: cap on plans per degree.
@@ -62,6 +65,12 @@ pub struct CompareDegreesRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_usize")]
     pub max_plans: Option<usize>,
+    /// Options a pool needs for its credits to count as elective in `document_metrics`.
+    #[schemars(
+        description = "document_metrics: how many options a requirement must offer for its credits to count as elective (default 5)"
+    )]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_usize")]
+    pub elective_min_options: Option<usize>,
 }
 
 /// A degree the server has loaded, ready to compare.
@@ -99,6 +108,8 @@ pub fn fresh_metrics(yaml: &str, max_plans: Option<usize>) -> serde_json::Value 
         "complexity": response.complexity,
         "longest_delay": response.longest_delay,
         "total_credits": response.total_credits,
+        "blocking_share": response.blocking_share,
+        "highest_blocking_course": response.highest_blocking_course,
     })
 }
 
@@ -126,6 +137,30 @@ pub fn refuse_fresh_settings(
     Some(crate::mcp::tools::shared::bad_arguments(message))
 }
 
+/// Refuse `variant` where no entry would be read from a stored run.
+///
+/// That is `metrics` "fresh" or "none", or `metrics` omitted with no stored program among
+/// the sources. With `metrics="stored"` it stands: an entry that is not a stored program
+/// then says so itself.
+#[must_use]
+pub fn refuse_unread_variant(
+    variant: Option<&str>,
+    mode: Option<CompareMetrics>,
+    degrees: &[LoadedDegree],
+) -> Option<String> {
+    variant?;
+    let message = match mode {
+        Some(CompareMetrics::Stored) => return None,
+        Some(other) => format!(
+            "variant selects a stored run, and metrics=\"{}\" reads none. Drop one of the two.",
+            other.name()
+        ),
+        None if degrees.iter().any(|d| d.program_key.is_some()) => return None,
+        None => "variant selects a stored program's run, and no source here is a stored program: each is enumerated afresh.".to_string(),
+    };
+    Some(crate::mcp::tools::shared::bad_arguments(message))
+}
+
 impl CompareMetrics {
     /// The name the request and the response use.
     const fn name(self) -> &'static str {
@@ -148,12 +183,16 @@ pub fn compare_json(
     degrees: Vec<LoadedDegree>,
     mode: Option<CompareMetrics>,
     max_plans: Option<usize>,
+    elective_min_options: usize,
     stored: &dyn Fn(&str) -> Result<serde_json::Value, String>,
 ) -> String {
+    let mut warnings: Vec<String> = Vec::new();
     let entries: Vec<serde_json::Value> = degrees
         .into_iter()
         .map(|d| {
-            let mut entry = identity(&d);
+            let program = parse_degree_auto(&d.text).ok().map(|(program, _)| program);
+            warnings.extend(program.as_ref().and_then(|program| warning(&d, program)));
+            let mut entry = identity(&d, program.as_ref(), elective_min_options);
             let this = mode.unwrap_or_else(|| {
                 if d.program_key.is_some() {
                     CompareMetrics::Stored
@@ -172,11 +211,15 @@ pub fn compare_json(
             entry
         })
         .collect();
-    crate::core::json::to_json_pretty(&serde_json::json!({
+    let mut comparison = serde_json::json!({
         "count": entries.len(),
         "metrics": mode.map_or("by_source", CompareMetrics::name),
         "degrees": entries,
-    }))
+    });
+    if !warnings.is_empty() {
+        comparison["warnings"] = warnings.into();
+    }
+    crate::core::json::to_json_pretty(&comparison)
 }
 
 /// A stored program's newest run, or `{"error": why}` when it has none.
@@ -192,10 +235,26 @@ fn stored_metrics(
     stored(key).unwrap_or_else(|why| serde_json::json!({ "error": why }))
 }
 
-/// Who a degree is: label, source, and what it says about itself.
-fn identity(d: &LoadedDegree) -> serde_json::Value {
-    let parsed = parse_degree_auto(&d.text).ok().map(|(p, _)| p);
-    let degree = parsed.as_ref().map(|p| &p.degree);
+/// What makes comparing a degree with others misleading: too few prerequisites recorded.
+fn warning(d: &LoadedDegree, program: &DegreeProgram) -> Option<String> {
+    let recorded = RecordedPrerequisites::of(&program.courses);
+    let remark = prerequisite_remark(recorded, PrerequisiteShareLimits::default())?;
+    let degree = &program.degree;
+    let name = d.label.as_ref().unwrap_or(&degree.name);
+    // Many schools have a degree of the same name.
+    let of = degree.institution.as_ref();
+    let of = of.map_or_else(String::new, |institution| format!(" ({institution})"));
+    (remark.level == RemarkLevel::Warning).then(|| format!("{name}{of}: {}", remark.message))
+}
+
+/// Who a degree is, and what its document says whichever run its metrics come from: label,
+/// source, facts and `document_metrics`.
+fn identity(
+    d: &LoadedDegree,
+    program: Option<&DegreeProgram>,
+    elective_min_options: usize,
+) -> serde_json::Value {
+    let degree = program.map(|p| &p.degree);
     serde_json::json!({
         "label": d.label.clone().or_else(|| degree.map(|g| g.name.clone())),
         "source": d.source,
@@ -203,13 +262,15 @@ fn identity(d: &LoadedDegree) -> serde_json::Value {
         "name": degree.map(|g| g.name.clone()),
         "institution": degree.and_then(|g| g.institution.clone()),
         "total_credits": degree.and_then(|g| g.total_credits),
-        "course_count": parsed.as_ref().map(|p| p.courses.len()),
+        "course_count": program.map(|p| p.courses.len()),
+        "document_metrics": program.map(|p| DocumentMetrics::figures_of(p, elective_min_options)),
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS;
 
     #[test]
     fn test_fresh_metrics_returns_metrics_for_valid_yaml() {
@@ -291,6 +352,7 @@ courses:
             vec![loaded(yaml, Some("prog:none"))],
             Some(CompareMetrics::Stored),
             None,
+            DEFAULT_ELECTIVE_MIN_OPTIONS,
             &stored,
         ))
         .unwrap();
@@ -312,6 +374,7 @@ courses:
             vec![loaded(yaml, Some("prog:1")), loaded(yaml, None)],
             Some(CompareMetrics::Stored),
             None,
+            DEFAULT_ELECTIVE_MIN_OPTIONS,
             &stored,
         ))
         .expect("json");
@@ -344,6 +407,7 @@ courses:
             vec![loaded(tiny, Some("prog:1")), loaded(tiny, None)],
             None,
             None,
+            DEFAULT_ELECTIVE_MIN_OPTIONS,
             &stored,
         ))
         .expect("json");
@@ -390,9 +454,105 @@ courses:
             vec![loaded(yaml, None)],
             Some(CompareMetrics::None),
             None,
+            DEFAULT_ELECTIVE_MIN_OPTIONS,
             &never,
         ))
         .expect("json");
         assert!(out["degrees"][0].get("metrics").is_none());
+    }
+
+    #[test]
+    fn a_degree_with_few_prerequisites_recorded_is_warned_of() {
+        let degree = |prerequisites: &str| {
+            format!(
+                "degree: {{ id: t, name: T }}\nrequirements: {{}}\ncourses:\n  \
+                 CS1: {{ title: A, prefix: CS, number: '1', credits: 3 }}\n  \
+                 CS2: {{ title: B, prefix: CS, number: '2', credits: 3{prerequisites} }}\n"
+            )
+        };
+        let never = |_: &str| panic!("no stored run is read");
+        let compare = |texts: [&str; 2]| -> serde_json::Value {
+            let degrees = texts.map(|text| loaded(text, None)).into();
+            let none = Some(CompareMetrics::None);
+            let json = compare_json(degrees, none, None, DEFAULT_ELECTIVE_MIN_OPTIONS, &never);
+            serde_json::from_str(&json).expect("json")
+        };
+        let (none, half) = (degree(""), degree(", prerequisites: CS1"));
+        let warnings = &compare([&half, &none])["warnings"];
+        assert_eq!(warnings.as_array().map(Vec::len), Some(1), "{warnings}");
+        let warning = warnings[0].as_str().expect("text");
+        assert!(warning.contains("0 of 2 courses (0.0%)"), "{warning}");
+        // Two schools can have a degree of the same name.
+        let named = none.replace("name: T }", "name: T, institution: 'Example State' }");
+        let warning = &compare([&half, &named])["warnings"][0];
+        let warning = warning.as_str().expect("text");
+        assert!(
+            warning.starts_with("T (Example State): 0 of 2"),
+            "{warning}"
+        );
+        assert!(compare([&half, &half]).get("warnings").is_none());
+    }
+
+    /// They come from the document, so no choice of run changes them or leaves them out.
+    #[test]
+    fn document_metrics_come_with_every_entry_whatever_its_metrics() {
+        let yaml = include_str!("../../../samples/degrees/csu-cs-bscs-general.yaml");
+        let (program, _) = parse_degree_auto(yaml).expect("the sample parses");
+        let run = |_: &str| Ok(serde_json::json!({}));
+        for elective_min_options in [DEFAULT_ELECTIVE_MIN_OPTIONS, 2] {
+            // The figures alone: what is said of each requirement would fill a comparison.
+            let figures = DocumentMetrics::figures_of(&program, elective_min_options);
+            let expected = serde_json::to_value(figures).unwrap();
+            assert!(expected.get("effective_choice_bits").is_some());
+            assert!(expected.get("usable_options").is_none());
+            assert!(expected.get("nominal_choice_by_requirement").is_none());
+            for mode in [CompareMetrics::None, CompareMetrics::Stored] {
+                let out: serde_json::Value = serde_json::from_str(&compare_json(
+                    vec![loaded(yaml, Some("prog:1"))],
+                    Some(mode),
+                    None,
+                    elective_min_options,
+                    &run,
+                ))
+                .expect("json");
+                assert_eq!(out["degrees"][0]["document_metrics"], expected, "{mode:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn variant_is_refused_where_no_stored_run_is_read() {
+        let degree = |stored: bool| LoadedDegree {
+            label: None,
+            text: String::new(),
+            program_key: stored.then(|| "prog:1|x".to_string()),
+            source: serde_json::Value::Null,
+        };
+        let (stored, fresh) = (vec![degree(true), degree(false)], vec![degree(false)]);
+        for (variant, mode, degrees, refused) in [
+            (None, Some(CompareMetrics::Fresh), &stored, false),
+            (Some("trimmed"), None, &stored, false),
+            (
+                Some("trimmed"),
+                Some(CompareMetrics::Stored),
+                &stored,
+                false,
+            ),
+            // Each entry says it is not a stored program; the variant is not the problem.
+            (Some("trimmed"), Some(CompareMetrics::Stored), &fresh, false),
+            (Some("trimmed"), Some(CompareMetrics::Fresh), &stored, true),
+            (Some("trimmed"), Some(CompareMetrics::None), &stored, true),
+            (Some("trimmed"), None, &fresh, true),
+        ] {
+            let refusal = refuse_unread_variant(variant, mode, degrees);
+            assert_eq!(
+                refusal.is_some(),
+                refused,
+                "{variant:?} {mode:?}: {refusal:?}"
+            );
+            if let Some(refusal) = refusal {
+                assert!(refusal.contains("bad_arguments"), "{refusal}");
+            }
+        }
     }
 }

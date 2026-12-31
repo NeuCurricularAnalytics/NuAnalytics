@@ -168,6 +168,16 @@ fn academic_year_of_date(date: &str) -> Option<i32> {
     })
 }
 
+/// Whether `code` is one whole CIP code, such as `11.0701`.
+#[must_use]
+pub fn is_cip(code: &str) -> bool {
+    code.len() == 7
+        && code.bytes().enumerate().all(|(place, letter)| match place {
+            2 => letter == b'.',
+            _ => letter.is_ascii_digit(),
+        })
+}
+
 /// The IPEDS award level a degree type implies, when it implies one.
 ///
 /// Only the unambiguous ones. A certificate spans IPEDS levels 1, 2, 4, 6 and 8, and a
@@ -176,8 +186,11 @@ fn academic_year_of_date(date: &str) -> Option<i32> {
 pub fn default_award_level(degree_type: &str) -> Option<i32> {
     match degree_type.trim().to_ascii_uppercase().as_str() {
         "AA" | "AS" | "AAS" => Some(3),
-        "BS" | "BA" | "BSE" | "BAS" | "BFA" | "BBA" | "AB" | "BSC" | "BASC" => Some(5),
+        "BS" | "BA" | "BSE" | "BAS" | "BFA" | "BBA" | "AB" | "BSC" | "BASC" | "SCB" | "BCS"
+        | "BACS" | "BCOSC" | "BSCS" | "BSA" | "BSBA" | "BENG" | "BTECH" | "BT" | "BICT"
+        | "BMATH" | "BA/BS" | "BS/BA" => Some(5),
         "MS" | "MA" | "MENG" | "MBA" | "MSC" | "MPS" => Some(7),
+        "PHD" => Some(17),
         _ => None,
     }
 }
@@ -1223,7 +1236,7 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(report.unconfirmed, ["p:1"]);
-        assert!(report.changed.is_empty());
+        crate::test_util::assert_empty(&report.changed);
         assert_eq!(backend.write_count(), 1);
     }
 
@@ -1277,7 +1290,7 @@ mod tests {
             .map(|c| c.program_key.as_str())
             .collect();
         assert_eq!(changed, ["p:2023"], "{:?}", r.reapplied);
-        assert!(r.reapplied.uncovered.is_empty());
+        crate::test_util::assert_empty(&r.reapplied.uncovered);
         assert_eq!(
             backend.write_count(),
             0,
@@ -1404,7 +1417,7 @@ mod tests {
         assert_eq!(unbuilt.len(), 1);
         // An empty registry reads nothing more.
         let empty = test_backend::routed(Vec::new()).await;
-        assert!(list(&empty.client, &[], false).await.unwrap().is_empty());
+        crate::test_util::assert_empty(&list(&empty.client, &[], false).await.unwrap());
     }
 
     #[tokio::test]
@@ -1488,13 +1501,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cip_is_one_whole_code() {
+        assert!(is_cip("11.0701"));
+        for other in [
+            "",
+            " ",
+            ",",
+            "11",
+            "11.07",
+            "11.07.1",
+            "11.0701 ",
+            "11.0701,52.0201",
+            "110701",
+            "ab.cdef",
+        ] {
+            assert!(!is_cip(other), "{other:?}");
+        }
+    }
+
+    #[test]
     fn test_default_award_level_only_where_unambiguous() {
         for (t, want) in [
             ("BS", Some(5)),
             ("ba", Some(5)),
             ("MS", Some(7)),
             ("AS", Some(3)),
+            ("ScB", Some(5)),
+            ("BCS", Some(5)),
+            ("BA/BS", Some(5)),
+            ("PhD", Some(17)),
             ("CERT", None),
+            ("Badge", None),
+            ("BS/MS", None),
             ("MINOR", None),
             ("certificate", None),
             ("", None),

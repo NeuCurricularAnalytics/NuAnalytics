@@ -9,16 +9,15 @@
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
+use crate::core::degree::json_parser::Conversion;
 use crate::core::degree::{
-    convert_landscape, extract_cluster_programs, parse_degree_auto,
-    parse_degree_json_with_warnings, serialize_degree_yaml, to_unified_value,
-    unified_value_to_string, DegreeParseError,
+    extract_cluster_programs, parse_degree_auto, serialize_degree_json, serialize_degree_yaml,
 };
 use crate::core::json::{deserialize_opt_bool, to_json_pretty};
-use crate::core::DegreeProgram;
 use crate::mcp::cache::yaml_cache;
 use crate::mcp::tools::shared::{
-    deliver_output, DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_VALIDATE_DEGREE,
+    deliver_output, format_degree_parse_error, shorten_quotes, DegreeSourceArgs, FileKind,
+    ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_VALIDATE_DEGREE,
 };
 
 /// Format a converted degree is written in.
@@ -82,6 +81,8 @@ pub struct ConvertOptions<'a> {
     pub output_path: Option<&'a str>,
     /// Replace `output_path` if it exists.
     pub overwrite: bool,
+    /// Whether the degree is a program of the database, which is exported as it is stored.
+    pub is_stored: bool,
 }
 
 /// One program entry in a cluster file's inventory.
@@ -96,7 +97,7 @@ pub struct ClusterProgramInfo {
 }
 
 /// Response from `convert_degree`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct ConvertResponse {
     /// Whether conversion (or inventory) succeeded.
     pub success: bool,
@@ -121,6 +122,11 @@ pub struct ConvertResponse {
     /// Data-quality warnings raised during conversion (defaulted credits, etc.).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub conversion_warnings: Vec<String>,
+    /// The requirements that conversion marked `fills_to_total`: free electives that are only
+    /// there to reach the degree's total. The mark changes how each plan sizes them, so it is
+    /// said, for a wrong one to be corrected.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub fills_to_total_set_on: Vec<String>,
     /// Inventory of programs (populated for a cluster file with no `program`).
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub programs: Vec<ClusterProgramInfo>,
@@ -139,90 +145,66 @@ impl ConvertResponse {
     /// A failed response carrying `msg` as the error.
     fn error(msg: impl std::fmt::Display) -> Self {
         Self {
-            success: false,
             error: Some(msg.to_string()),
-            code: None,
             input_kind: "single",
-            program_count: 0,
             format: OutputFormat::default().as_str(),
-            content: None,
-            path: None,
-            conversion_warnings: Vec::new(),
-            programs: Vec::new(),
-            cache_id: None,
-            note: None,
-            tool_followups: Vec::new(),
+            ..Self::default()
         }
     }
-}
-
-/// Serialize a degree program to the unified JSON string.
-fn to_unified_json(program: &DegreeProgram, pretty: bool) -> Result<String, DegreeParseError> {
-    let value = to_unified_value(program)?;
-    unified_value_to_string(&value, pretty).map_err(|e| {
-        DegreeParseError::json_message(format!("Failed to serialize unified JSON: {e}"))
-    })
 }
 
 /// What a degree's text turned out to hold.
 enum Parsed {
     /// One program.
     Program {
-        /// The program, parsed or converted.
-        program: Box<DegreeProgram>,
-        /// What conversion had to guess or drop.
-        warnings: Vec<String>,
+        /// The program, ready to be written.
+        conversion: Box<Conversion>,
         /// `"single"` or `"cluster"`, as [`ConvertResponse::input_kind`].
         input_kind: &'static str,
         /// Programs the input held.
         program_count: usize,
     },
     /// A cluster file's inventory, returned as is.
-    Inventory(ConvertResponse),
+    Inventory(Box<ConvertResponse>),
 }
 
 /// Parse `text` — YAML, unified JSON, an ai-landscape program or cluster file.
-fn parse(text: &str, program: Option<&str>) -> Result<Parsed, String> {
-    if !text.trim_start().starts_with('{') {
-        let (prog, warnings) = parse_degree_auto(text).map_err(|e| e.to_string())?;
-        return Ok(Parsed::single(prog, warnings));
-    }
-    let value: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("Invalid JSON: {e}"))?;
-    if let Some(programs) = extract_cluster_programs(&value) {
-        return pick_cluster_program(&programs, program);
-    }
-    let (prog, warnings) = parse_degree_json_with_warnings(text).map_err(|e| e.to_string())?;
-    Ok(Parsed::single(prog, warnings))
-}
-
-impl Parsed {
-    /// A file holding one program.
-    fn single(program: DegreeProgram, warnings: Vec<String>) -> Self {
-        Self::Program {
-            program: Box::new(program),
-            warnings,
-            input_kind: "single",
-            program_count: 1,
+fn parse(text: &str, opts: &ConvertOptions<'_>) -> Result<Parsed, String> {
+    if text.trim_start().starts_with('{') {
+        let value: serde_json::Value = serde_json::from_str(text)
+            .map_err(|e| shorten_quotes(&format!("Invalid JSON: {e}")))?;
+        if let Some(programs) = extract_cluster_programs(&value) {
+            return pick_cluster_program(&programs, opts.program);
         }
     }
+    let read = parse_degree_auto(text).map_err(|e| format_degree_parse_error(&e))?;
+    let conversion = if opts.is_stored {
+        Conversion::of_stored(read)
+    } else {
+        Conversion::of(read)
+    };
+    Ok(Parsed::Program {
+        conversion: Box::new(conversion),
+        input_kind: "single",
+        program_count: 1,
+    })
 }
 
 /// Convert a degree's text as `opts` says.
 #[must_use]
 pub fn execute(text: &str, opts: &ConvertOptions<'_>) -> ConvertResponse {
-    let (program, warnings, kind, program_count) = match parse(text, opts.program) {
+    let (conversion, input_kind, program_count) = match parse(text, opts) {
         Ok(Parsed::Program {
-            program,
-            warnings,
+            conversion,
             input_kind,
             program_count,
-        }) => (program, warnings, input_kind, program_count),
-        Ok(Parsed::Inventory(response)) => return response,
+        }) => (conversion, input_kind, program_count),
+        Ok(Parsed::Inventory(response)) => return *response,
         Err(e) => return ConvertResponse::error(e),
     };
+    let program = conversion.program;
     let rendered = match opts.format {
-        OutputFormat::Json => to_unified_json(&program, opts.pretty),
+        OutputFormat::Json => serialize_degree_json(&program, opts.pretty),
         OutputFormat::Yaml => serialize_degree_yaml(&program),
     };
     let rendered = match rendered {
@@ -230,8 +212,9 @@ pub fn execute(text: &str, opts: &ConvertOptions<'_>) -> ConvertResponse {
         Err(e) => return ConvertResponse::error(e),
     };
     // Cached in either format: every degree tool reads YAML and JSON alike.
-    let cache_id = Some(yaml_cache().insert(rendered.clone()));
-    let (content, path) = match deliver_output(rendered, opts.output_path, opts.overwrite) {
+    let cache_id = yaml_cache().insert(rendered.clone());
+    let delivered = deliver_output(rendered, opts.output_path, opts.overwrite, FileKind::Degree);
+    let (content, path) = match delivered {
         Ok(delivered) => delivered,
         Err(refusal) => {
             return ConvertResponse {
@@ -240,34 +223,34 @@ pub fn execute(text: &str, opts: &ConvertOptions<'_>) -> ConvertResponse {
             }
         }
     };
-    let followups = cache_id.as_ref().map_or_else(Vec::new, |id| {
-        vec![
-            ToolFollowup {
-                tool: TOOL_VALIDATE_DEGREE,
-                reason: "Validate the converted degree before analyzing.".to_string(),
-                suggested_args: serde_json::json!({ "degree": id }),
-            },
-            ToolFollowup {
-                tool: TOOL_ANALYZE_DEGREE,
-                reason: "Analyze the converted degree (plans + metrics).".to_string(),
-                suggested_args: serde_json::json!({ "degree": id }),
-            },
-        ]
-    });
+    let tool_followups = vec![
+        ToolFollowup {
+            tool: TOOL_VALIDATE_DEGREE,
+            reason: "Validate the converted degree before analyzing.".to_string(),
+            suggested_args: serde_json::json!({ "degree": cache_id }),
+        },
+        ToolFollowup {
+            tool: TOOL_ANALYZE_DEGREE,
+            reason: "Analyze the converted degree (plans + metrics).".to_string(),
+            suggested_args: serde_json::json!({ "degree": cache_id }),
+        },
+    ];
     ConvertResponse {
         success: true,
-        error: None,
-        code: None,
-        input_kind: kind,
+        input_kind,
         program_count,
         format: opts.format.as_str(),
         content,
         path,
-        conversion_warnings: warnings,
-        programs: Vec::new(),
-        cache_id,
-        note: None,
-        tool_followups: followups,
+        conversion_warnings: conversion.warnings,
+        fills_to_total_set_on: conversion.marked,
+        cache_id: Some(cache_id),
+        note: program.grades_left_out(match opts.format {
+            OutputFormat::Json => 0,
+            OutputFormat::Yaml => program.minimum_grades(),
+        }),
+        tool_followups,
+        ..ConvertResponse::default()
     }
 }
 
@@ -288,7 +271,9 @@ fn pick_cluster_program(
                 degree: prog.degree.clone(),
             })
             .collect();
-        return Ok(Parsed::Inventory(ConvertResponse::inventory(inventory)));
+        return Ok(Parsed::Inventory(Box::new(ConvertResponse::inventory(
+            inventory,
+        ))));
     };
     let Some((_, prog)) = programs.iter().find(|(name, _)| name == sel).or_else(|| {
         programs
@@ -301,10 +286,10 @@ fn pick_cluster_program(
             available.join(", ")
         ));
     };
-    let result = convert_landscape(prog);
+    let conversion =
+        Conversion::of_cluster_program(prog).map_err(|e| format_degree_parse_error(&e))?;
     Ok(Parsed::Program {
-        program: Box::new(result.program),
-        warnings: result.warnings,
+        conversion: Box::new(conversion),
         input_kind: "cluster",
         program_count: programs.len(),
     })
@@ -315,9 +300,9 @@ impl ConvertResponse {
     fn inventory(programs: Vec<ClusterProgramInfo>) -> Self {
         Self {
             success: true,
-            error: None,
             input_kind: "cluster",
             program_count: programs.len(),
+            format: OutputFormat::default().as_str(),
             programs,
             note: Some(
                 "Multi-program cluster file. Re-call with `program` set to one of the listed \
@@ -325,7 +310,7 @@ impl ConvertResponse {
                  files."
                     .to_string(),
             ),
-            ..Self::error("")
+            ..Self::default()
         }
     }
 }
@@ -371,6 +356,28 @@ mod tests {
         }
     }"#;
 
+    /// The unified JSON has no place for a minimum grade, and YAML has.
+    #[test]
+    fn the_minimum_grades_a_copy_leaves_out_are_in_the_note() {
+        let text = "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+         requirements:\n  core: {type: all, category: major, courses: [CS2]}\ncourses:\n  \
+         CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+         CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+        let note = |format| {
+            let opts = ConvertOptions {
+                format,
+                ..ConvertOptions::default()
+            };
+            execute(text, &opts).note
+        };
+        let said = note(OutputFormat::Json).expect("a note");
+        assert!(
+            said.starts_with("1 minimum grade in prerequisites"),
+            "{said}"
+        );
+        assert_eq!(note(OutputFormat::Yaml), None);
+    }
+
     #[test]
     fn convert_single_ai_landscape_returns_unified_json() {
         let r = execute(AI_LANDSCAPE, &json_opts());
@@ -385,6 +392,31 @@ mod tests {
             r.cache_id.is_some(),
             "converted body is cached for chaining"
         );
+    }
+
+    /// The document `degree convert` writes: without the mark, a longest plan goes past the total.
+    #[test]
+    fn free_electives_are_marked_as_the_command_marks_them_but_not_in_a_stored_program() {
+        let yaml = "degree: {name: T, degree_type: BS, system_type: semester, total_credits: 120}\n\
+                    requirements:\n  free: {name: Free Electives, type: select, category: elective, \
+                    from: {include: [\"*:*\"]}, credits: 20}\ncourses: {}\n";
+        let convert = |is_stored| {
+            let response = execute(
+                yaml,
+                &ConvertOptions {
+                    is_stored,
+                    ..json_opts()
+                },
+            );
+            let content = response.content.expect("inline");
+            (response.fills_to_total_set_on, content)
+        };
+        let (marked, content) = convert(false);
+        assert_eq!(marked, ["free"]);
+        assert!(content.contains("fills_to_total"), "{content}");
+        let (marked, content) = convert(true);
+        crate::test_util::assert_empty(&marked);
+        assert!(!content.contains("fills_to_total"), "{content}");
     }
 
     #[test]

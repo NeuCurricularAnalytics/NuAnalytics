@@ -1,25 +1,13 @@
 //! Export metrics to various formats
 
-use super::metrics::CurriculumMetrics;
+use super::metrics::{longest_chain, CurriculumMetrics};
 use super::models::DAG;
 use crate::core::models::{Course, Degree, Plan, School};
+use crate::core::planner::csv_format::{field, quoted};
+use crate::core::untrusted::refuse_link;
 use std::error::Error;
+use std::fs::File;
 use std::path::Path;
-
-/// Trait for exporting curriculum metrics in different formats
-pub trait MetricsExporter {
-    /// Export metrics for a curriculum plan
-    ///
-    /// # Errors
-    /// Returns an error if export fails
-    fn export(
-        &self,
-        school: &School,
-        plan: &Plan,
-        metrics: &CurriculumMetrics,
-        output_path: &Path,
-    ) -> Result<(), Box<dyn Error>>;
-}
 
 /// Summary statistics for a curriculum
 #[derive(Debug, Clone)]
@@ -41,7 +29,7 @@ pub struct CurriculumSummary {
 impl CurriculumSummary {
     /// Compute summary statistics from curriculum metrics
     #[must_use]
-    pub fn from_metrics(plan: &Plan, _school: &School, metrics: &CurriculumMetrics) -> Self {
+    pub fn from_metrics(plan: &Plan, metrics: &CurriculumMetrics) -> Self {
         let mut total_complexity = 0;
         let mut highest_centrality = 0;
         let mut highest_centrality_course = String::new();
@@ -82,50 +70,10 @@ impl CurriculumSummary {
     }
 }
 
-/// Compute the longest path through the curriculum DAG by tracing back prerequisites
-///
-/// Finds the course with the maximum delay value, then traces back through its
-/// prerequisites by following the chain of courses with the highest delay values.
-/// This represents the critical path through the curriculum.
-///
-/// Corequisites are included in each step of the path using `+` notation.
-/// For example: `(CS1800+CS1802)->(CS2500+CS2501)->CS3500`
-///
-/// # Arguments
-/// * `dag` - The directed acyclic graph of course prerequisites
-/// * `metrics` - Computed metrics for all courses
-///
-/// # Returns
-/// A vector of course keys representing the path from start to end.
-/// Each element may contain multiple courses joined by `+` for corequisites.
+/// The longest path through the curriculum, each step with the corequisites that belong to it in
+/// `+` notation: `(CS1800+CS1802)->(CS2500+CS2501)->CS3500`.
 fn compute_longest_path(dag: &DAG, metrics: &CurriculumMetrics) -> Vec<String> {
-    // Find all courses with the maximum delay value
-    let max_delay = metrics.values().map(|m| m.delay).max().unwrap_or(0);
-
-    if max_delay == 0 {
-        return Vec::new();
-    }
-
-    // Among courses with max delay, find the one that's furthest down the dependency chain
-    // (i.e., has the most prerequisites to trace back through)
-    let max_delay_courses: Vec<_> = metrics
-        .iter()
-        .filter(|(_, m)| m.delay == max_delay)
-        .map(|(course, _)| course)
-        .collect();
-
-    let mut longest_path = Vec::new();
-
-    // Try each course with max delay and find which gives the longest traceback path
-    for &end_course in &max_delay_courses {
-        let path = trace_prerequisites(end_course, dag, metrics);
-        if path.len() > longest_path.len() {
-            longest_path = path;
-        }
-    }
-
-    // Now expand each step to include corequisites
-    expand_path_with_corequisites(&longest_path, dag)
+    expand_path_with_corequisites(&longest_chain(dag, metrics), dag)
 }
 
 /// Expand a path to include corequisites for each course
@@ -184,89 +132,19 @@ fn expand_path_with_corequisites(path: &[String], dag: &DAG) -> Vec<String> {
     expanded
 }
 
-/// Trace back through prerequisites to build a path.
-///
-/// Starting from a course, recursively follows the prerequisite chain by selecting
-/// the prerequisite with the highest delay value at each step. This creates a
-/// "critical path" through the curriculum prerequisites, representing the longest
-/// sequence of requirements leading to the start course.
-///
-/// # Arguments
-/// * `start` - The course to start tracing from (typically has highest delay)
-/// * `dag` - The DAG containing prerequisite relationships
-/// * `metrics` - Course metrics including delay values (used to select best path)
-///
-/// # Returns
-/// A vector of courses from leaf prerequisite to start course (in reverse topological order).
-/// The first element is typically a root course (no prerequisites), and the last element
-/// is the start course.
-fn trace_prerequisites(start: &str, dag: &DAG, metrics: &CurriculumMetrics) -> Vec<String> {
-    let mut path = vec![start.to_string()];
-    let mut current = start.to_string();
-
-    // Trace back through prerequisites by greedily selecting the prerequisite
-    // with the highest delay at each step. This ensures we follow the longest chain.
-    while let Some(prereqs) = dag.get_prerequisites(&current) {
-        if prereqs.is_empty() {
-            break;
-        }
-
-        // Find the prerequisite with the highest delay value
-        let best_prereq = prereqs
-            .iter()
-            .max_by_key(|p| metrics.get(*p).map_or(0, |m| m.delay));
-
-        if let Some(prereq) = best_prereq {
-            path.push(prereq.clone());
-            current = prereq.clone();
-        } else {
-            break;
-        }
-    }
-
-    // Reverse to get the path from start to end
-    path.reverse();
-    path
-}
-
-/// CSV exporter for curriculum metrics
-pub struct CsvExporter;
-
-impl MetricsExporter for CsvExporter {
-    fn export(
-        &self,
-        school: &School,
-        plan: &Plan,
-        metrics: &CurriculumMetrics,
-        output_path: &Path,
-    ) -> Result<(), Box<dyn Error>> {
-        let dag = school.build_dag();
-        let summary =
-            CurriculumSummary::from_metrics(plan, school, metrics).with_delay_path(&dag, metrics);
-        export_metrics_csv_with_summary(school, plan, metrics, &summary, output_path)
-    }
-}
-
-/// Export curriculum metrics to CSV format with summary statistics
-///
-/// # Arguments
-/// * `school` - The school with courses and degrees
-/// * `plan` - The plan to export metrics for
-/// * `metrics` - The computed metrics for all courses
-/// * `summary` - Summary statistics
-/// * `output_path` - Path to write the CSV file to
+/// Export a plan's courses and metrics as CSV, below their summary, which is returned.
 ///
 /// # Errors
 /// Returns an error if file writing fails
-pub fn export_metrics_csv_with_summary(
+pub fn export_metrics_csv<P: AsRef<Path>>(
     school: &School,
     plan: &Plan,
     metrics: &CurriculumMetrics,
-    summary: &CurriculumSummary,
-    output_path: &Path,
-) -> Result<(), Box<dyn Error>> {
-    use std::fs::File;
-
+    output_path: P,
+) -> Result<CurriculumSummary, Box<dyn Error>> {
+    let summary = CurriculumSummary::from_metrics(plan, metrics)
+        .with_delay_path(&school.build_dag(), metrics);
+    refuse_link(output_path.as_ref())?;
     let mut file = File::create(output_path)?;
 
     // Try to find the degree to get degree type and system type
@@ -283,8 +161,6 @@ pub fn export_metrics_csv_with_summary(
         scale_factor: degree.map_or(1.0, Degree::complexity_scale_factor),
     };
 
-    // Pre-compute scaled complexity for each course to get accurate total
-    // (scaling each course individually and rounding matches reference tool behavior)
     let mut courses_by_csv_id: Vec<(String, String, &Course)> = plan
         .courses
         .iter()
@@ -306,19 +182,12 @@ pub fn export_metrics_csv_with_summary(
         a_num.cmp(&b_num)
     });
 
-    // Compute scaled complexity for each course, then sum for total
-    // This matches the reference tool which rounds per-course before summing
-    #[allow(clippy::cast_precision_loss)]
-    let scaled_total_complexity: f64 = courses_by_csv_id
+    let complexities = courses_by_csv_id
         .iter()
-        .map(|(_, storage_key, _)| {
-            let complexity = metrics.get(storage_key).map_or(0, |m| m.complexity);
-            // Round to 1 decimal place per course (matches reference tool)
-            ((complexity as f64 * meta.scale_factor) * 10.0).round() / 10.0
-        })
-        .sum();
+        .map(|(_, storage_key, _)| metrics.get(storage_key).map_or(0, |m| m.complexity));
+    let scaled_total_complexity = scaled_total(complexities, meta.scale_factor);
 
-    write_csv_header(&mut file, plan, summary, &meta, scaled_total_complexity)?;
+    write_csv_header(&mut file, plan, &summary, &meta, scaled_total_complexity)?;
 
     write_csv_courses(
         &mut file,
@@ -330,7 +199,23 @@ pub fn export_metrics_csv_with_summary(
         plan.courses.len(),
     )?;
 
-    Ok(())
+    Ok(summary)
+}
+
+/// A course's complexity as a CSV has it: scaled for a quarter system, to one decimal.
+#[must_use]
+#[allow(clippy::cast_precision_loss)] // Far below where an f64 stops being exact.
+pub(crate) fn scaled(complexity: usize, factor: f64) -> f64 {
+    (complexity as f64 * factor * 10.0).round() / 10.0
+}
+
+/// The complexity of a plan as a CSV has it. Each course is rounded before they are added up,
+/// as the reference tool does, so that the rows of the file come to it.
+#[must_use]
+pub(crate) fn scaled_total(complexities: impl Iterator<Item = usize>, factor: f64) -> f64 {
+    complexities
+        .map(|complexity| scaled(complexity, factor))
+        .sum()
 }
 
 /// Resolved metadata from a degree for CSV export
@@ -350,11 +235,11 @@ fn write_csv_header(
     meta: &CsvDegreeMetadata<'_>,
     scaled_total_complexity: f64,
 ) -> Result<(), Box<dyn Error>> {
-    writeln!(file, "Curriculum,{}", plan.name)?;
-    writeln!(file, "Institution,{}", meta.institution)?;
-    writeln!(file, "Degree Type,\"{}\"", meta.degree_type)?;
-    writeln!(file, "System Type,{}", meta.system_type)?;
-    writeln!(file, "CIP,\"{}\"", meta.cip_code)?;
+    writeln!(file, "Curriculum,{}", field(&plan.name))?;
+    writeln!(file, "Institution,{}", field(meta.institution))?;
+    writeln!(file, "Degree Type,{}", quoted(&meta.degree_type))?;
+    writeln!(file, "System Type,{}", field(&meta.system_type))?;
+    writeln!(file, "CIP,{}", quoted(&meta.cip_code))?;
     writeln!(
         file,
         "Total Structural Complexity,{scaled_total_complexity:.1}"
@@ -362,14 +247,15 @@ fn write_csv_header(
 
     write!(file, "Longest Delay,{}", summary.longest_delay)?;
     if !summary.longest_delay_path.is_empty() {
-        write!(file, ",{}", summary.longest_delay_path.join("->"))?;
+        write!(file, ",{}", field(&summary.longest_delay_path.join("->")))?;
     }
     writeln!(file)?;
 
     writeln!(
         file,
-        "Highest Centrality Course,\"{}\",{}",
-        summary.highest_centrality_course, summary.highest_centrality
+        "Highest Centrality Course,{},{}",
+        quoted(&summary.highest_centrality_course),
+        summary.highest_centrality
     )?;
 
     writeln!(file, "Courses")?;
@@ -418,24 +304,20 @@ fn write_csv_courses(
                 )
             });
 
-        // Scale complexity for quarter systems
-        #[allow(clippy::cast_precision_loss)]
-        let scaled_complexity = (complexity as f64) * scale_factor;
-
         writeln!(
             file,
-            "{},{},\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",\"{}\",{:.1},{},{},{},{}",
-            csv_id,
-            course.name,
-            course.prefix,
-            course.number,
-            prereqs,
-            coreqs,
-            strict_coreqs,
+            "{},{},{},{},{},{},{},{},{},{},{:.1},{},{},{},{}",
+            field(csv_id),
+            field(&course.name),
+            quoted(&course.prefix),
+            quoted(&course.number),
+            quoted(&prereqs),
+            quoted(&coreqs),
+            quoted(&strict_coreqs),
             course.credit_hours,
-            institution,
-            course.canonical_name.as_deref().unwrap_or(""),
-            scaled_complexity,
+            quoted(institution),
+            quoted(course.canonical_name.as_deref().unwrap_or("")),
+            scaled(complexity, scale_factor),
             blocking,
             delay,
             centrality,
@@ -444,25 +326,6 @@ fn write_csv_courses(
     }
 
     Ok(())
-}
-
-/// Convenience function to export metrics using the default CSV exporter
-///
-/// Returns the computed summary statistics for further use
-///
-/// # Errors
-/// Returns an error if file writing fails
-pub fn export_metrics_csv<P: AsRef<Path>>(
-    school: &School,
-    plan: &Plan,
-    metrics: &CurriculumMetrics,
-    output_path: P,
-) -> Result<CurriculumSummary, Box<dyn Error>> {
-    let dag = school.build_dag();
-    let summary =
-        CurriculumSummary::from_metrics(plan, school, metrics).with_delay_path(&dag, metrics);
-    export_metrics_csv_with_summary(school, plan, metrics, &summary, output_path.as_ref())?;
-    Ok(summary)
 }
 
 /// Format course storage keys as CSV with semicolons.
@@ -502,7 +365,8 @@ mod tests {
         let dag = school.build_dag();
         let metrics_data = metrics::compute_all_metrics(&dag).expect("compute metrics");
 
-        let output_path = "/tmp/test_metrics_export.csv";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let output_path = &dir.path().join("metrics.csv");
         let summary =
             export_metrics_csv(&school, &plan, &metrics_data, output_path).expect("export metrics");
 
@@ -517,8 +381,40 @@ mod tests {
         // Verify summary was computed
         assert!(summary.total_complexity > 0);
         assert!(summary.longest_delay > 0);
+    }
 
-        fs::remove_file(output_path).ok();
+    /// The exported file is a curriculum file too, so its names have to read back whole.
+    #[test]
+    fn a_course_name_with_a_comma_stays_in_its_column() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("plan.csv");
+        fs::write(
+            &source,
+            "Curriculum,\"Business, BS\"\nInstitution,\"University of California, Davis\"\n\
+             Degree Type,BS\nSystem Type,semester\nCIP,11.0701\nCourses\n\
+             Course ID,Course Name,Prefix,Number,Prerequisites,Corequisites,\
+             Strict-Corequisites,Credit Hours,Institution,Canonical Name\n\
+             1,\"Creativity, Innovation, and Value Creation\",MGT,330,,,,3,,\n\
+             2,Capstone,MGT,430,1,,,4,,\n",
+        )
+        .expect("write");
+        let school = parse_curriculum_csv(&source).expect("parse");
+        let plan = &school.plans[0];
+        let metrics = metrics::compute_all_metrics(&school.build_dag()).expect("metrics");
+        let exported = dir.path().join("exported.csv");
+        export_metrics_csv(&school, plan, &metrics, &exported).expect("export");
+
+        let read = parse_curriculum_csv(&exported).expect("parse the export");
+        assert_eq!(read.name, "University of California, Davis");
+        assert_eq!(read.plans[0].name, "Business, BS");
+        assert_eq!(read.courses().len(), 2);
+        let course = read.get_course("MGT330").expect("MGT330");
+        assert_eq!(course.name, "Creativity, Innovation, and Value Creation");
+        assert!((course.credit_hours - 3.0).abs() < f32::EPSILON);
+        assert_eq!(
+            read.get_course("MGT430").expect("MGT430").prerequisites,
+            ["MGT330"]
+        );
     }
 
     #[test]
@@ -529,35 +425,12 @@ mod tests {
         let dag = school.build_dag();
         let metrics_data = metrics::compute_all_metrics(&dag).expect("compute metrics");
 
-        let summary = CurriculumSummary::from_metrics(&plan, &school, &metrics_data);
+        let summary = CurriculumSummary::from_metrics(&plan, &metrics_data);
 
         assert!(summary.total_complexity > 0);
         assert!(summary.longest_delay > 0);
-        assert!(!summary.highest_centrality_course.is_empty());
-        assert!(!summary.longest_delay_course.is_empty());
-    }
-
-    #[test]
-    fn csv_exporter_trait_works() {
-        let school =
-            parse_curriculum_csv("samples/plans/Colostate_CSDegree.csv").expect("parse curriculum");
-        let plan = school.plans.first().expect("has at least one plan").clone();
-        let dag = school.build_dag();
-        let metrics_data = metrics::compute_all_metrics(&dag).expect("compute metrics");
-
-        let output_path = "/tmp/test_exporter_trait.csv";
-        let exporter = CsvExporter;
-        exporter
-            .export(
-                &school,
-                &plan,
-                &metrics_data,
-                std::path::Path::new(output_path),
-            )
-            .expect("export metrics");
-
-        assert!(std::path::Path::new(output_path).exists());
-        fs::remove_file(output_path).ok();
+        assert_ne!(summary.highest_centrality_course, "");
+        assert_ne!(summary.longest_delay_course, "");
     }
 
     #[test]
@@ -596,7 +469,7 @@ mod tests {
         let dag = school.build_dag();
         let metrics_data = metrics::compute_all_metrics(&dag).expect("compute metrics");
 
-        let summary = CurriculumSummary::from_metrics(&plan, &school, &metrics_data)
+        let summary = CurriculumSummary::from_metrics(&plan, &metrics_data)
             .with_delay_path(&dag, &metrics_data);
 
         // Path should be populated
@@ -622,7 +495,8 @@ mod tests {
         let dag = school.build_dag();
         let metrics_data = metrics::compute_all_metrics(&dag).expect("compute metrics");
 
-        let output_path = "/tmp/test_delay_path.csv";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let output_path = &dir.path().join("metrics.csv");
         export_metrics_csv(&school, &plan, &metrics_data, output_path).expect("export metrics");
 
         let contents = fs::read_to_string(output_path).expect("read file");
@@ -644,7 +518,5 @@ mod tests {
             delay_line.split(',').count() >= 3,
             "Longest Delay line should include the path"
         );
-
-        fs::remove_file(output_path).ok();
     }
 }

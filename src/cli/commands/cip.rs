@@ -10,7 +10,7 @@ use nu_analytics::database::cips::{
 };
 use nu_analytics::database::DbClient;
 
-use super::db::{connect_or_exit, make_runtime, report_db_error};
+use super::db::{connect_or_exit, runtime_or_exit, with_next_steps};
 use crate::args::CipSubcommand;
 
 /// How many of a school's stored `degree_id`s an unbuilt registration lists.
@@ -18,18 +18,14 @@ const SHOWN_DEGREE_IDS: usize = 20;
 
 /// Run one `db cip` subcommand. Exits 1 on any failure.
 pub fn run(subcommand: CipSubcommand, config: &Config) {
-    let Some(rt) = make_runtime() else {
-        std::process::exit(1)
-    };
+    let rt = runtime_or_exit();
     let client = connect_or_exit(&rt, config);
     let ok = match subcommand {
         CipSubcommand::Set(args) => {
             let dry_run = args.dry_run;
-            rt.block_on(set_one(&client, config, args.into(), dry_run))
+            rt.block_on(set_one(&client, args.into(), dry_run))
         }
-        CipSubcommand::Import { file, apply } => {
-            rt.block_on(import_file(&client, config, &file, apply))
-        }
+        CipSubcommand::Import { file, apply } => rt.block_on(import_file(&client, &file, apply)),
         CipSubcommand::List {
             school,
             unbuilt,
@@ -43,7 +39,7 @@ pub fn run(subcommand: CipSubcommand, config: &Config) {
             school,
             old_id,
             new_id,
-        } => rt.block_on(relink(&client, config, &school, &old_id, &new_id)),
+        } => rt.block_on(relink(&client, &school, &old_id, &new_id)),
         CipSubcommand::Remove {
             school,
             degree_id,
@@ -51,7 +47,7 @@ pub fn run(subcommand: CipSubcommand, config: &Config) {
             all_years,
         } => {
             let which = RowSelection::from_flags(all_years, from);
-            rt.block_on(remove(&client, config, &school, &degree_id, which))
+            rt.block_on(remove(&client, &school, &degree_id, which))
         }
     };
     if !ok {
@@ -59,11 +55,12 @@ pub fn run(subcommand: CipSubcommand, config: &Config) {
     }
 }
 
-fn report_failure(config: &Config, e: &RegisterError) {
-    eprintln!("✗ {e}");
-    if let RegisterError::Database(db) = e {
-        report_db_error(db, &config.database.endpoint);
-    }
+fn report_failure(client: &DbClient, e: &RegisterError) {
+    let e = match e {
+        RegisterError::Database(e) => with_next_steps(e, client.endpoint()),
+        RegisterError::Invalid(e) => e.clone(),
+    };
+    eprintln!("✗ {}", super::printable(&e));
 }
 
 /// The school's `institution_ref`, or `None` having said why not.
@@ -86,11 +83,12 @@ fn print_reapplied(report: &ReapplyReport, dry_run: bool) {
     );
     for c in &report.changed {
         if c.from.as_deref() == Some(c.to.as_str()) {
-            println!("    {}: {} — now marked confirmed", c.program_key, c.to);
+            let key = super::one_line(&c.program_key);
+            println!("    {key}: {} — now marked confirmed", c.to);
         } else {
             println!(
                 "    {}: {} → {}",
-                c.program_key,
+                super::one_line(&c.program_key),
                 c.from.as_deref().unwrap_or("(none)"),
                 c.to
             );
@@ -102,9 +100,11 @@ fn print_reapplied(report: &ReapplyReport, dry_run: bool) {
         } else {
             ""
         };
+        let key = super::one_line(key);
         println!("    {key}: kept its CIP (no confirmed row covers its year){note}");
     }
     for key in &report.unreadable {
+        let key = super::one_line(key);
         println!("    {key}: left as is (its stored document could not be read)");
     }
 }
@@ -114,8 +114,8 @@ fn print_registration(r: &Registration, dry_run: bool) {
     let state = if r.built { "built" } else { "not built" };
     println!(
         "{mark} {} {} at {}: {} ({}){}",
-        r.row.degree_id,
-        r.row.name,
+        super::one_line(&r.row.degree_id),
+        super::one_line(&r.row.name),
         r.row.institution_ref,
         r.row.cip_code,
         span_label(r.row.from_year),
@@ -133,12 +133,12 @@ fn print_registration(r: &Registration, dry_run: bool) {
     );
     print_reapplied(&r.reapplied, dry_run);
     for w in &r.warnings {
-        println!("  ⚠ {w}");
+        println!("  ⚠ {}", super::one_line(w));
     }
     if !r.built && !r.school_degree_ids.is_empty() {
         println!("  degree_ids stored for this school:");
         for id in r.school_degree_ids.iter().take(SHOWN_DEGREE_IDS) {
-            println!("    {id}");
+            println!("    {}", super::one_line(id));
         }
         if r.school_degree_ids.len() > SHOWN_DEGREE_IDS {
             println!(
@@ -149,14 +149,14 @@ fn print_registration(r: &Registration, dry_run: bool) {
     }
 }
 
-async fn set_one(client: &DbClient, config: &Config, new: NewCip, dry_run: bool) -> bool {
+async fn set_one(client: &DbClient, new: NewCip, dry_run: bool) -> bool {
     match cips::register(client, new, dry_run).await {
         Ok(r) => {
             print_registration(&r, dry_run);
             true
         }
         Err(e) => {
-            report_failure(config, &e);
+            report_failure(client, &e);
             false
         }
     }
@@ -227,12 +227,7 @@ fn open_csv(path: &std::path::Path) -> Option<csv::Reader<std::fs::File>> {
     }
 }
 
-async fn import_file(
-    client: &DbClient,
-    config: &Config,
-    path: &std::path::Path,
-    apply: bool,
-) -> bool {
+async fn import_file(client: &DbClient, path: &std::path::Path, apply: bool) -> bool {
     let Some(mut reader) = open_csv(path) else {
         return false;
     };
@@ -260,7 +255,7 @@ async fn import_file(
             }
             Err(e) => {
                 // A backend failure will fail every later row too: stop.
-                report_failure(config, &e);
+                report_failure(client, &e);
                 return false;
             }
         }
@@ -276,16 +271,16 @@ async fn import_file(
 
 async fn list(client: &DbClient, school: Option<&str>, unbuilt_only: bool) -> String {
     let refs = match school.map(parse_school).transpose() {
-        Ok(s) => s.map(|(r, _)| vec![r]).unwrap_or_default(),
+        Ok(s) => s.map_or_default(|(r, _)| vec![r]),
         Err(e) => return nu_analytics::json::bad_arguments(e),
     };
     match cips::list(client, &refs, unbuilt_only).await {
         Ok(rows) => serde_json::json!({ "count": rows.len(), "cips": rows }).to_string(),
-        Err(e) => e.to_json("reading program_cips"),
+        Err(e) => e.to_json("reading program_cips", client.endpoint()),
     }
 }
 
-async fn relink(client: &DbClient, config: &Config, school: &str, old: &str, new: &str) -> bool {
+async fn relink(client: &DbClient, school: &str, old: &str, new: &str) -> bool {
     let Some(inst_ref) = school_ref_or_report(school) else {
         return false;
     };
@@ -300,19 +295,13 @@ async fn relink(client: &DbClient, config: &Config, school: &str, old: &str, new
             true
         }
         Err(e) => {
-            report_failure(config, &RegisterError::Database(e));
+            report_failure(client, &RegisterError::Database(e));
             false
         }
     }
 }
 
-async fn remove(
-    client: &DbClient,
-    config: &Config,
-    school: &str,
-    degree_id: &str,
-    which: RowSelection,
-) -> bool {
+async fn remove(client: &DbClient, school: &str, degree_id: &str, which: RowSelection) -> bool {
     let Some(inst_ref) = school_ref_or_report(school) else {
         return false;
     };
@@ -333,7 +322,7 @@ async fn remove(
             true
         }
         Err(e) => {
-            report_failure(config, &RegisterError::Database(e));
+            report_failure(client, &RegisterError::Database(e));
             false
         }
     }

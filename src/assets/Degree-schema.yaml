@@ -13,7 +13,6 @@
 #     Previously these were mutually exclusive; now they can be used together
 #     to create a pool of "specific courses + pattern-matched courses"
 #   - Added `include` as array of patterns (multiple pattern support)
-#   - Clarified that `exclude` applies to pattern matches, not explicit courses
 #   - Added examples for combined courses+pattern usage
 #
 # Changes from v5.0 (included in v5.1):
@@ -32,107 +31,82 @@
 # QUICKSTART
 # =============================================================================
 #
-# A complete, valid degree YAML in ~60 lines. Copy this and modify. Key each course
-# by its prefix and full number (CS1100): a key of 2-4 letters and a number below 100,
-# or one starting ELEC, is read as an elective placeholder.
-# For full reference, request section="all" or one of the dedicated
-# sections: degree, requirements, courses, examples.
+# A complete degree that validates. To use it, copy it, remove the "# " that starts each
+# line, and change it. Key each course by its prefix and full number (CS1100): patterns
+# such as CS:300+ match on the key.
+#
+# `category` decides what varies between plans. Choices in `major` and `elective`
+# requirements do. A `supporting` or `gen_ed` requirement, or one with no category, uses
+# one fixed choice in every plan.
+#
+# For the full reference, request section="all" or one of the dedicated sections: degree,
+# requirements, courses, examples.
 
 # degree:
 #   id: example-bs-cs-2024
 #   institution: Example University
 #   program: B.S. Computer Science
 #   catalog_year: "2024-2025"
-#   total_credits: 120
+#   total_credits: 24
 #   gpa_minimum: 2.0
 #   major_subjects: ["CS", "MATH"]
 #   allow_double_counting: false
 #
 # requirements:
 #
-#   # type: all — every listed course must be completed
+#   # type: all — take every listed course
 #   intro_sequence:
 #     name: Introductory CS
 #     type: all
 #     category: major
 #     courses: [CS1100, CS2100]
 #
-#   # type: select — choose N courses (or N credits) from a pool
+#   # type: select — take `count` courses (or `credits`) from a pool
 #   cs_electives:
 #     name: Upper-division CS electives
 #     type: select
 #     category: major
-#     count: 3
+#     count: 2
 #     from:
-#       pattern: "CS:3000+"           # match all CS courses numbered 3000+
-#       exclude: [CS5000]              # optional — exclude specific matches
+#       pattern: "CS:3000+"            # every CS course below numbered 3000 or above
+#       exclude: [CS3999]              # optional — leave out specific matches
 #
-#   # type: select with explicit course list
+#   # type: one_of — take one option; each option has its own requirements
 #   quant_reasoning:
 #     name: Quantitative reasoning
-#     type: select
-#     category: gen_ed
-#     count: 1
-#     from:
-#       courses: [MATH1100, STAT2100]
-#
-#   # type: one_of with nested select requirements — model
-#   # "(intro pair A or intro pair B) + (data structures pair X or pair Y)"
-#   # i.e. pick one course from EACH of two pools as a single mutually
-#   # exclusive group. Each option's `requirements` block can hold any
-#   # mix of `all` and `select` requirements; the option is satisfied
-#   # only when all of them are.
-#   intro_track:
-#     name: Introductory track
 #     type: one_of
 #     category: major
 #     options:
-#       - id: track_a
-#         name: Track A (CS1100 + CS2100)
+#       - id: calculus
+#         name: Calculus
 #         requirements:
-#           - name: Intro pair
-#             type: select
-#             count: 1
-#             from:
-#               courses: [CS1100, CS1100H]
-#           - name: Data structures pair
-#             type: select
-#             count: 1
-#             from:
-#               courses: [CS2100, CS2100F]
-#       - id: track_b
-#         name: Track B (alt sequence)
-#         requirements:
-#           - name: Alt intro
+#           - name: Calculus I
 #             type: all
-#             courses: [CS1105, CS2105]
+#             courses: [MATH1100]
+#       - id: statistics
+#         name: Statistics
+#         requirements:
+#           - name: One statistics course
+#             type: select
+#             count: 1
+#             from:
+#               courses: [STAT2100, STAT2200]
 #
 # courses:
 #
-#   CS1100:
-#     title: Introduction to Computing
-#     prefix: CS
-#     number: "1100"
-#     credits: 4
-#
+#   CS1100: { title: Introduction to Computing, prefix: CS, number: "1100", credits: 4 }
 #   CS2100:
 #     title: Data Structures
 #     prefix: CS
 #     number: "2100"
 #     credits: 4
-#     prerequisites_raw: "CS1100"        # boolean expression: course IDs joined by & |
-#
-#   MATH1100:
-#     title: Calculus I
-#     prefix: MATH
-#     number: "1100"
-#     credits: 4
-#
-#   STAT2100:
-#     title: Probability and Statistics
-#     prefix: STAT
-#     number: "2100"
-#     credits: 3
+#     prerequisites_raw: "CS1100"      # course keys joined by & (and) and | (or)
+#   CS3000: { title: Algorithms, prefix: CS, number: "3000", credits: 4, prerequisites_raw: "CS2100" }
+#   CS3200: { title: Databases, prefix: CS, number: "3200", credits: 4, prerequisites_raw: "CS2100" }
+#   CS3999: { title: Directed Study, prefix: CS, number: "3999", credits: 4, prerequisites_raw: "CS2100" }
+#   MATH1100: { title: Calculus I, prefix: MATH, number: "1100", credits: 4 }
+#   STAT2100: { title: Probability and Statistics, prefix: STAT, number: "2100", credits: 3 }
+#   STAT2200: { title: Statistical Methods, prefix: STAT, number: "2200", credits: 3 }
 
 # =============================================================================
 # DEGREE METADATA
@@ -142,6 +116,10 @@ degree:
   id: string                          # Unique identifier, e.g., "uhm-ics-bscs-general"
   institution: string
   program: string                     # Full degree name including track
+  degree_type: string                 # BS, BA, MS, minor, ... Default: BS
+  cip_code: string | null             # Federal code of the field of study, e.g. "11.0701"
+  unitid: integer | null              # The school's IPEDS code
+  system_type: semester | quarter     # Default: semester
   catalog_year: string                # e.g., "2024-2025"
   source_url: string | null
 
@@ -193,6 +171,9 @@ requirements:
   requirement_id:                     # Unique key for this requirement
     name: string                      # Human-readable name
     type: all | select | one_of
+    # What varies between plans: choices in `major` and `elective` requirements. A
+    # `supporting` or `gen_ed` requirement, or one with no category, uses one fixed choice
+    # in every plan. `supporting` is for required courses outside the major, such as math.
     category: major | supporting | gen_ed | elective
 
     # -------------------------------------------------------------------------
@@ -207,7 +188,7 @@ requirements:
       # ----- Course Sources (can combine A, B, and/or C) -----
 
       # Option A: Explicit course list
-      courses: [course_ref]           # Specific courses always included in pool
+      courses: [course_ref]           # Specific courses in the pool
 
       # Option B: Pattern-based (single pattern - legacy support)
       pattern: string                 # e.g., "CS:400+"
@@ -215,12 +196,13 @@ requirements:
       # Option C: Multiple patterns (NEW in v5.2)
       include: [string]               # Array of patterns, e.g., ["CS:300-479", "MATH:300-479"]
 
-      # Exclusions (apply to pattern/include matches, NOT to explicit courses)
+      # Exclusions, for pattern/include matches. Do not list a course under `courses` too.
       exclude: [course_ref | pattern] # Courses/patterns to exclude from pattern matches
 
       # ----- Grouped Selection (alternative to A/B/C) -----
 
-      # Option D: Grouped selection (pick from N groups)
+      # Option D: Grouped selection (pick from N groups). Without `count` or `credits` the groups
+      # say how many courses are taken: groups_required times per_group.
       groups:
         - id: string
           name: string | null
@@ -235,7 +217,8 @@ requirements:
       min: integer
       max: integer
 
-    # Constraints on selection
+    # Constraints on selection. Write what the catalog says. Only `exclude_used` changes the
+    # plans that are analyzed; the others are recorded and not applied yet.
     constraints:
       exclude_used: boolean           # Exclude courses used in prior requirements
       distinct_subjects: boolean      # Selections must be from different subjects
@@ -247,8 +230,9 @@ requirements:
 
     # Free / unrestricted electives that exist only to reach total_credits
     fills_to_total: boolean           # If true, sized per plan: min(credits, total - rest).
-                                      # Set by `degree convert`. Leave unset for any block
-                                      # that must always be taken in full (gen-ed areas).
+                                      # Set by `degree convert`. Use false for an elective
+                                      # block that must be taken in full; leave it unset
+                                      # elsewhere (gen-ed areas).
 
     # External requirements (for minor/second major options)
     external_requirement: boolean     # If true, credits come from outside defined courses
@@ -288,10 +272,10 @@ requirements:
 # Where:
 #   - explicit_courses: All courses listed in `courses` array
 #   - pattern_matches: All courses matching `pattern` or any pattern in `include`
-#   - exclusions: Courses/patterns in `exclude` (applied to pattern matches only)
+#   - exclusions: Courses/patterns in `exclude`
 #
-# IMPORTANT: `exclude` does NOT remove explicit courses from the pool.
-# If a course is explicitly listed in `courses`, it's always included.
+# IMPORTANT: do not put one course in both `courses` and `exclude`. The plans leave it out,
+# and the figures of the requirements (document_metrics) count it.
 #
 # EXAMPLES:
 #
@@ -364,6 +348,8 @@ requirements:
 # 4. Choice (pick one, interchangeable):
 #    "{CS250, CS270}"
 #    Any one of these courses satisfies the requirement
+#    In a type: all list the plans use the first one written. To compare the choices, write
+#    a select with count: 1 instead.
 #
 # 5. Choice of groups (take one group of courses, "CHEM 111-112, or CHEM 107"):
 #    "{[CHEM111, CHEM112], [CHEM107]}"   or   "{[CHEM111, CHEM112], CHEM107}"
@@ -432,7 +418,7 @@ courses:
 #   &   AND (both required)
 #   |   OR (either satisfies)
 #   ()  Grouping
-#   []  Grade requirement suffix
+#   []  Grade requirement suffix, or on its own a bundle: all of its courses
 #
 # Examples:
 #   "CS165"                           # Single prerequisite
@@ -441,6 +427,7 @@ courses:
 #   "(CS165 & CS220) | MATH301"       # Complex expression
 #   "ICS111[B] & ICS211[B]"           # Requires grade B or better
 #   "MATH241[B]"                      # Requires B in MATH241
+#   "[CHEM111, CHEM111L] | CHEM107"   # Lecture and lab, or CHEM107
 #   null                              # No prerequisites
 #
 # Grade Requirements:
@@ -451,8 +438,9 @@ courses:
 #
 # Grammar (informal):
 #   expr       := term (('&' | '|') term)*
-#   term       := course_req | '(' expr ')'
+#   term       := course_req | bundle | '(' expr ')'
 #   course_req := COURSE_ID ('[' GRADE ']')?
+#   bundle     := '[' course_req (',' course_req)* ']'      # the same as joining them with &
 #
 # Notes:
 #   - Operator tokens are `&` and `|` only (no `AND`/`OR` keyword forms).
@@ -483,14 +471,15 @@ courses:
 #        courses: [ENGW1111, ENGL1010]
 #      count: 1
 #
-# 2. Attribute-based requirement (courses tagged with gen-ed codes):
+# 2. Requirement that tagged courses help to fill. Courses of the major whose
+#    gen_ed_attributes contain "DP", the letters and digits in parentheses, count toward
+#    the 7 credits:
 #    gen_ed_natural_science:
-#      name: "Natural Science (AUCC 3A)"
+#      name: "Natural Science (DP)"
 #      type: select
 #      category: gen_ed
 #      from:
-#        # Courses with gen_ed_attributes containing "AUCC-3A"
-#        attribute: "AUCC-3A"
+#        courses: [CHEM111, PH121, PH141]
 #      credits: 7
 #
 # 3. Distribution requirement:
@@ -502,10 +491,10 @@ courses:
 #        groups:
 #          - id: arts
 #            name: "Arts"
-#            attribute: "GE-ART"
+#            courses: [ART100, MU100]
 #          - id: humanities
 #            name: "Humanities"
-#            attribute: "GE-HUM"
+#            courses: [HIST100, PHIL100]
 #        groups_required: 2
 #        per_group: 1
 #
@@ -594,13 +583,12 @@ courses:
 #
 # 3. From block consistency (UPDATED in v5.2):
 #    - Must have at least one of: `courses`, `pattern`, `include`, or `groups`
-#    - `pattern` and `include` can coexist (include takes precedence if both present)
-#    - `exclude` only applies to pattern/include matches
+#    - `pattern` and `include` can coexist: the pool has what matches either
+#    - `exclude` is for pattern/include matches: a course is not in both `courses` and `exclude`
 #    - `groups` is mutually exclusive with courses/pattern/include
 #
 # 4. Nested requirements in one_of:
-#    - Cannot have nested one_of (max depth = 1)
-#    - Nested requirements can only be `all` or `select`
+#    - `all` and `select` are the usual ones. A nested one_of is read and analyzed too
 #
 # 5. Pattern syntax:
 #    - Patterns must match: SUBJECT:(NUMBER+ | NUMBER-NUMBER | *)
@@ -718,8 +706,9 @@ courses:
 #
 # 4. Gen-Ed Mapping:
 #    - Use gen_ed_attributes to tag courses with institution codes
-#    - Create gen_ed requirements that filter by attribute
-#    - This enables "take any course with attribute X" requirements
+#    - A `gen_ed` requirement with the code in parentheses in its name then needs less. The
+#      code is letters and digits only there
+#    - A pool cannot select by attribute: list the courses, or use a pattern
 #
 # 5. External Requirements:
 #    - Use for minors, second majors, or requirements outside your data
@@ -728,12 +717,13 @@ courses:
 #
 # 6. Pattern Exclusions:
 #    - List specific courses: exclude: [CS5010, CY4930]
-#    - Use ranges: exclude: ["CS:480-499"]
+#    - Use ranges: exclude: ["CS:480-499"]. The figures of the requirements leave them out and
+#      the plans do not yet, so list the courses where the plans matter
 #    - Combine both: exclude: [CS5010, "CS:480-499"]
 #
 # 7. Combined Courses + Patterns (NEW in v5.2):
 #    - Use when requirement allows specific courses PLUS a range
-#    - Explicit courses are always included (exclude doesn't affect them)
+#    - Do not exclude a course that is listed
 #    - Use `include` array for multiple patterns
 #    - Document the catalog source in comments
 #

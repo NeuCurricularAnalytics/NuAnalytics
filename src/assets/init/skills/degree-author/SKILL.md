@@ -25,7 +25,8 @@ catalog course for course.
 - `validate_degree(path=…)` lists errors and warnings. These are findings about the
   file, not a failed call.
 - `audit_degree(path=…)` looks past validity: upper-level courses without
-  prerequisites, and deep prerequisite chains.
+  prerequisites, and deep prerequisite chains. `findings` are signs of a mistake in the
+  file, 3 for likely wrong down to 1 for a note, and `score` is 0 when there are none.
 - `list_sample_degrees` lists three complete real degrees (`degree="sample:csu"`, …)
   to compare structure against.
 
@@ -36,7 +37,8 @@ catalog course for course.
    for.
 2. Write `degree:`, then `requirements:`, then `courses:`.
 3. Run `validate_degree`, fix what it reports, and repeat until there are 0 errors.
-4. Run `audit_degree`. Fix transcription errors and report anything else as a finding.
+4. Run `audit_degree`. Look at `findings` first, then the rest. Fix transcription errors and
+   report anything else as a finding.
 5. Report the credit arithmetic as a sum, with any difference from `total_credits`.
 
 ## What you would otherwise get wrong
@@ -44,19 +46,19 @@ catalog course for course.
 - **Alternative sequences** ("(MATH 151 and 152) or MATH 155") go in an `all` list as
   `"{[MATH151, MATH152], MATH155}"`, or as a `one_of` with one option per sequence. The
   braced form works only in an `all` list; in a `select` pool, write the `one_of`.
-- **Key each course by its prefix and full number**, as in `CS3500`. Two traps:
-  - A key of 2–4 letters followed by a number below 100 (`CSE12`), or any key
-    starting with `ELEC`, is read as an elective placeholder. It is left out of
-    stored per-course metrics.
-  - Patterns match on the key. So if you work around the first trap with `CSE_12`,
-    list those courses in `from.courses`.
+- **Key each course by its prefix and full number**, as in `CS3500`. Patterns match on
+  the key, so `CS:300+` does not find a course keyed `CS_3500`.
 - **University pools** such as "6 credits of humanities" are a `select` over a pattern
   (`"HUM:100+"`) that matches nothing listed. Validate with
   `allow_unmatched_patterns=true` so the error becomes a warning.
-- **`exclude` removes pattern matches only**, never a course listed in `from.courses`.
+- **`exclude` is for pattern matches.** Do not exclude a course listed in `from.courses`.
 - **"Choose N of M" is never `all`.** If the credits don't add up, a choice was flattened.
 - **Free electives** are a `select` with `fills_to_total: true`, so each plan sizes
   them to reach `total_credits`.
+- **`category` decides what the analysis varies.** Choices in `major` and `elective`
+  requirements give different plans. A `supporting` or `gen_ed` requirement, or one with
+  no category, uses one fixed choice in every plan. So does `{A, B}` in an `all` list,
+  which takes the first course written.
 
 ## Done when
 
@@ -69,5 +71,5 @@ catalog course for course.
 
 - `catalog-patterns.md`: open it before mapping requirements, and whenever a catalog
   phrase doesn't obviously fit a requirement type.
-- `example.yaml`: a small degree that validates, with every construct above. Open it to
-  see one written out.
+- `example.yaml`: a small degree with most of the constructs above. It validates with
+  `allow_unmatched_patterns=true`. Open it to see one written out.

@@ -35,18 +35,6 @@ pub struct Institution {
     pub updated_year: Option<i32>,
 }
 
-/// CIP code lookup record
-///
-/// Prefix queries (e.g. all `11.*` codes) are done via `starts_with` on the
-/// `cip_code` field itself — no separate family columns needed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CipCode {
-    /// Full CIP code in dot notation (e.g. `"11.0101"`)
-    pub cip_code: String,
-    /// Human-readable program title
-    pub title: String,
-}
-
 /// Completion record from IPEDS C survey (all CIP codes, primary and secondary majors)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Completion {
@@ -169,25 +157,6 @@ pub struct InstitutionCompletionTotal {
     pub unknown_race_women: Option<i32>,
 }
 
-/// Stored degree program record
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StoredDegree {
-    /// Auto-generated record ID
-    pub id: Option<i64>,
-    /// Unique degree identifier (e.g. "neu-khoury-bscs-2024")
-    pub degree_id: String,
-    /// IPEDS Unit ID of the institution
-    pub unitid: Option<i32>,
-    /// CIP code for this degree program
-    pub cip_code: Option<String>,
-    /// Catalog year (e.g. "2024-2025")
-    pub catalog_year: Option<String>,
-    /// Full degree YAML content
-    pub yaml_content: String,
-    /// Creation timestamp (ISO 8601)
-    pub created_at: Option<String>,
-}
-
 /// Representation metrics for a demographic group
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct DemographicRepresentation {
@@ -199,15 +168,35 @@ pub struct DemographicRepresentation {
     pub total_completions: i64,
     /// Percentage of completions for this group
     pub completion_pct: f64,
-    /// This group's completions in the baseline: every field at the same schools, year and
-    /// award level. `None` when no baseline was computed.
+    /// This group's completions in the baseline: every field at the same schools, year,
+    /// award level and majors. `None` when no baseline was computed.
     pub baseline_completions: Option<i64>,
     /// All completions in the baseline.
     pub baseline_total: Option<i64>,
     /// This group's share of the baseline, as a percentage.
     pub baseline_pct: Option<f64>,
-    /// Representation ratio: `completion_pct` / `baseline_pct` (1.0 = proportional)
+    /// Representation ratio: `completion_pct` / `baseline_pct` (1.0 = proportional). A pooled
+    /// row takes it from the counts instead, which is a little more exact.
     pub representation_ratio: Option<f64>,
+    /// Uptake: `completions` as a percentage of `baseline_completions`, the part of the
+    /// group's graduates who took this field. `None` without a baseline, or when the baseline
+    /// has none of the group.
+    pub uptake_pct: Option<f64>,
+    /// Women and men rows only: 50 times the group's share of the field over its share of the
+    /// baseline, from the counts. 50 means the two shares are equal, less means the group is
+    /// underrepresented in the field. Left out without a baseline, when the field has no
+    /// graduates, and when the baseline has none of the group.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub normalized_pct: Option<f64>,
+    /// Whether the row adds up others (the URM row), so that a caller who sums the rows can
+    /// leave it out. Only written when true.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pooled: bool,
+    /// Pooled rows only: whether the field is too small for its ratio to mean much, because
+    /// it would have few graduates of these groups even at the school's rate. Left out
+    /// without a baseline.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub small_n: Option<bool>,
 }
 
 // =============================================================================

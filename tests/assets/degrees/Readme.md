@@ -10,21 +10,12 @@ real, catalog-sourced degree builds, not synthetic data.
 
 ## Provenance
 
-Copied verbatim from the `WebScrappedCombinedDataMetrics` corpus, `full_degree/degree/`
-(AI-landscape scrape of 2026-06-01, rebuilt from live institution catalogs and validated
-with `nuanalytics degree validate`; 1,088 degrees / 617 institutions). Filenames are the
-upstream slugs, so each file is traceable back to that corpus and to its `degree.id`.
+Copied from a private collection of degree builds that only the maintainers can read. Each
+build was made from the institution's public catalog and checked with
+`nuanalytics degree validate`. The file name is the build's name in that collection.
 
-The corpus's current tree is `full_degree_v2/degree/`. Each fixture is identical to its
-file there apart from the `fills_to_total` flags the corpus gained on 2026-09-28, after
-the fixtures were copied (checked 2026-10-01). The flag changes only how a fill-to-total
-block is sized, not which plans are enumerated.
-
-The tests previously read these from `/tmp/first_sem_unified/` and
-`/tmp/asu_unified.json/` via absolute `include_str!` paths. Those fixtures were never
-committed and `/tmp` has since been cleared, so the test target stopped compiling. The
-files below were re-identified from the corpus by matching `degree.institution`,
-`degree.name`, and the target course code each test probes.
+The collection has since marked some blocks with `fills_to_total`, which these copies do not
+have. The flag changes only how large such a block is, not which plans are analyzed.
 
 | Test label | Institution | Degree | Target course(s) |
 |---|---|---|---|
@@ -42,48 +33,46 @@ files below were re-identified from the corpus by matching `degree.institution`,
 | Syracuse | Syracuse University | BS Computer Science | `MAT397` |
 | Bellevue | Bellevue College | Software Development BAS, AI Concentration | `AI240` |
 
-Two mappings are worth flagging, because the old `/tmp` filenames disagreed with the
-data they held:
+Two that are easy to confuse:
 
-- **Metro** — the old fixture was named `Metropolitan_State_University_...`, but
-  `CS4050` (Algorithms and Algorithm Analysis) is an **MSU Denver** course. Metropolitan
-  State University (Minnesota) numbers its computing courses `ICS*` and has no `CS4050`,
-  so the Denver build is the only file the test can mean.
-- **WKU** — the old fixture was named `..._certificate_webpage__...` but its degree name
-  was `Bachelor of Science in Computer Science`; the BS build is used, not the
-  AI-and-analytics certificate.
+- **Metro** is Metropolitan State University of **Denver**, whose `CS4050` the test uses.
+  Metropolitan State University in Minnesota has no such course.
+- **WKU** is the BS in Computer Science, not the AI and analytics certificate.
 
-**University of Alaska Anchorage is absent.** The dropped `tc_uaa_matha252f__*` cases
-wanted `University_of_Alaska_Anchorage_..._Bachelor_of_Science_in_Computer_Science`.
-No such build exists anywhere in the corpus (`full_degree/`, `trimmed_degree/`,
-`json_corrected_old/`, `validated/`) and `MATHA252F` appears in no file, so there was
-nothing real to vendor.
+### Colorado State, starting at calculus
+
+Eight more files, `colorado-state-university-*-calc-ready.unified.json`: every computer science
+concentration in Colorado State's 2026-2027 catalog, as taken by a student who is placed into
+calculus and so skips precalculus. They come from one school and one catalog, so they can be
+compared with each other. The tests of the choice and credit metrics use them, against values
+worked out by a separate program.
+
+`degree`, `requirements` and `courses` are unchanged. The conversion notes were removed because
+they are private, and `tests/rs/calc_ready_fixtures.rs` fails if a refreshed copy brings them back.
+
+> [!NOTE]
+> The seed for sampling plans comes from the whole document, notes included. Without its notes a
+> degree is analyzed on a different sample of plans, so its averages differ a little from those of
+> the same degree with them.
 
 ## Refreshing a fixture
 
-Recopy from the corpus and keep the slug name:
+Maintainers: copy the newer build over the file here and keep its name.
 
-    cp ../WebScrappedCombinedDataMetrics/full_degree_v2/degree/<slug>.unified.json \
-       tests/assets/degrees/
-
-If the upstream build changed, `earliest_term_matches_recorded_baseline` in
-`tests/rs/target_course_population.rs` will fail and name every case that moved. Re-record
-those baselines from the new run and say why in the commit -- do not assume the movement
-is benign, since the baseline is the only regression signal these cases have.
+If the build changed, `earliest_term_matches_recorded_baseline` in
+`tests/rs/target_course_population.rs` fails and names every case that moved. Work out why
+each one moved before recording the new values, and say so in the commit: those values are
+the only thing that catches a regression in these cases.
 
 ## The original hand-checked expectations
 
-The cases were first written as `println!`-only probes carrying hand-checked `expected`
-term numbers, recorded in July 2026 against the pre-rebuild degree snapshots in
-`/tmp/first_sem_unified/`. Those numbers are **not** the baselines the tests assert today
-— the vendored builds are fully-inclusive re-authorings of the same degrees (gen-ed
-modelled, prerequisites deep-traced), so term placements legitimately moved.
+Someone worked out by hand the term each course should land in, using earlier and less
+complete versions of these degrees. The tests do **not** check these numbers. They are kept
+because nothing else was checked by hand. The values the tests do check are in `CASES`, in
+`tests/rs/target_course_population.rs`.
 
-They are kept here because they are the only independent oracle these cases ever had.
-The current values are not repeated here -- `CASES` in
-`tests/rs/target_course_population.rs` is the single source of truth for those, and
-duplicating them would drift. The final column records how each compared at the time the
-fixtures were vendored.
+The last column says how each number compared with the result when the current files were
+added.
 
 `=` agreed · `~` agreed with one of two conflicting group values · `x` differed
 
@@ -109,8 +98,6 @@ fixtures were vendored.
 | Syracuse | `MAT397` | calc_ready=3 / not_calc_ready=4 | ~ |
 | Bellevue | `AI240` | not_calc_ready=4 | x |
 
-The `reasonable_true` / `reasonable_false` / `calc_ready` / `not_calc_ready` grouping was
-dropped rather than carried forward. No analysis option corresponds to it, the generating commit (`f2a5f30`) recorded no definition for it, and the paired
-rows above issued byte-identical calls while carrying different expectations — so at most
-one row of each conflicting pair could ever have held. `ASU DAT402` (baseline 7) is a
-20th case, added from `asu_target_course.rs`, which used a separate `/tmp` fixture.
+The labels `reasonable_true`, `reasonable_false`, `calc_ready` and `not_calc_ready` match no
+analysis option and were never defined. Two rows for one course asked the same question, so
+where their numbers differ only one can be right. `ASU DAT402` has no hand-checked number.

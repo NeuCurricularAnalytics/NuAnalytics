@@ -22,6 +22,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::course_pattern::is_unrestricted;
+use super::placeholder::{is_elective_filler, PlaceholderSize};
 use crate::core::models::degree::{Requirement, RequirementType};
 use crate::core::models::DegreeProgram;
 
@@ -168,11 +170,11 @@ fn is_unrestricted_pool(req: &Requirement) -> bool {
     if from.courses.is_some() || from.groups.is_some() {
         return false;
     }
-    let pattern_open = from.pattern.as_deref().is_some_and(|p| p.trim() == "*:*");
+    let pattern_open = from.pattern.as_deref().is_some_and(is_unrestricted);
     let include_open = from
         .include
         .as_ref()
-        .is_some_and(|inc| !inc.is_empty() && inc.iter().all(|p| p.trim() == "*:*"));
+        .is_some_and(|inc| !inc.is_empty() && inc.iter().all(|p| is_unrestricted(p)));
     pattern_open || include_open
 }
 
@@ -266,7 +268,7 @@ pub fn fill_requirement_ids<S: std::hash::BuildHasher>(
 ) -> Vec<String> {
     let mut ids: Vec<String> = requirements
         .iter()
-        .filter(|(_, req)| req.fills_to_total == Some(true))
+        .filter(|(_, req)| req.is_fill())
         .map(|(id, _)| id.clone())
         .collect();
     ids.sort();
@@ -290,24 +292,6 @@ pub struct FillResize {
     pub added: HashMap<String, Vec<String>>,
 }
 
-/// Leading letters of a placeholder name — its prefix, e.g. `FE` of `FE07S`.
-fn placeholder_prefix(name: &str) -> &str {
-    let end = name
-        .char_indices()
-        .find(|(_, c)| !c.is_ascii_alphabetic())
-        .map_or(name.len(), |(i, _)| i);
-    &name[..end]
-}
-
-/// Digits in a placeholder's number, e.g. 2 for `FE07S`.
-fn placeholder_width(name: &str) -> usize {
-    name[placeholder_prefix(name).len()..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .count()
-        .max(1)
-}
-
 /// Size flagged blocks so a plan lands on its target rather than above it.
 ///
 /// `plan_courses` is the plan after prerequisite expansion; `choices` maps requirement ids
@@ -317,10 +301,8 @@ fn placeholder_width(name: &str) -> usize {
 /// The flagged blocks are allowed `min(stated, max(0, target − rest))` credits, where
 /// `rest` excludes their placeholders and any `ELEC` filler (which the caller recomputes
 /// afterwards). The allowance is shared across flagged blocks in id order, and each block
-/// is **rebuilt** at its share with [`placeholder_names`](crate::core::degree::placeholder::placeholder_names),
-/// so an integral allowance is met exactly: Colorado State's 13 credits become four 3s and
-/// a 1-credit `FE05S1`, where removing whole placeholders could only reach 14. A fractional
-/// allowance rounds up, so the plan never lands below target.
+/// is **rebuilt** at its share, so the target is met exactly: Colorado State's 13 credits become
+/// four 3s and a 1-credit `FE05S1`, where removing whole placeholders could only reach 14.
 ///
 /// Returns `None` when nothing needs resizing, which is the case for every plan with no
 /// flagged requirement and for every plan already at or under target — those are
@@ -331,9 +313,9 @@ pub fn shrink_fill_blocks<S: std::hash::BuildHasher>(
     choices: &HashMap<String, Vec<String>, S>,
     fill_ids: &[String],
     target: f32,
+    size: PlaceholderSize,
     credits_of: impl Fn(&str) -> f32,
     is_real: impl Fn(&str) -> bool,
-    is_elec_filler: impl Fn(&str) -> bool,
 ) -> Option<FillResize> {
     if fill_ids.is_empty() {
         return None;
@@ -362,7 +344,7 @@ pub fn shrink_fill_blocks<S: std::hash::BuildHasher>(
     let rest: f32 = plan_courses
         .iter()
         .map(String::as_str)
-        .filter(|c| !claimed.contains(c) && !is_elec_filler(c))
+        .filter(|c| !claimed.contains(c) && !is_elective_filler(c, &is_real))
         .map(&credits_of)
         .sum();
     let stated: f32 = claimed.iter().map(|c| credits_of(c)).sum();
@@ -371,23 +353,15 @@ pub fn shrink_fill_blocks<S: std::hash::BuildHasher>(
         return None;
     }
 
-    // Whole credits, rounded up so a fractional allowance never leaves the plan short.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    let mut remaining = (allowance - 1e-4).ceil().max(0.0) as u32;
-
+    let mut remaining = allowance;
     let mut removed: HashSet<String> = HashSet::new();
     let mut added: HashMap<String, Vec<String>> = HashMap::new();
     for (id, own) in &blocks {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let own_credits = own.iter().map(|c| credits_of(c)).sum::<f32>().round() as u32;
+        let own_credits: f32 = own.iter().map(|c| credits_of(c)).sum();
         let share = own_credits.min(remaining);
         remaining -= share;
 
-        let rebuilt = crate::core::degree::placeholder::placeholder_names(
-            placeholder_prefix(own[0]),
-            share,
-            placeholder_width(own[0]),
-        );
+        let rebuilt = size.resized(own, share);
         let old: HashSet<&str> = own.iter().copied().collect();
         let new: HashSet<&str> = rebuilt.iter().map(String::as_str).collect();
         removed.extend(old.difference(&new).map(|c| (*c).to_string()));
@@ -725,12 +699,12 @@ mod tests {
         program
             .requirements
             .insert("free_electives".to_string(), tulsa);
-        assert!(mark_fill_to_total(&mut program).is_empty());
+        crate::test_util::assert_empty(&mark_fill_to_total(&mut program));
         assert_eq!(
             program.requirements["free_electives"].fills_to_total,
             Some(false)
         );
-        assert!(fill_requirement_ids(&program.requirements).is_empty());
+        crate::test_util::assert_empty(&fill_requirement_ids(&program.requirements));
     }
 
     // --- per-plan sizing -----------------------------------------------------------------
@@ -748,9 +722,6 @@ mod tests {
     }
     fn real(c: &str) -> bool {
         c.starts_with("REAL")
-    }
-    fn elec(c: &str) -> bool {
-        c.starts_with(crate::core::degree::placeholder::ELECTIVE_PREFIX)
     }
 
     fn plan_with_rest(rest: u32) -> (Vec<String>, HashMap<String, Vec<String>>) {
@@ -771,9 +742,9 @@ mod tests {
             &choices,
             &["free_electives".to_string()],
             120.0,
+            PlaceholderSize::default(),
             cr,
             real,
-            elec,
         )
     }
 
@@ -871,7 +842,16 @@ mod tests {
     #[test]
     fn nothing_changes_without_a_flagged_requirement() {
         let (courses, choices) = plan_with_rest(112);
-        assert!(shrink_fill_blocks(&courses, &choices, &[], 120.0, cr, real, elec).is_none());
+        assert!(shrink_fill_blocks(
+            &courses,
+            &choices,
+            &[],
+            120.0,
+            PlaceholderSize::default(),
+            cr,
+            real
+        )
+        .is_none());
     }
 
     #[test]
@@ -887,9 +867,9 @@ mod tests {
             &choices,
             &["free_electives".to_string()],
             120.0,
+            PlaceholderSize::default(),
             cr,
             real,
-            elec,
         )
         .expect("shrinks");
         assert!(resize.courses.contains(&"REAL3".to_string()));
@@ -908,16 +888,15 @@ mod tests {
             &choices,
             &["free_electives".to_string()],
             120.0,
+            PlaceholderSize::default(),
             cr,
             real,
-            elec
         )
         .is_none());
     }
 
     #[test]
-    fn a_fractional_allowance_rounds_up_so_the_plan_is_never_short() {
-        // Real credits of 107.5 leave 12.5 to find; 13 whole credits covers it.
+    fn half_a_credit_is_met_exactly() {
         let mut courses: Vec<String> = FE.iter().map(ToString::to_string).collect();
         courses.push("HALF".to_string());
         let mut choices = HashMap::new();
@@ -931,13 +910,17 @@ mod tests {
             &choices,
             &["free_electives".to_string()],
             120.0,
+            PlaceholderSize::default(),
             credits,
             |c| c == "HALF",
-            elec,
         )
         .expect("shrinks");
         let after: f32 = resize.courses.iter().map(|c| credits(c)).sum();
-        assert!((after - 120.5).abs() < f32::EPSILON, "{after}");
+        assert!((after - 120.0).abs() < f32::EPSILON, "{after}");
+        assert_eq!(
+            fe(&resize.courses),
+            ["FE01", "FE02", "FE03", "FE04", "FE05S0.5"]
+        );
     }
 }
 

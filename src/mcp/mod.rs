@@ -20,8 +20,7 @@
 //! The database engines live in [`crate::core::query`], shared with the CLI; SQL lives in
 //! its catalog and reaches the database only through `DbClient`. `core` must stay free
 //! of `crate::mcp` — the CI matrix builds `--features database` alone to enforce it.
-//! `compare_degrees` lives in `tools/degrees.rs` because fresh metrics need the analysis,
-//! which is still in this module.
+//! `compare_degrees` lives in `tools/degrees.rs` because a fresh analysis is cached here.
 //!
 //! # Usage
 //!
@@ -36,10 +35,7 @@
 //! ```ignore
 //! use nu_analytics::mcp;
 //!
-//! // Async: the database config, and whether to serve the tools that write.
-//! mcp::run_server(&config.database, false).await?;
-//!
-//! // Sync wrapper
+//! // The database config, and whether to serve the tools that write.
 //! mcp::run(&config.database, false)?;
 //! ```
 

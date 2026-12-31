@@ -1,16 +1,18 @@
 # Local config for this NuAnalytics research project.
-# Settings here override the user/global config; see `nuanalytics config --help`.
+# Settings here override your own (`nuanalytics config`).
 
 [paths]
 metrics_dir = "./metrics"
 reports_dir = "./reports"
 
 # [logging]
-# level = "info"          # trace | debug | info | warn | error
+# level = "info"          # error | warn | info | debug
 # verbose = false
 
 # [audit]
 # prerequisite_chain_threshold = 4
+# prerequisite_share_warning = 0.15
+# prerequisite_share_note = 0.25
 
 # [degree_analysis]
 # calc_strategy = "median"        # mean | median
@@ -18,6 +20,7 @@ reports_dir = "./reports"
 # max_plans = 1000
 # ignore_duplicates = true
 # sampling_strategy = "shuffled"  # shuffled | sequential
+# elective_min_options = 5        # fewest options that make a list elective
 
 # [database]
 # enabled = false

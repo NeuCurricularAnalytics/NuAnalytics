@@ -7,11 +7,10 @@
 
 use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{ScoredPlan, SelectedPlans};
-use crate::core::report::visualization::{
-    spec_from_scored_plan, CurriculumGraphRenderer, VanillaJsRenderer,
-};
+use crate::core::json::error_code;
+use crate::core::report::visualization::{spec_from_scored_plan, VanillaJsRenderer};
 use crate::mcp::cache::cached_artifacts;
-use crate::mcp::tools::shared::DegreeSourceArgs;
+use crate::mcp::tools::shared::{deliver_output, DegreeSourceArgs, FileKind};
 use crate::mcp::tools::view::AnalysisView;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -99,7 +98,7 @@ pub struct RenderPlanGraphRequest {
     pub dry_run: Option<bool>,
 
     /// Write the HTML here instead of returning it inline.
-    #[schemars(description = "Write the HTML to this file instead of returning it inline")]
+    #[schemars(description = "Write the HTML to this .html file instead of returning it inline")]
     pub output_path: Option<String>,
 
     /// Replace `output_path` if it already exists.
@@ -109,7 +108,7 @@ pub struct RenderPlanGraphRequest {
 }
 
 /// Response for `render_plan_graph`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct RenderPlanGraphResponse {
     /// True when the YAML parsed, the plan was found, and rendering succeeded.
     pub success: bool,
@@ -205,12 +204,10 @@ fn refuse_ambiguous_choice(
     plan_index: Option<usize>,
 ) -> Option<RenderPlanGraphResponse> {
     match (plan_category, plan_index) {
-        (None, None) => Some(error_response(
+        (None, None) => Some(refusal(
             "Provide either plan_category (\"shortest\" / \"longest\" / \"calc-ready-shortest\" / \"sample\") or plan_index.",
         )),
-        (Some(_), Some(_)) => Some(error_response(
-            "Provide plan_category OR plan_index, not both.",
-        )),
+        (Some(_), Some(_)) => Some(refusal("Provide plan_category OR plan_index, not both.")),
         _ => None,
     }
 }
@@ -241,7 +238,7 @@ pub(crate) fn present(
     let graph_id = category.file_name().to_string();
     let spec = spec_from_scored_plan(
         view.school,
-        view.equivalences,
+        view.plan_graphs(),
         plan,
         Some(view.stats),
         &graph_id,
@@ -265,8 +262,6 @@ pub(crate) fn present(
 
     RenderPlanGraphResponse {
         success: true,
-        error: None,
-        code: None,
         plan_category: Some(category.display_name().to_string()),
         plan_index: Some(idx),
         terms: Some(plan.score.terms_required),
@@ -274,11 +269,9 @@ pub(crate) fn present(
         longest_delay: Some(plan.score.longest_delay),
         html: html_field,
         html_bytes,
-        path: None,
         node_count: Some(node_count),
         dry_run,
-        available_samples: None,
-        requested_sample_index: None,
+        ..RenderPlanGraphResponse::default()
     }
 }
 
@@ -322,7 +315,7 @@ fn pick_plan<'a>(
             )));
         }
     }
-    Err(Box::new(error_response(format!(
+    Err(Box::new(refusal(format!(
         "No selected plan matches plan_category={plan_category:?} / plan_index={plan_index:?} / sample_index={sample_index:?}. Selected_plans has {} entries.",
         entries.len()
     ))))
@@ -367,7 +360,7 @@ fn deliver(
     let Some(html) = response.html.take() else {
         return response;
     };
-    match crate::mcp::tools::shared::deliver_output(html, output.path, output.overwrite) {
+    match deliver_output(html, output.path, output.overwrite, FileKind::Html) {
         Ok((html, path)) => {
             response.html = html;
             response.path = path;
@@ -428,21 +421,16 @@ fn pick_by_category<'p, P>(
 
 fn error_response(error: impl Into<String>) -> RenderPlanGraphResponse {
     RenderPlanGraphResponse {
-        success: false,
         error: Some(error.into()),
-        code: None,
-        plan_category: None,
-        plan_index: None,
-        terms: None,
-        complexity: None,
-        longest_delay: None,
-        html: None,
-        html_bytes: 0,
-        path: None,
-        node_count: None,
-        dry_run: false,
-        available_samples: None,
-        requested_sample_index: None,
+        ..RenderPlanGraphResponse::default()
+    }
+}
+
+/// [`error_response`] for arguments that name no plan, coded as the caller's to put right.
+fn refusal(error: impl Into<String>) -> RenderPlanGraphResponse {
+    RenderPlanGraphResponse {
+        code: Some(error_code::BAD_ARGUMENTS),
+        ..error_response(error)
     }
 }
 
@@ -453,7 +441,7 @@ fn sample_index_out_of_range_response(
     requested: usize,
     available: usize,
 ) -> RenderPlanGraphResponse {
-    let mut response = error_response(format!(
+    let mut response = refusal(format!(
         "sample_index={requested} exceeds available Random Sample plans ({available}). Retry with sample_index in 1..={available}."
     ));
     response.available_samples = Some(available);
@@ -606,6 +594,7 @@ courses:
     fn test_requires_either_category_or_index() {
         let response = execute(TEST_YAML, &PlanGraphOptions::default());
         assert!(!response.success);
+        assert_eq!(response.code, Some(error_code::BAD_ARGUMENTS));
         let err = response.error.unwrap();
         assert!(err.contains("plan_category") && err.contains("plan_index"));
     }
@@ -621,6 +610,7 @@ courses:
             },
         );
         assert!(!response.success);
+        assert_eq!(response.code, Some(error_code::BAD_ARGUMENTS));
         assert!(response.error.unwrap().contains("not both"));
     }
 
@@ -635,6 +625,7 @@ courses:
             },
         );
         assert!(!response.success);
+        assert_eq!(response.code, Some(error_code::BAD_ARGUMENTS));
         assert!(response.error.unwrap().contains("No selected plan matches"));
     }
 
@@ -752,6 +743,7 @@ courses:
             },
         );
         assert!(!response.success);
+        assert_eq!(response.code, Some(error_code::BAD_ARGUMENTS));
         assert_eq!(response.requested_sample_index, Some(99));
         let available = response
             .available_samples
