@@ -243,10 +243,11 @@ course states (`StatedCourse`), which the other three do not, for the same reaso
 such as `METCS422` for `CS 422` are missed by a `CS:` pattern in 16 corpus degrees.
 
 **Both parsers end in `yaml_parser::ready_to_use`**, the one place for what a degree needs
-once it is read. It refuses a degree that states more than 50,000 credits in all
-(`MAX_STATED_CREDITS`): each three credits without a named course are a placeholder in every
-plan, and a few hundred bytes stating four billion of them filled all memory. Run a made-up
-degree under a memory limit.
+once it is read. It refuses a course whose credits are negative or no number, and a degree
+that states more than 50,000 credits in all (`MAX_STATED_CREDITS`). Every three credits
+without a named course are a placeholder in every plan, and a few hundred bytes stating four
+billion of them, or a course of minus three billion, filled all memory. Run a made-up degree
+under a memory limit.
 
 **`"{[A, B], C}"` is expanded at parse time** (`src/core/degree/group_choice.rs`, called
 from `ready_to_use`) into the `one_of` it means, so nothing

@@ -274,19 +274,19 @@ fn one_option_written_two_ways_is_one_option() {
 
 #[test]
 fn a_course_with_an_impossible_number_of_credits_counts_for_none() {
-    for credits in ["-30", ".inf", "-.inf", ".nan"] {
-        let text = format!(
-            "degree: {{ name: T, degree_type: BS, system_type: semester, total_credits: 10 }}
+    let text = "degree: { name: T, degree_type: BS, system_type: semester, total_credits: 10 }
 requirements:
-  r: {{ type: all, category: major, courses: [A1, A2] }}
-  p: {{ type: select, category: major, count: 1, from: {{ courses: [A1, A2, A3] }} }}
+  r: { type: all, category: major, courses: [A1, A2] }
+  p: { type: select, category: major, count: 1, from: { courses: [A1, A2, A3] } }
 courses:
-  A1: {{ name: A, prefix: A, number: '1', credit_hours: {credits} }}
-  A2: {{ name: B, prefix: A, number: '2', credit_hours: 4 }}
-  A3: {{ name: C, prefix: A, number: '3', credit_hours: 4 }}
-"
-        );
-        let (program, _) = parse_degree_auto(&text).expect("parses");
+  A1: { name: A, prefix: A, number: '1', credit_hours: 3 }
+  A2: { name: B, prefix: A, number: '2', credit_hours: 4 }
+  A3: { name: C, prefix: A, number: '3', credit_hours: 4 }
+";
+    for credits in [-30.0, f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+        let (mut program, _) = parse_degree_auto(text).expect("parses");
+        // Refused when a document is read, but a program can be built without one.
+        program.courses.get_mut("A1").expect("A1").credit_hours = credits;
         let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
         assert_eq!(
             (m.laid_out_credits, m.elective_share),
@@ -969,6 +969,40 @@ fn a_free_block_is_classed_at_the_size_it_has() {
     // 90 and 23 are required, so 7 are left.
     assert_eq!((m.pool_credits, m.fixed_credits), (7.0, 113.0));
     assert_eq!(degree(3).pool_credits, 3.0, "never more than stated");
+}
+
+#[test]
+fn a_free_block_cut_short_takes_something_and_no_more_than_the_whole_block() {
+    // 9 credits are required, and the block has what is left of the total.
+    let degree = |total: u32, block: &str| {
+        let text = format!(
+            "degree: {{ name: T, degree_type: BS, system_type: semester, total_credits: {total} }}
+requirements:
+  core: {{ type: all, category: major, courses: [A1, A2, A3] }}
+  fill: {{ type: select, category: elective, {block}, fills_to_total: true }}
+courses:
+  A1: {{ name: A, prefix: A, number: '1', credit_hours: 3 }}
+  A2: {{ name: A, prefix: A, number: '2', credit_hours: 3 }}
+  A3: {{ name: A, prefix: A, number: '3', credit_hours: 3 }}
+  B1: {{ name: B, prefix: B, number: '1', credit_hours: 3 }}
+  B2: {{ name: B, prefix: B, number: '2', credit_hours: 3 }}
+  B3: {{ name: B, prefix: B, number: '3', credit_hours: 3 }}
+  B4: {{ name: B, prefix: B, number: '4', credit_hours: 6 }}
+"
+        );
+        let (program, _) = parse_degree_auto(&text).expect("parses");
+        let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+        (m.fixed_credits, m.either_or_credits)
+    };
+    // One option is no choice, however little of it is needed.
+    assert_eq!(
+        degree(10, "credits: 3, from: { courses: [B1] }"),
+        (10.0, 0.0)
+    );
+    // Three of the four, for 12 credits. 11 of them are still three of four.
+    let three = "count: 3, credits: 12, from: { courses: [B1, B2, B3, B4] }";
+    assert_eq!(degree(21, three), (9.0, 12.0));
+    assert_eq!(degree(20, three), (9.0, 11.0));
 }
 
 #[test]

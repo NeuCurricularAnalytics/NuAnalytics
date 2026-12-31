@@ -192,7 +192,9 @@ fn of_select(
     let mut worth = stated(req).unwrap_or_else(|| picks as f64 * reader.median_credits(&options));
     if worth > limit {
         worth = limit;
-        picks = reader.picks_worth(limit, &options).unwrap_or(picks);
+        // Still something, and never more than the whole block takes.
+        let cut = reader.picks_worth(limit, &options);
+        picks = cut.map_or(picks, |cut| cut.clamp(1, picks));
     }
     let mut credits = Credits::default();
     let class = if options.len() <= picks {

@@ -65,6 +65,11 @@ project uses semantic versioning.
 - Tables (`--format table`) name the parts of an answer they leave out, such as `cross_tab`,
   and no longer pass control characters from the database on to the terminal.
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
+- A degree that states more than 50,000 credits, or a course with negative credits, is refused
+  when it is read. Either could fill the machine's memory with placeholder courses.
+- `config set` refuses a number too large for the configuration file. It wrote one, and the
+  file could not be read again.
+- Control characters in a degree's name are no longer passed on to the terminal.
 
 ## [0.8.0] — 2026-12-30
 

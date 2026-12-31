@@ -32,3 +32,9 @@ pub mod db;
 pub fn printable(text: &str) -> String {
     text.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}")
 }
+
+/// [`printable`] for a name or an id, which has no line breaks: one in it would let a degree
+/// write lines of its own into the output.
+pub fn one_line(text: &str) -> String {
+    text.replace(char::is_control, "\u{fffd}")
+}
