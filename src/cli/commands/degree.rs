@@ -2324,43 +2324,73 @@ fn document_summary(
     lines
 }
 
-/// How many of the ways to fill the major need no other course, and what every student needs
-/// beyond them. Nothing when there is nothing to choose.
+/// The most needs to name one by one in the terminal. The report has them all.
+const MOST_NEEDS_SHOWN: usize = 5;
+
+/// How many of the ways to fill the major need no extra course, or as few as any, and what
+/// those are for. Nothing when there is nothing to choose and nothing to add.
 fn usable_choice_lines(
     document: &nu_analytics::core::degree::document_metrics::DocumentMetrics,
 ) -> Vec<String> {
-    let mut lines = Vec::new();
-    if document.nominal_choice_bits.is_some_and(|bits| bits > 0.0) {
-        let found = document
-            .effective_choice_bits
-            .zip(document.usable_choice_share);
-        lines.push(found.map_or_else(
-            || "  Without an extra course: too many to count".to_string(),
-            |(bits, share)| {
-                let ways = nu_analytics::core::degree::document_metrics::ways_in_words(bits);
-                let margin = document
-                    .effective_choice_error_bits
-                    .map_or_else(String::new, |margin| format!(" (estimated, ±{margin:.2})"));
-                let share = share * 100.0;
-                format!(
-                    "  Without an extra course: {ways} ways, {bits:.1} bits{margin}, {share:.1}% of them"
-                )
-            },
+    let to_add = document.courses_to_add.unwrap_or(0);
+    let Some(nominal) = document.nominal_choice_bits else {
+        return Vec::new();
+    };
+    if nominal <= 0.0 && to_add == 0 {
+        return Vec::new();
+    }
+    let extra = match to_add {
+        0 => "Without an extra course".to_string(),
+        1 => "With one extra course, which every way needs".to_string(),
+        more => format!("With {more} extra courses, which every way needs"),
+    };
+    let found = document
+        .effective_choice_bits
+        .zip(document.usable_choice_share);
+    let found = found.map_or_else(
+        || "too much to work out".to_string(),
+        |(bits, share)| {
+            let margin = document
+                .effective_choice_error_bits
+                .map_or_else(String::new, |margin| format!(" (estimated, ±{margin:.2})"));
+            let (ways, share) = (ways_of(bits), share * 100.0);
+            format!("{ways}, {bits:.1} bits{margin}, {share:.1}% of them")
+        },
+    );
+    let mut lines = vec![if nominal > 0.0 {
+        format!("  {extra}: {found}")
+    } else {
+        let courses = if to_add == 1 { "course" } else { "courses" };
+        format!("  Needed all the same: {to_add} extra {courses}")
+    }];
+    let set_aside = document.needs_set_aside.iter().map(|aside| {
+        let why = if aside.outside_degree {
+            "which no requirement offers"
+        } else {
+            "which not every one of these ways has"
+        };
+        format!("    {} needs {}, {why}", aside.of, aside.needs.join("; "))
+    });
+    lines.extend(set_aside.take(MOST_NEEDS_SHOWN));
+    if let Some(more) = document.needs_set_aside.len().checked_sub(MOST_NEEDS_SHOWN) {
+        if more > 0 {
+            lines.push(format!("    and {more} more in the report"));
+        }
+    }
+    if !document.incomplete_requirements.is_empty() {
+        lines.push(format!(
+            "    Cannot be filled without one: {}",
+            document.incomplete_requirements.join(", ")
         ));
     }
-    for set_aside in &document.needs_set_aside {
-        let from = if set_aside.outside_degree {
-            ", from outside the degree"
-        } else {
-            ""
-        };
-        lines.push(super::one_line(&format!(
-            "  Not met by any choice, and not counted: {} needs {}{from}",
-            set_aside.of,
-            set_aside.needs.join("; ")
-        )));
-    }
-    lines
+    lines.iter().map(|line| super::one_line(line)).collect()
+}
+
+/// A number of ways, given as its base-2 logarithm.
+fn ways_of(bits: f64) -> String {
+    let ways = nu_analytics::core::degree::document_metrics::ways_in_words(bits);
+    let unit = if ways == "1" { "way" } else { "ways" };
+    format!("{ways} {unit}")
 }
 
 /// How many ways there are to fill the major. Nothing when no requirement is tagged for it.
@@ -2373,8 +2403,10 @@ fn choice_line(
         _ => String::new(),
     };
     Some(if bits > 0.0 {
-        let ways = nu_analytics::core::degree::document_metrics::ways_in_words(bits);
-        format!("Choice in the major: {ways} ways, {bits:.1} bits{open}")
+        format!(
+            "Choice in the major: {}, {bits:.1} bits{open}",
+            ways_of(bits)
+        )
     } else {
         format!("Choice in the major: none{open}")
     })
@@ -2933,7 +2965,9 @@ courses:
             effective_choice_method: Some(ChoiceMethod::Exact),
             effective_choice_error_bits: None,
             usable_choice_share: Some(32_760.0 / 263_424.0),
+            courses_to_add: Some(0),
             needs_set_aside: Vec::new(),
+            incomplete_requirements: Vec::new(),
             by_requirement: None,
         }
     }
@@ -2990,8 +3024,68 @@ courses:
     }
 
     #[test]
-    fn test_document_summary_says_how_many_ways_there_are_to_fill_the_major() {
+    fn test_document_summary_says_what_every_way_to_fill_the_major_needs_more() {
         use nu_analytics::core::degree::document_metrics::{DocumentMetrics, SetAside};
+        let with = |change: fn(&mut DocumentMetrics)| {
+            let mut changed = document_metrics();
+            change(&mut changed);
+            let lines = document_summary(&changed).into_iter();
+            lines.skip(5).collect::<Vec<_>>()
+        };
+        let needs = |of: &str, needs: &[&str], outside_degree| SetAside {
+            of: of.into(),
+            needs: needs.iter().map(ToString::to_string).collect(),
+            outside_degree,
+        };
+        let set_aside = |d: &mut DocumentMetrics, number: usize| {
+            let some = [
+                needs("R1", &["X1", "X2 | X3"], true),
+                needs("a\nb", &["A1"], false),
+            ];
+            d.needs_set_aside = some.into_iter().cycle().take(number).collect();
+        };
+        let two: fn(&mut DocumentMetrics) = |d| d.courses_to_add = Some(2);
+        assert_eq!(
+            with(two),
+            ["  With 2 extra courses, which every way needs: about 33,000 ways, 15.0 bits, 12.4% of them"]
+        );
+
+        let mut changed = document_metrics();
+        changed.courses_to_add = Some(1);
+        set_aside(&mut changed, 2);
+        assert_eq!(
+            document_summary(&changed)[5..],
+            [
+                "  With one extra course, which every way needs: about 33,000 ways, 15.0 bits, 12.4% of them",
+                "    R1 needs X1; X2 | X3, which no requirement offers",
+                "    a\u{fffd}b needs A1, which not every one of these ways has",
+            ]
+        );
+        set_aside(&mut changed, 5);
+        assert_eq!(document_summary(&changed).len(), 5 + 1 + 5);
+        set_aside(&mut changed, 8);
+        let many = document_summary(&changed);
+        assert_eq!(many[5 + 1 + 5..], ["    and 3 more in the report"]);
+
+        // Nothing to choose, and still a course to add.
+        let fixed = with(|d| {
+            (d.nominal_choice_bits, d.courses_to_add) = (Some(0.0), Some(1));
+        });
+        assert_eq!(fixed, ["  Needed all the same: 1 extra course"]);
+        assert_eq!(with(|d| d.nominal_choice_bits = Some(0.0)).len(), 0);
+        assert_eq!(with(|d| d.nominal_choice_bits = None).len(), 0);
+
+        changed.needs_set_aside.clear();
+        changed.incomplete_requirements = vec!["calculus".into(), "a\u{1b}b".into()];
+        assert_eq!(
+            document_summary(&changed)[6..],
+            ["    Cannot be filled without one: calculus, a\u{fffd}b"]
+        );
+    }
+
+    #[test]
+    fn test_document_summary_says_how_many_ways_there_are_to_fill_the_major() {
+        use nu_analytics::core::degree::document_metrics::DocumentMetrics;
         let document = document_metrics();
         let with = |change: fn(&mut DocumentMetrics)| {
             let mut changed = document.clone();
@@ -3004,24 +3098,9 @@ courses:
             "  Without an extra course: about 33,000 ways, 15.0 bits (estimated, ±0.28), 12.4% of them"
         );
         let unknown = with(|d| (d.effective_choice_bits, d.usable_choice_share) = (None, None));
-        assert_eq!(unknown[1], "  Without an extra course: too many to count");
-        let set_aside = with(|d| {
-            let needs = |of: &str, needs: &[&str], outside_degree| SetAside {
-                of: of.into(),
-                needs: needs.iter().map(ToString::to_string).collect(),
-                outside_degree,
-            };
-            d.needs_set_aside = vec![
-                needs("R1", &["X1", "X2 | X3"], true),
-                needs("a\nb", &["A1"], false),
-            ];
-        });
         assert_eq!(
-            set_aside[2..],
-            [
-                "  Not met by any choice, and not counted: R1 needs X1; X2 | X3, from outside the degree",
-                "  Not met by any choice, and not counted: a\u{fffd}b needs A1",
-            ]
+            unknown[1],
+            "  Without an extra course: too much to work out"
         );
         let choice = |bits: Option<f64>, open: f64| {
             let mut changed = document.clone();

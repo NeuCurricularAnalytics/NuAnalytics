@@ -2,37 +2,57 @@
 //!
 //! A **path** is one way to fill every requirement of the major. It is complete when each
 //! course in it, and each course every student takes, has its requisites among those courses.
+//! Where none is, the paths count that need the fewest courses more: every student has to add
+//! that many.
+//!
 //! There are too many paths to list, so they are counted by what they look like to the rest
 //! of the major: which needs their courses meet, and which they leave open. Requirements are
-//! added one at a time. A path that leaves a need nothing later can meet is dropped, and what
-//! it meets is forgotten once nothing later can ask for it, which leaves few that differ.
+//! added one at a time. A path that leaves a need nothing later can meet is dropped, unless a
+//! course may be added for it, and what it meets is forgotten once nothing later can ask for
+//! it, which leaves few that differ.
 //!
-//! Whether there is a complete path at all is a smaller question, since a way that does as
-//! much for the rest as another, and asks for no more, can stand for both. It says which needs
-//! no path can meet, and which options work with what else is chosen.
+//! Whether there is a path at all is a smaller question, since a way that does as much for the
+//! rest as another, and asks for no more, can stand for both. It says how many courses have to
+//! be added, and which options work with what else is chosen.
 //!
 //! The work is limited by a number of steps and never by a time, so that a degree always gives
 //! the same answer. Past it, random paths with a fixed seed give an estimate.
 
+use std::collections::hash_map::Entry;
 use std::collections::HashMap;
 
 use fastrand::Rng;
 use serde::Serialize;
 
 use super::credits::Part;
-use super::effects::{one_way, Effect, Effects, Scope, Ways};
-use super::filling::{lists_of, Counter, Keep, Look, TooMany, LEVELS, MOST_STEPS};
+use super::effects::{only_way, Effect, Effects, Scope, Ways};
+use super::filling::{Counter, Look, TooMany, MOST_STEPS};
+use super::lists::{lists_of, Lists};
+use super::needs::Needs;
 use super::pool::PoolReader;
-use super::requisites::{Needs, Requisites};
+use super::requisites::Requisites;
 use super::usable::{SetAside, UsableOptions};
+use crate::core::degree::course_reference::CourseReference;
 use crate::core::models::degree::{Requirement, RequirementType};
+use crate::core::models::DegreeProgram;
+use crate::core::report::inputs::build_equivalence_map;
 
 /// The paths drawn for an estimate, and the seed they are drawn with.
 const DRAWS: u32 = 100_000;
 const SEED: u64 = 26;
 
-/// The fewest complete paths among those drawn that say anything about their share.
+/// The steps that drawing may take. They are quicker than those of a count.
+const MOST_STEPS_OF_DRAWS: usize = 3 * MOST_STEPS;
+
+/// The steps that looking at the options one by one may take.
+const MOST_STEPS_OF_OPTIONS: usize = 3 * MOST_STEPS;
+
+/// The fewest paths that count among those drawn that say anything about their share.
 const FEWEST_HITS: u32 = 25;
+
+/// The most courses a path may need more, besides those every student needs. Real degrees need
+/// up to four.
+const MOST_ADDED: u32 = 64;
 
 /// How a number of ways was found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -44,280 +64,251 @@ pub enum ChoiceMethod {
     Sampled,
 }
 
-/// The ways to fill a major that have every requisite in them.
+/// The ways to fill a major that need no course more, or as few as any.
 #[derive(Debug, Clone, Default)]
 pub(super) struct EffectiveChoice {
     /// The base-2 logarithm of their number, and how it was found.
     pub bits: Option<(f64, ChoiceMethod)>,
     /// The 95% margin of an estimate, in bits.
     pub error_bits: Option<f64>,
+    /// The fewest courses that every way needs more.
+    pub courses_to_add: Option<usize>,
     pub set_aside: Vec<SetAside>,
+    /// The requirements that cannot be filled without a course more.
+    pub incomplete: Vec<String>,
     pub options: Vec<UsableOptions>,
-}
-
-/// Which needs are counted: all but those set aside.
-#[derive(Debug, Clone)]
-pub(super) struct Kept<'a> {
-    /// For each requirement of the major.
-    pub(super) requirements: Vec<Keep>,
-    /// The courses every student takes whose needs are set aside.
-    pub(super) without: Vec<&'a str>,
+    /// Whether some requirements are left out of `options`, as too much work.
+    pub options_are_cut: bool,
 }
 
 /// A major, as its requirements and what the rest of the degree can do for them.
 pub(super) struct Major<'a> {
     pub(super) counter: Counter<'a>,
+    /// Every requirement of the degree, the major's first.
     pub(super) parts: Vec<&'a Part<'a>>,
-    /// The degree's other requirements.
-    others: Vec<&'a Part<'a>>,
-    /// The ways to fill each requirement, once worked out, or that they are too many.
-    ways: HashMap<(usize, Keep, Look), Result<Ways, TooMany>>,
+    /// How many of them are the major's.
+    pub(super) own: usize,
+    /// What each option of every list and pool does, each effect once.
+    offered: Vec<Effect>,
+    /// The needs of what every path takes: of the courses every student takes, and of pools
+    /// without enough options that need nothing.
+    always_asked: Needs,
+    /// The ways to fill each requirement, once worked out. They depend on how many courses may
+    /// be added too.
+    ways: HashMap<(usize, Look, u32), Ways>,
     /// What one selection of the other requirements can do.
-    by_others: HashMap<Look, Effects>,
+    by_others: HashMap<(Look, u32), Effects>,
 }
 
 impl<'a> Major<'a> {
     pub(super) fn new(
-        reader: &PoolReader<'_>,
         requisites: &'a Requisites<'a>,
-        all: &'a [Part<'a>],
-        is_major: impl Fn(&Requirement) -> bool,
-    ) -> Self {
-        let (parts, others) = all.iter().partition(|part| is_major(part.req));
-        Self {
-            counter: Counter::new(reader, requisites, all),
+        lists: &'a Lists,
+        of_major: &[&'a Part<'a>],
+        others: &[&'a Part<'a>],
+    ) -> Result<Self, TooMany> {
+        let mut counter = Counter::new(requisites, lists);
+        counter.look = Look::for_any(Needs::ALL);
+        let parts = [of_major, others].concat();
+        let mut offered = Vec::new();
+        let mut always_asked = counter.needs_of_everyone();
+        for (place, part) in parts.iter().enumerate() {
+            for req in lists_of(part.req) {
+                let (effects, has_enough) = effects_in(&mut counter, req)?;
+                if place < of_major.len() && !has_enough {
+                    let open: Needs = effects.iter().map(|effect| effect.open).collect();
+                    always_asked = always_asked | open;
+                }
+                offered.extend(effects);
+            }
+        }
+        offered.sort_unstable();
+        offered.dedup();
+        Ok(Self {
+            counter,
             parts,
-            others,
+            own: of_major.len(),
+            offered,
+            always_asked,
             ways: HashMap::new(),
             by_others: HashMap::new(),
-        }
+        })
     }
 
     /// The ways to fill requirement `place`, worked out the first time.
-    pub(super) fn ways(&mut self, place: usize, keep: Keep, look: Look) -> Result<&Ways, TooMany> {
-        let part = self.parts[place];
-        let counter = &mut self.counter;
-        let known = self.ways.entry((place, keep, look)).or_insert_with(|| {
-            let around = counter.around(part.req);
-            counter.look = look;
-            counter.ways(part.req, keep, None, around)
-        });
-        known.as_ref().map_err(|too_many| *too_many)
+    pub(super) fn ways(&mut self, place: usize, look: Look) -> Result<&Ways, TooMany> {
+        self.counter.spend(1)?;
+        match self.ways.entry((place, look, self.counter.most_added)) {
+            Entry::Occupied(known) => Ok(known.into_mut()),
+            Entry::Vacant(new) => {
+                let req = self.parts[place].req;
+                let around = self.counter.around(req);
+                self.counter.look = look;
+                Ok(new.insert(self.counter.ways(req, None, around)?))
+            }
+        }
     }
 
-    /// What the other requirements can do, worked out the first time. An option there is of
-    /// use when its own needs are met, whatever else is chosen.
+    /// What the other requirements can do for one path, worked out the first time. An option
+    /// there may be of no use.
     fn others(&mut self, look: Look) -> Result<Effects, TooMany> {
-        let look = match look {
-            Look::ForAll => Look::for_any(Needs::ALL),
-            Look::ForAny { .. } => look,
+        let own = self.parts[..self.own].iter();
+        let of_major = own.map(|part| self.counter.scope_of(part.req)).fold(
+            Scope {
+                meets: Needs::NONE,
+                asks: self.counter.needs_of_everyone(),
+            },
+            Scope::and,
+        );
+        let relevant = match look {
+            Look::ForAll => self.reached_from(of_major.asks)?,
+            // One that meets a banned need is of no use for that.
+            Look::ForAny {
+                relevant, banned, ..
+            } => relevant.without(banned),
         };
-        if let Some(known) = self.by_others.get(&look) {
+        let look = Look::for_use(relevant);
+        let key = (look, self.counter.most_added);
+        if let Some(known) = self.by_others.get(&key) {
             return Ok(known.clone());
         }
-        self.counter.look = look;
-        self.counter.is_optional = true;
-        let found = self.what_others_do();
-        self.counter.is_optional = false;
-        let found = found?;
-        self.by_others.insert(look, found.clone());
-        Ok(found)
+        let scopes = self.parts[self.own..].iter();
+        let scopes: Vec<Scope> = scopes.map(|part| self.counter.scope_of(part.req)).collect();
+        let mut together = Effects::none();
+        for (place, after) in (self.own..).zip(still_to_come(&scopes, of_major)) {
+            // An option may be of no use, so there is always something.
+            if let Some(effects) = self.ways(place, look)?.keys().next().cloned() {
+                let both = self.counter.both(&together, &effects, after)?;
+                together = both.unwrap_or_else(Effects::none);
+            }
+        }
+        self.by_others.insert(key, together.clone());
+        Ok(together)
     }
 
-    /// The needs that can matter to whether there is a complete path, where something in it
-    /// needs `asked`.
+    /// The needs that can matter to whether there is a path, where something in it needs
+    /// `asked`.
     ///
     /// A pool that has enough options that need nothing can always be filled with those. One
     /// with needs is worth taking there only when it meets a need that matters, and then what
     /// it needs matters too. So the needs that matter are those of what every path takes, and
     /// of what meets one that matters.
-    pub(super) fn relevant(&mut self, kept: &Kept<'_>, asked: Needs) -> Result<Needs, TooMany> {
-        self.counter.look = Look::for_any(Needs::ALL);
-        let mut relevant = asked | Scope::of([&self.at_the_start(kept)]).asks;
-        let mut offered: Vec<Effect> = Vec::new();
-        for (part, &keep) in self.parts.iter().zip(&kept.requirements) {
-            for list in lists_of(part.req) {
-                let (effects, has_enough) = self.counter.alternatives_of(list, keep);
-                if !has_enough {
-                    relevant = effects
-                        .iter()
-                        .fold(relevant, |all, effect| all | effect.open);
-                }
-                offered.extend(effects);
-            }
-        }
-        for list in self.others.iter().flat_map(|part| lists_of(part.req)) {
-            let (effects, _) = self.counter.alternatives_of(list, Keep::All);
-            offered.extend(effects);
-        }
+    pub(super) fn relevant(&mut self, asked: Needs) -> Result<Needs, TooMany> {
+        self.reached_from(asked | self.always_asked)
+    }
+
+    /// `asked`, with what the options that meet one of those need, and so on.
+    pub(super) fn reached_from(&mut self, asked: Needs) -> Result<Needs, TooMany> {
+        let mut reached = asked;
         loop {
-            self.counter.spend(offered.len())?;
-            let before = relevant;
-            offered.retain(|effect| {
-                let matters = !(effect.met & relevant).are_none();
-                if matters {
-                    relevant = relevant | effect.open;
-                }
-                !matters
-            });
-            if relevant == before {
-                return Ok(relevant);
+            self.counter.spend(1 + self.offered.len() / 8)?;
+            let useful = self.offered.iter().filter(|e| e.met.meet(reached));
+            let more = useful.map(|effect| effect.open).collect::<Needs>() | reached;
+            if more == reached {
+                return Ok(reached);
             }
+            reached = more;
         }
-    }
-
-    fn what_others_do(&mut self) -> Result<Effects, TooMany> {
-        let own = self
-            .parts
-            .iter()
-            .map(|part| self.counter.scope_of(part.req));
-        let major = own.fold(self.counter.needs_of_everyone(|_| true), Scope::and);
-        let mut to_come: Vec<Scope> = vec![major];
-        for part in self.others.iter().skip(1).rev() {
-            to_come.push(to_come[to_come.len() - 1].and(self.counter.scope_of(part.req)));
-        }
-        let mut together = one_way();
-        for part in &self.others {
-            let around = self.counter.around(part.req);
-            let ways = self.counter.ways(part.req, Keep::All, None, around)?;
-            let scope = to_come.pop().unwrap_or(major);
-            together = self.counter.join(&together, &ways, scope)?;
-        }
-        Ok(together.into_keys().next().unwrap_or_else(Effects::none))
-    }
-
-    /// A path before anything is chosen: the needs of the courses every student takes.
-    fn at_the_start(&self, kept: &Kept<'_>) -> Effects {
-        let counts = |course: &str| !kept.without.contains(&course);
-        Effects(vec![Effect {
-            met: Needs::NONE,
-            open: self.counter.needs_of_everyone(counts).asks,
-        }])
     }
 
     /// The ways to fill every requirement but `but`, for what that one can meet and ask for,
-    /// or for nothing more.
-    pub(super) fn together(
-        &mut self,
-        kept: &Kept<'_>,
-        but: Option<usize>,
-        look: Look,
-    ) -> Result<Ways, TooMany> {
-        let places = (0..self.parts.len()).filter(|&i| Some(i) != but);
+    /// or for nothing more. They start with what everyone needs, unless they may be of no use.
+    pub(super) fn together(&mut self, but: Option<usize>, look: Look) -> Result<Ways, TooMany> {
         let others = self.others(look)?;
         let mut each: Vec<Ways> = Vec::new();
-        for place in places {
-            each.push(self.ways(place, kept.requirements[place], look)?.clone());
+        for place in (0..self.own).filter(|&place| Some(place) != but) {
+            each.push(self.ways(place, look)?.clone());
         }
         each.sort_by_key(Ways::len);
         let last = but.map_or_else(Scope::default, |place| {
             self.counter.scope_of(self.parts[place].req)
         });
-        // What is still to come after each requirement.
-        let mut to_come = vec![last.and(Scope::of([&others]))];
-        for ways in each.iter().skip(1).rev() {
-            to_come.push(to_come[to_come.len() - 1].and(Scope::of(ways.keys())));
-        }
+        let scopes: Vec<Scope> = each.iter().map(|ways| Scope::of(ways.keys())).collect();
+        let to_come = still_to_come(&scopes, last.and(Scope::of([&others])));
         self.counter.look = look;
-        let mut ways = Ways::from([(self.at_the_start(kept), 1)]);
-        for own in &each {
-            let scope = to_come.pop().unwrap_or(last);
-            ways = self.counter.join(&ways, own, scope)?;
+        let mut ways = only_way(self.at_the_start(look));
+        for (own, after) in each.iter().zip(to_come) {
+            ways = self.counter.join(&ways, own, after)?;
         }
-        self.counter.join(&ways, &Ways::from([(others, 1)]), last)
+        self.counter.join(&ways, &only_way(others), last)
     }
 
-    /// The number of complete paths.
-    fn count(&mut self, kept: &Kept<'_>) -> Result<u128, TooMany> {
-        let ways = self.together(kept, None, Look::ForAll)?;
+    /// A path before anything is chosen: the needs of the courses every student takes, unless
+    /// what is taken may be of no use.
+    fn at_the_start(&self, look: Look) -> Effects {
+        let open = if look.is_optional() {
+            Needs::NONE
+        } else {
+            self.counter.needs_of_everyone()
+        };
+        Effects(vec![Effect {
+            open,
+            ..Effect::default()
+        }])
+    }
+
+    /// Whether there is a path that adds no more courses than it may.
+    fn is_possible(&mut self) -> Result<bool, TooMany> {
+        let relevant = self.relevant(Needs::NONE)?;
+        Ok(!self.together(None, Look::for_any(relevant))?.is_empty())
+    }
+
+    /// Let paths add as many courses as the one that needs the fewest.
+    pub(super) fn allow_the_fewest(&mut self) -> Result<(), TooMany> {
+        while !self.is_possible()? {
+            self.counter.most_added += 1;
+            if self.counter.most_added > MOST_ADDED {
+                return Err(TooMany);
+            }
+        }
+        Ok(())
+    }
+
+    /// The number of paths that add no more courses than they may.
+    fn count(&mut self) -> Result<u128, TooMany> {
+        let ways = self.together(None, Look::ForAll)?;
         let mut numbers = ways.values();
         numbers
             .try_fold(0_u128, |sum, n| sum.checked_add(*n))
             .ok_or(TooMany)
     }
 
-    /// Whether there is a complete path.
-    fn is_possible(&mut self, kept: &Kept<'_>) -> Result<bool, TooMany> {
-        let relevant = self.relevant(kept, Needs::NONE)?;
-        let ways = self.together(kept, None, Look::for_any(relevant))?;
-        Ok(!ways.is_empty())
-    }
-
-    /// The needs to count, which are all of them where some path is complete. Else needs are
-    /// set aside, as few as possible: those of each course every student takes and of each
-    /// requirement are counted again in turn, as far as that leaves a complete path.
-    pub(super) fn what_to_keep(&mut self) -> Result<Kept<'a>, TooMany> {
-        // Where every way to fill a requirement needs something from outside the degree, or
-        // that nothing else can meet, there is no path with all its needs.
-        let mut most = Kept {
-            requirements: vec![Keep::All; self.parts.len()],
-            without: Vec::new(),
-        };
-        for place in 0..self.parts.len() {
-            for keep in LEVELS {
-                most.requirements[place] = keep;
-                let look = Look::for_any(self.relevant(&most, Needs::NONE)?);
-                if keep == Keep::Nothing || !self.ways(place, keep, look)?.is_empty() {
-                    break;
-                }
-            }
-        }
-        if self.is_possible(&most)? {
-            return Ok(most);
-        }
-        let requisites = self.counter.requisites;
-        let with_needs = requisites.needs_of_everyone().iter();
-        let with_needs: Vec<&'a str> = with_needs.map(|(course, _)| course.as_str()).collect();
-        let mut kept = Kept {
-            requirements: vec![Keep::Nothing; self.parts.len()],
-            without: with_needs.clone(),
-        };
-        for course in with_needs {
-            let without = kept.without.clone();
-            kept.without.retain(|other| *other != course);
-            if !self.is_possible(&kept)? {
-                kept.without = without;
-            }
-        }
-        for (place, most) in most.requirements.into_iter().enumerate() {
-            for keep in LEVELS.into_iter().skip_while(|&keep| keep != most) {
-                kept.requirements[place] = keep;
-                if keep == Keep::Nothing || self.is_possible(&kept)? {
-                    break;
-                }
-            }
-        }
-        Ok(kept)
-    }
-
-    /// Estimate the complete paths from random ones: their base-2 logarithm and its 95%
-    /// margin. Each requirement is filled in one of the ways that something in the degree can
-    /// complete, so that enough of them are.
-    pub(super) fn estimate(&mut self, kept: &Kept<'_>) -> Result<Option<(f64, f64)>, TooMany> {
+    /// Estimate that number from random paths: its base-2 logarithm and the 95% margin of
+    /// that. Each requirement is filled in one of the ways that something in the degree can
+    /// complete, so that enough of them count. `None` when too few do.
+    pub(super) fn estimate(&mut self) -> Result<Option<(f64, f64)>, TooMany> {
         let mut bits = 0.0;
         let mut sources = Vec::new();
-        for (place, &keep) in kept.requirements.iter().enumerate() {
-            self.counter.steps = MOST_STEPS;
-            let source = match self.ways(place, keep, Look::ForAll) {
-                Ok(ways) => Source::from_ways(ways)?,
-                Err(TooMany) => match self.usable_options(place, keep) {
+        for place in 0..self.own {
+            self.counter.steps = MOST_STEPS / self.own;
+            let ways = self.ways(place, Look::ForAll).map(Source::from_ways);
+            let source = if let Ok(source) = ways {
+                source?
+            } else {
+                self.counter.steps = MOST_STEPS / self.own;
+                match self.options_to_draw(place)? {
                     Some(source) => source,
                     None => return Ok(None),
-                },
+                }
             };
             bits += source.bits();
             sources.push(source);
         }
+        self.counter.steps = MOST_STEPS;
         let others = self.others(Look::ForAll)?;
-        let start = self.at_the_start(kept);
+        let scopes: Vec<Scope> = sources.iter().map(Source::scope).collect();
+        let after = still_to_come(&scopes, Scope::of([&others]));
+        let sources: Vec<(Source, Scope, Scope)> = sources
+            .into_iter()
+            .zip(scopes)
+            .zip(after)
+            .map(|((source, own), after)| (source, after.and(own), after))
+            .collect();
+        self.counter.steps = MOST_STEPS_OF_DRAWS;
         let mut random = Rng::with_seed(SEED);
         let mut hits = 0_u32;
         for _ in 0..DRAWS {
-            let mut path = start.clone();
-            for source in &sources {
-                source.draw(&mut random, |effects| path = path.with(effects));
-            }
-            hits += u32::from(path.with(&others).0.iter().any(|end| end.open.are_none()));
+            hits += u32::from(self.draw(&mut random, &sources, &others)?);
         }
         if hits < FEWEST_HITS {
             return Ok(None);
@@ -328,29 +319,83 @@ impl<'a> Major<'a> {
         Ok(Some((bits + share.log2(), margin)))
     }
 
+    /// Draw a path from `sources`, each with what is still to come from it on and after it, and
+    /// say whether it counts.
+    fn draw(
+        &mut self,
+        random: &mut Rng,
+        sources: &[(Source, Scope, Scope)],
+        others: &Effects,
+    ) -> Result<bool, TooMany> {
+        let mut path = self.at_the_start(Look::ForAll);
+        for (source, from_it, after) in sources {
+            let drawn = source.draw(random);
+            for (place, effects) in drawn.iter().enumerate() {
+                let is_last = place + 1 == drawn.len();
+                let scope = if is_last { *after } else { *from_it };
+                match self.counter.both(&path, effects, scope)? {
+                    Some(longer) => path = longer,
+                    None => return Ok(false),
+                }
+            }
+        }
+        let path = self.counter.both(&path, others, Scope::default())?;
+        Ok(path.is_some())
+    }
+
     /// The options of a pool whose sets are too many to tell apart, without those that nothing
     /// in the degree can complete. `None` for another kind of requirement.
-    fn usable_options(&mut self, place: usize, keep: Keep) -> Option<Source> {
-        let part = self.parts[place];
-        if part.req.req_type != RequirementType::Select {
-            return None;
+    fn options_to_draw(&mut self, place: usize) -> Result<Option<Source>, TooMany> {
+        let req = self.parts[place].req;
+        if req.req_type != RequirementType::Select {
+            return Ok(None);
         }
-        let pool = self.counter.read(part.req);
-        let picks = pool.picks()?;
-        let whole = self.counter.around(part.req);
-        let whole = whole.and(self.counter.scope_of(part.req));
+        let list = self.counter.lists.get(req);
+        if list.groups.is_some() {
+            return Ok(None);
+        }
+        let whole = self.counter.around(req).and(self.counter.scope_of(req));
         self.counter.look = Look::ForAll;
-        let options = pool.options.iter();
-        let effects = options.filter_map(|option| self.counter.option(option, keep));
-        let usable: Vec<Effects> = effects
-            .filter(|effects| effects.0.iter().any(|e| e.within(whole).is_some()))
-            .collect();
-        (usable.len() >= picks).then_some(Source::Options(usable, picks))
+        let mut usable = Vec::new();
+        for option in &list.options {
+            if let Some(effects) = self.counter.option(option)? {
+                usable.extend(self.counter.both(&effects, &Effects::none(), whole)?);
+            }
+        }
+        let is_enough = usable.len() >= list.picks;
+        Ok(is_enough.then_some(Source::Options(usable, list.picks)))
     }
 }
 
+/// What is still to come after each of `scopes`: those after it, and then `last`.
+fn still_to_come(scopes: &[Scope], last: Scope) -> Vec<Scope> {
+    let mut to_come = vec![last; scopes.len()];
+    for place in (1..scopes.len()).rev() {
+        to_come[place - 1] = to_come[place].and(scopes[place]);
+    }
+    to_come
+}
+
+/// The effect of each option of a list or pool, and whether enough of them need nothing to fill
+/// it with.
+fn effects_in(
+    counter: &mut Counter<'_>,
+    req: &Requirement,
+) -> Result<(Vec<Effect>, bool), TooMany> {
+    let list = counter.lists.get(req);
+    let mut effects = Vec::new();
+    let mut in_need_of_nothing = 0;
+    for option in &list.options {
+        let each = counter.option(option)?.map_or_default(|each| each.0);
+        in_need_of_nothing += usize::from(each.iter().any(|effect| effect.open.is_empty()));
+        effects.extend(each);
+    }
+    let is_plain_pool = req.req_type == RequirementType::Select && list.groups.is_none();
+    Ok((effects, is_plain_pool && in_need_of_nothing >= list.picks))
+}
+
 /// Where a random way to fill a requirement comes from.
-pub(super) enum Source {
+enum Source {
     /// Its ways by kind, with how many there are up to each.
     Ways(Vec<Effects>, Vec<u128>),
     /// So many of these options.
@@ -358,7 +403,7 @@ pub(super) enum Source {
 }
 
 impl Source {
-    pub(super) fn from_ways(ways: &Ways) -> Result<Self, TooMany> {
+    fn from_ways(ways: &Ways) -> Result<Self, TooMany> {
         let mut sorted: Vec<(&Effects, &u128)> = ways.iter().collect();
         sorted.sort_unstable_by(|(a, _), (b, _)| a.0.cmp(&b.0));
         let mut total = 0_u128;
@@ -372,63 +417,96 @@ impl Source {
     }
 
     /// The base-2 logarithm of how many ways there are to draw.
-    pub(super) fn bits(&self) -> f64 {
+    fn bits(&self) -> f64 {
         match self {
             Self::Ways(_, up_to) => bits_of(up_to.last().copied().unwrap_or_default()),
             Self::Options(options, picks) => super::choice::bits_of_picks(options.len(), *picks),
         }
     }
 
-    /// Draw one way, and give the effects of all that is in it to `take`.
-    pub(super) fn draw(&self, random: &mut Rng, mut take: impl FnMut(&Effects)) {
+    /// What its ways can meet and may need.
+    fn scope(&self) -> Scope {
+        let (Self::Ways(effects, _) | Self::Options(effects, _)) = self;
+        Scope::of(effects)
+    }
+
+    /// Draw one way, as the effects of all that is in it.
+    fn draw(&self, random: &mut Rng) -> Vec<&Effects> {
         match self {
             Self::Ways(effects, up_to) => {
                 let drawn = random.u128(0..up_to.last().copied().unwrap_or(1));
-                take(&effects[up_to.partition_point(|&sum| sum <= drawn)]);
+                let place = up_to.partition_point(|&sum| sum <= drawn);
+                effects.get(place).into_iter().collect()
             }
-            Self::Options(options, picks) => {
-                random
-                    .choose_multiple(options, *picks)
-                    .into_iter()
-                    .for_each(take);
-            }
+            Self::Options(options, picks) => random.choose_multiple(options, *picks),
         }
     }
 }
 
-/// Count the ways to fill the major that have every requisite in them, of the ways that
-/// `nominal_bits` stand for, and with `with_options`, say which options can be used.
+/// Count the ways to fill the major of `program` that need no course more, or as few as any, of
+/// the ways that `nominal_bits` stand for. `of_major` are its requirements and `others` the
+/// degree's other ones. With `with_options`, say which options can be used.
 pub(super) fn of(
+    program: &DegreeProgram,
     reader: &PoolReader<'_>,
-    requisites: &Requisites<'_>,
-    all: &[Part<'_>],
-    is_major: impl Fn(&Requirement) -> bool,
-    nominal_bits: Option<f64>,
+    of_major: &[&Part<'_>],
+    others: &[&Part<'_>],
+    nominal_bits: f64,
     with_options: bool,
 ) -> EffectiveChoice {
     let mut found = EffectiveChoice::default();
-    let mut major = Major::new(reader, requisites, all, is_major);
-    if major.parts.is_empty() {
-        return found;
-    }
-    let Ok(kept) = major.what_to_keep() else {
+    let lists = Lists::read(reader, of_major.iter().chain(others).copied());
+    let Some(requisites) = requisites_of(program, reader, &lists, &[of_major, others].concat())
+    else {
         return found;
     };
+    let requisites = &requisites;
+    let Ok(mut major) = Major::new(requisites, &lists, of_major, others) else {
+        return found;
+    };
+    if major.allow_the_fewest().is_err() {
+        return found;
+    }
+    let more = major.counter.most_added as usize;
+    found.courses_to_add = Some(requisites.added().len() + more);
     major.counter.steps = MOST_STEPS;
-    if let Some(bits) = nominal_bits.filter(|_| requisites.are_none()) {
-        found.bits = Some((bits, ChoiceMethod::Exact));
-    } else if let Ok(ways) = major.count(&kept) {
+    if requisites.are_none() {
+        found.bits = Some((nominal_bits, ChoiceMethod::Exact));
+    } else if let Ok(ways) = major.count() {
         found.bits = Some((bits_of(ways), ChoiceMethod::Exact));
-    } else if let Ok(Some((bits, margin))) = major.estimate(&kept) {
+    } else if let Ok(Some((bits, margin))) = major.estimate() {
         found.bits = Some((bits, ChoiceMethod::Sampled));
         found.error_bits = Some(margin);
     }
-    found.set_aside = major.set_aside(&kept);
-    if with_options {
+    major.counter.steps = MOST_STEPS;
+    found.set_aside = major.set_aside();
+    if more > 0 {
         major.counter.steps = MOST_STEPS;
-        found.options = major.options(reader, &kept);
+        found.incomplete = major.incomplete().unwrap_or_default();
+    }
+    if with_options {
+        major.counter.steps = MOST_STEPS_OF_OPTIONS;
+        (found.options, found.options_are_cut) = major.options(reader);
     }
     found
+}
+
+/// The requisites of a degree with these `parts`.
+pub(super) fn requisites_of<'a>(
+    program: &'a DegreeProgram,
+    reader: &PoolReader<'_>,
+    lists: &Lists,
+    parts: &[&Part<'_>],
+) -> Option<Requisites<'a>> {
+    let mut everyone = reader.required().clone();
+    for part in parts {
+        everyone.extend(lists.always_taken(part.req).map(str::to_string));
+    }
+    let options = lists.iter().flat_map(|(_, list)| &list.options);
+    let offered = options.flat_map(CourseReference::courses);
+    let offered = offered.map(str::to_string).collect();
+    let equivalents = build_equivalence_map(&program.requirements);
+    Requisites::new(&program.courses, equivalents, everyone, offered)
 }
 
 /// The base-2 logarithm of a number of ways.

@@ -1,18 +1,16 @@
 //! Effective choice against a check of every path, and on degrees worked out by hand.
 
-use std::collections::BTreeSet;
-
 use fastrand::Rng;
 
-use super::credits::laid_out;
-use super::effective::Major;
+use super::credits::{laid_out, Part};
+use super::effective::{requisites_of, Major};
+use super::lists::Lists;
 use super::pool::PoolReader;
-use super::requisites::Requisites;
 use super::{
-    ChoiceByRequirement, ChoiceMethod, DocumentMetrics, Works, DEFAULT_ELECTIVE_MIN_OPTIONS,
+    Because, ChoiceByRequirement, ChoiceMethod, DocumentMetrics, Works,
+    DEFAULT_ELECTIVE_MIN_OPTIONS,
 };
 use crate::core::degree::parse_degree_auto;
-use crate::core::models::degree::Requirement;
 use crate::test_util::assert_empty;
 
 /// The metrics of a degree with these `requirements` over 3-credit `courses`, each with its
@@ -52,6 +50,45 @@ fn usable(metrics: &DocumentMetrics) -> Vec<(&str, usize, usize, usize)> {
         .collect()
 }
 
+/// The ways that count and the courses each of them needs more.
+fn counted(metrics: &DocumentMetrics) -> (f64, usize) {
+    let ways = metrics.effective_choice_ways.expect("counted");
+    (ways, metrics.courses_to_add.expect("counted"))
+}
+
+/// What is said of each option that does not always work, on one line.
+fn limited(metrics: &DocumentMetrics) -> Vec<String> {
+    let rows = by_requirement(metrics).usable_options.iter();
+    let said = rows.flat_map(|row| &row.limited).map(|one| {
+        let (works, because) = (json(&one.works), json(&one.because));
+        let needs = one.needs.iter().map(|needs| format!("; needs {needs}"));
+        let outside = Some(one.outside.join(", ")).filter(|outside| !outside.is_empty());
+        let outside = outside.iter().map(|outside| format!("; outside {outside}"));
+        let why: String = needs.chain(outside).collect();
+        format!("{} {works} {because}{why}", one.option)
+    });
+    said.collect()
+}
+
+/// A word as the report has it.
+fn json(word: &impl serde::Serialize) -> String {
+    let text = serde_json::to_value(word).expect("a word");
+    text.as_str().expect("a word").to_string()
+}
+
+/// The needs of each course every student takes that are not met, on one line.
+fn set_aside(metrics: &DocumentMetrics) -> Vec<String> {
+    let each = metrics.needs_set_aside.iter().map(|aside| {
+        let whence = if aside.outside_degree {
+            "outside"
+        } else {
+            "offered"
+        };
+        format!("{} needs {} ({whence})", aside.of, aside.needs.join("; "))
+    });
+    each.collect()
+}
+
 #[test]
 fn choices_that_depend_on_each_other_are_34_ways_of_60() {
     // Issue 26, example 1.
@@ -89,14 +126,14 @@ fn choices_that_depend_on_each_other_are_34_ways_of_60() {
     assert!((share - 34.0 / 60.0).abs() < 1e-12, "{share}");
     assert_empty(&m.needs_set_aside);
     assert_eq!(usable(&m), [("a", 3, 0, 0), ("b", 2, 2, 0), ("c", 4, 1, 0)]);
-    let limited = &by_requirement(&m).usable_options[2].limited[0];
+    assert_eq!(m.courses_to_add, Some(0));
     assert_eq!(
-        (limited.option.as_str(), limited.works),
-        ("C5", Works::Some)
-    );
-    assert_eq!(
-        (limited.needs.as_deref(), limited.outside.as_slice()),
-        (Some("A3"), [].as_slice())
+        limited(&m),
+        [
+            "B3 some other_choice; needs A1",
+            "B4 some other_choice; needs A2",
+            "C5 some other_choice; needs A3"
+        ]
     );
 }
 
@@ -116,21 +153,18 @@ fn a_pick_can_meet_the_need_of_another_from_the_same_pool() {
         (Some(6.0), Some(2.0))
     );
     assert_eq!(usable(&m), [("d", 2, 1, 1)]);
-    let limited: Vec<_> = by_requirement(&m).usable_options[0]
-        .limited
-        .iter()
-        .map(|l| (l.option.as_str(), l.outside.join(", ")))
-        .collect();
-    assert_eq!(limited, [("D2", String::new()), ("D3", "X9".to_string())]);
+    assert_eq!(
+        limited(&m),
+        [
+            "D2 some other_choice; needs D1",
+            "D3 no outside_degree; needs X9; outside X9"
+        ]
+    );
 
     // With one pick, D2 competes with what it needs, which is in the degree.
     let one = metrics(&pool("d", 1, "D1, D2, D3, D4"), &courses);
-    assert_eq!(one.effective_choice_ways, Some(2.0));
-    let d2 = &by_requirement(&one).usable_options[0].limited[0];
-    assert_eq!(
-        (d2.option.as_str(), d2.works, d2.outside.len()),
-        ("D2", Works::No, 0)
-    );
+    assert_eq!(counted(&one), (2.0, 0));
+    assert_eq!(limited(&one)[0], "D2 no not_together; needs D1");
 }
 
 #[test]
@@ -145,6 +179,7 @@ fn a_choice_that_leaves_a_required_course_without_its_prerequisite_is_not_comple
         (Some(2.0), Some(1.0))
     );
     assert_eq!(usable(&m), [("m", 1, 0, 1)]);
+    assert_eq!(limited(&m), ["M2 no leaves_out_needed"]);
 }
 
 #[test]
@@ -224,11 +259,10 @@ courses:
     ] {
         let m = read(&text(field));
         assert_eq!(m.effective_choice_ways, Some(1.0), "{field}");
-        assert!(
-            by_requirement(&m).usable_options[0].limited[0]
-                .outside
-                .len()
-                == 1,
+        let limited = &by_requirement(&m).usable_options[0].limited[0];
+        assert_eq!(
+            (limited.because, limited.outside.len()),
+            (Because::OutsideDegree, 1),
             "{field}"
         );
     }
@@ -263,48 +297,274 @@ fn an_equivalent_course_meets_a_need_but_never_its_own() {
 }
 
 #[test]
-fn what_every_path_needs_is_set_aside_and_said() {
-    let set_aside = |m: &DocumentMetrics| {
-        let each = m.needs_set_aside.iter();
-        each.map(|a| (a.of.clone(), a.needs.join("; "), a.outside_degree))
-            .collect::<Vec<_>>()
-    };
-    let owned = |of: &str, needs: &str, outside: bool| (of.to_string(), needs.to_string(), outside);
-
-    // A required course needs X1 from outside: every student pays, whatever they choose.
+fn a_course_that_every_way_needs_more_is_added_for_all() {
+    // R1 needs X1 from outside. With it, B1 can be taken as well, and A1 is still needed.
     let required = "  r: { type: all, category: major, courses: [R1] }\n";
     let m = metrics(
-        &format!("{required}{}", pool("a", 1, "A1, A2")),
-        &[("R1", "X1 & A1"), ("A1", ""), ("A2", ""), ("X1", "")],
+        &format!(
+            "{required}{}{}",
+            pool("a", 1, "A1, A2"),
+            pool("b", 1, "B1, B2")
+        ),
+        &[
+            ("R1", "X1 & A1"),
+            ("A1", ""),
+            ("A2", ""),
+            ("B1", "X1"),
+            ("B2", ""),
+            ("X1", "X2"),
+        ],
     );
-    assert_eq!(m.effective_choice_ways, Some(1.0), "A1 is still needed");
-    assert_eq!(set_aside(&m), [owned("R1", "X1", true)]);
+    assert_eq!(counted(&m), (2.0, 1));
+    assert_eq!(set_aside(&m), ["R1 needs X1 (outside)"]);
+    assert_eq!(limited(&m), ["A2 no leaves_out_needed"]);
 
-    // Every option of the pool needs something from outside. A2's other need still counts.
+    // One of two would do, and so do both of what else needs one of them.
     let m = metrics(
-        &format!("{}{}", pool("a", 1, "A1, A2"), pool("b", 1, "B1, B2")),
+        &format!("{required}{}", pool("a", 1, "A1, A2, A3, A4")),
+        &[
+            ("R1", "X1 | X2"),
+            ("A1", "X1"),
+            ("A2", "X2 | X1"),
+            ("A3", "X1 | X2 | X3"),
+            ("A4", "X3"),
+        ],
+    );
+    assert_eq!(counted(&m), (3.0, 1));
+    assert_eq!(set_aside(&m), ["R1 needs X1 | X2 (outside)"]);
+    assert_eq!(
+        limited(&m),
+        [
+            "A1 some outside_degree; needs X1; outside X1",
+            "A4 no outside_degree; needs X3; outside X3"
+        ]
+    );
+}
+
+#[test]
+fn where_no_way_is_complete_those_that_need_the_fewest_courses_more_count() {
+    // Each option of the first pool needs a course from outside. A2 needs B1 as well, and A3
+    // needs two courses.
+    let m = metrics(
+        &format!("{}{}", pool("a", 1, "A1, A2, A3"), pool("b", 1, "B1, B2")),
         &[
             ("A1", "X1"),
             ("A2", "X2 & B1"),
+            ("A3", "X1 & X2"),
             ("B1", ""),
             ("B2", ""),
-            ("X1", ""),
-            ("X2", ""),
         ],
     );
+    assert_eq!((m.nominal_choice_ways, counted(&m)), (Some(6.0), (3.0, 1)));
+    assert_empty(&m.needs_set_aside);
+    assert_eq!(m.incomplete_requirements, ["a"]);
+    assert_eq!(usable(&m), [("a", 0, 2, 1), ("b", 2, 0, 0)]);
     assert_eq!(
-        (m.nominal_choice_ways, m.effective_choice_ways),
-        (Some(4.0), Some(3.0))
+        limited(&m)[2],
+        "A3 no outside_degree; needs X1 & X2; outside X1, X2"
     );
-    assert_eq!(set_aside(&m), [owned("a", "X1; X2", true)]);
 
-    // A required course needs both options of one pick, so no student has them.
+    // Four of six need nothing, and five are taken: any of the other two will do.
+    let courses = [
+        ("A1", ""),
+        ("A2", ""),
+        ("A3", ""),
+        ("A4", ""),
+        ("A5", "X1"),
+        ("A6", "X2"),
+    ];
+    let ways = |count| {
+        counted(&metrics(
+            &pool("a", count, "A1, A2, A3, A4, A5, A6"),
+            &courses,
+        ))
+    };
+    assert_eq!([3, 4, 5].map(ways), [(4.0, 0), (1.0, 0), (2.0, 1)]);
+
+    // The same course for two options is added once, wherever they are offered.
+    let twice = metrics(
+        &[
+            pool("a", 1, "A1, '[A1, A2]'"),
+            pool("b", 1, "A1, B1"),
+            pool("c", 2, "C1, C2, C3"),
+        ]
+        .concat(),
+        &[
+            ("A1", "X1"),
+            ("A2", ""),
+            ("B1", "X2"),
+            ("C1", "X1"),
+            ("C2", "X1"),
+            ("C3", "X2"),
+        ],
+    );
+    assert_eq!(counted(&twice), (2.0, 1), "A1 twice, C1 and C2");
+}
+
+#[test]
+fn a_need_that_an_added_course_meets_is_not_counted_again() {
+    let list = "  r: { type: all, category: major, courses: [R1] }\n";
+    let either = pool("e", 1, "E1, E2");
+    // X1 alone does for R1, whichever of E1 and E2 is taken.
+    let m = metrics(
+        &format!("{list}{either}"),
+        &[("R1", "X1 | (X2 & E1)"), ("E1", ""), ("E2", "")],
+    );
+    assert_eq!((counted(&m), usable(&m)), ((2.0, 1), vec![("e", 2, 0, 0)]));
+    // X1 meets the need of E2 too.
+    let m = metrics(&either, &[("E1", "X1"), ("E2", "X1 | E1")]);
+    assert_eq!(counted(&m), (2.0, 1));
+}
+
+#[test]
+fn a_required_course_that_not_every_way_has_room_for_is_said() {
+    // R1 needs both options of one pick, so one of them is added, and R2 needs the first.
+    let required = "  r: { type: all, category: major, courses: [R1, R2] }\n";
     let m = metrics(
         &format!("{required}{}", pool("a", 1, "A1, A2")),
-        &[("R1", "A1 & A2"), ("A1", ""), ("A2", "")],
+        &[("R1", "A1 & A2"), ("R2", "A1"), ("A1", ""), ("A2", "")],
     );
-    assert_eq!(m.effective_choice_ways, Some(2.0));
-    assert_eq!(set_aside(&m), [owned("R1", "A1; A2", false)]);
+    assert_eq!((counted(&m), usable(&m)), ((2.0, 1), vec![("a", 2, 0, 0)]));
+    assert_eq!(
+        set_aside(&m),
+        ["R1 needs A1; A2 (offered)", "R2 needs A1 (offered)"]
+    );
+    assert_empty(&m.incomplete_requirements);
+    // One that needs a course more on some way only when that way needs another as well.
+    let required = "  r: { type: all, category: major, courses: [R1, R2, R3] }\n";
+    let m = metrics(
+        &format!("{required}{}", pool("a", 1, "A1, A2, A3")),
+        &[
+            ("R1", "A1 & A2"),
+            ("R2", "A1 | A2"),
+            ("R3", "X1"),
+            ("A1", ""),
+            ("A2", ""),
+            ("A3", ""),
+        ],
+    );
+    assert_eq!(counted(&m), (2.0, 2), "X1, and A1 or A2");
+    assert_eq!(
+        set_aside(&m),
+        ["R1 needs A1; A2 (offered)", "R3 needs X1 (outside)"]
+    );
+}
+
+#[test]
+fn an_option_that_never_works_says_why() {
+    let only = |requirements: String, courses: &[(&str, &str)]| {
+        let m = metrics(&requirements, courses);
+        (counted(&m), limited(&m))
+    };
+    let one = |line: &str| vec![line.to_string()];
+    let required = "  r: { type: all, category: major, courses: [R1] }\n";
+    // It takes the place of what the rest needs. Of a pair, one course needs nothing itself.
+    assert_eq!(
+        only(
+            format!("{required}{}", pool("e", 1, "E1, '{E2, E3}'")),
+            &[("R1", "E1"), ("E1", ""), ("E2", "X1"), ("E3", "")]
+        ),
+        ((1.0, 0), one("{E2, E3} no leaves_out_needed"))
+    );
+    // A course from outside would do, and so would one in the degree that needs another.
+    assert_eq!(
+        only(
+            pool("e", 1, "E1, E2, E3"),
+            &[("E1", "X1"), ("E2", "E1 | X2"), ("E3", "")]
+        ),
+        (
+            (1.0, 0),
+            vec![
+                "E1 no outside_degree; needs X1; outside X1".to_string(),
+                "E2 no outside_degree; needs E1 | X2; outside X1, X2".to_string()
+            ]
+        )
+    );
+    // What needs one is not itself needed, but comes with it.
+    let path = |id: &str, courses: &str| {
+        format!("{{ id: {id}, name: {id}, requirements: [{{ type: all, courses: [{courses}] }}] }}")
+    };
+    let paths = |category: &str, first: &str| {
+        let options = [path("p", first), path("q", "Q1")].join(", ");
+        format!("  o: {{ type: one_of, category: {category}, options: [{options}] }}\n")
+    };
+    let courses = [
+        ("E1", "G1"),
+        ("E2", ""),
+        ("G1", ""),
+        ("G2", "X1"),
+        ("Q1", ""),
+    ];
+    let never = one("E1 no outside_degree; needs G1; outside X1");
+    let either = pool("e", 1, "E1, E2");
+    for with_g1 in [
+        paths("gen_ed", "G1, G2"),
+        "  g: { type: select, category: gen_ed, count: 1, from: { courses: ['[G1, G2]', Q1] } }\n"
+            .to_string(),
+    ] {
+        assert_eq!(
+            only(format!("{either}{with_g1}"), &courses),
+            ((1.0, 0), never.clone()),
+            "{with_g1}"
+        );
+    }
+    // A path names what it takes in more than one way.
+    assert_eq!(
+        only(paths("major", "'[G1, G2]'"), &courses),
+        ((1.0, 0), one("p no outside_degree; needs X1; outside X1"))
+    );
+    // The groups take all the picks, so there is no room for E3.
+    let groups = "  g: { type: select, category: major, from: { courses: [E3], groups: [{ id: a, courses: [E1, E2] }] } }\n";
+    assert_eq!(
+        only(groups.into(), &[("E1", ""), ("E2", ""), ("E3", "")]),
+        ((2.0, 0), one("E3 no not_together"))
+    );
+}
+
+#[test]
+fn a_choice_outside_the_major_is_a_choice_too() {
+    // Everyone takes one of two, and E1 needs one of the same two.
+    let either = pool("e", 1, "E1, E2");
+    let gen_ed =
+        |entry: &str| format!("  g: {{ type: all, category: gen_ed, courses: [{entry}] }}\n");
+    let courses = [("E1", "G1 | G2"), ("E2", "G1"), ("G1", ""), ("G2", "")];
+    let m = metrics(&format!("{either}{}", gen_ed("'{G1, G2}'")), &courses);
+    assert_eq!(counted(&m), (2.0, 0));
+    // Not always so for E2, but G2 is interchangeable with G1.
+    assert_eq!(usable(&m), [("e", 2, 0, 0)]);
+    let pick = "  g: { type: select, category: gen_ed, count: 1, from: { courses: [G1, G2] } }\n";
+    let m = metrics(&format!("{either}{pick}"), &courses);
+    assert_eq!(limited(&m), ["E2 some other_choice; needs G1"]);
+    // Groups without room for a choice are taken by every student.
+    let groups = "  g: { type: select, category: gen_ed, count: 2, from: { groups: [{ id: a, courses: [G1] }, { id: b, courses: [G2] }] } }\n";
+    let m = metrics(&format!("{either}{groups}"), &courses);
+    assert_eq!(usable(&m), [("e", 2, 0, 0)]);
+}
+
+#[test]
+fn a_report_on_more_options_than_it_has_room_for_is_cut_and_says_so() {
+    let names: Vec<String> = (0..80).map(|i| format!("B{i}")).collect();
+    let needs: Vec<String> = (0..80).map(|i| format!("X{i} | Y{i} | Z{i}")).collect();
+    let mut courses: Vec<(&str, &str)> = names
+        .iter()
+        .zip(&needs)
+        .map(|(name, needs)| (name.as_str(), needs.as_str()))
+        .collect();
+    courses.push(("A1", ""));
+    let pools = |number: usize| {
+        let pools =
+            (0..number).map(|i| pool(&format!("p{i:02}"), 1, &format!("A1, {}", names.join(", "))));
+        metrics(&pools.collect::<Vec<_>>().concat(), &courses)
+    };
+    let cut = |m: &DocumentMetrics| {
+        let rows = by_requirement(m);
+        (rows.usable_options.len(), rows.usable_options_cut)
+    };
+    assert_eq!(cut(&pools(5)), (5, false));
+    let many = pools(40);
+    let (rows, is_cut) = cut(&many);
+    assert!(is_cut && rows > 5 && rows < 40, "{rows}");
+    assert_eq!(counted(&many), (1.0, 0));
 }
 
 #[test]
@@ -374,16 +634,33 @@ fn an_option_that_works_only_with_some_choices_says_what_it_needs() {
     );
 }
 
-/// Courses by number.
-type Courses = BTreeSet<usize>;
+/// Courses by number, one bit for each.
+type Courses = u32;
 
 /// A small major, as the text of its degree and as sets to check it by.
 struct RandomMajor {
     text: String,
+    /// How many courses there are.
+    size: usize,
     /// Every way to fill each requirement.
     ways: Vec<Vec<Courses>>,
     /// What each course needs: any one of each of these.
     needs: Vec<Vec<Courses>>,
+}
+
+impl RandomMajor {
+    /// The fewest courses that make `path` complete, by trying every set of them.
+    fn to_add(&self, path: Courses) -> usize {
+        let taken = (0..self.size).filter(|course| path >> course & 1 == 1);
+        let needs: Vec<Courses> = taken
+            .flat_map(|course| self.needs[course].clone())
+            .collect();
+        let is_enough = |added: &Courses| needs.iter().all(|any| any & (path | added) != 0);
+        let sets = (0..1 << self.size).filter(is_enough);
+        sets.map(|added: Courses| added.count_ones() as usize)
+            .min()
+            .expect("all of them are enough")
+    }
 }
 
 /// The needs of a course: none, one or two, each met by any of one or two other courses.
@@ -391,9 +668,10 @@ fn random_needs(random: &mut Rng, course: usize, size: usize) -> Vec<Courses> {
     let count = [0, 0, 1, 1, 2][random.usize(0..5)];
     let needs = (0..count).map(|_| {
         let others = (0..random.usize(1..3)).map(|_| random.usize(0..size));
-        others.filter(|&other| other != course).collect::<Courses>()
+        let others = others.filter(|&other| other != course);
+        others.fold(0, |any, other| any | 1 << other)
     });
-    needs.filter(|need| !need.is_empty()).collect()
+    needs.filter(|&need| need != 0).collect()
 }
 
 /// A requirement: one of two lists, or a number of courses from a pool.
@@ -401,6 +679,7 @@ fn random_requirement(random: &mut Rng, place: usize, size: usize) -> (String, V
     let mut courses: Vec<usize> = (0..size).collect();
     random.shuffle(&mut courses);
     courses.truncate(random.usize(2..6));
+    let set_of = |courses: &[usize]| courses.iter().fold(0, |set, course| set | 1 << course);
     let names: Vec<String> = courses.iter().map(|course| format!("C{course}")).collect();
     if random.usize(0..4) == 0 {
         let path = |id: &str, names: &[String]| {
@@ -413,21 +692,14 @@ fn random_requirement(random: &mut Rng, place: usize, size: usize) -> (String, V
         let text = format!(
             "  r{place}: {{ type: one_of, category: major, options: [{first}, {others}] }}\n"
         );
-        let others = courses[1..].iter().copied().collect();
-        return (text, vec![Courses::from([courses[0]]), others]);
+        return (text, vec![set_of(&courses[..1]), set_of(&courses[1..])]);
     }
     let picks = random.usize(1..courses.len());
     let names = names.join(", ");
     let text = format!("  r{place}: {{ type: select, category: supporting, count: {picks}, from: {{ courses: [{names}] }} }}\n");
-    let sets = (0_u32..1 << courses.len()).filter(|set| set.count_ones() as usize == picks);
-    let ways = sets.map(|set| {
-        let taken = courses
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| set >> i & 1 == 1);
-        taken.map(|(_, course)| *course).collect()
-    });
-    (text, ways.collect())
+    let whole = set_of(&courses);
+    let sets = (0..=whole).filter(|set| set & !whole == 0 && set.count_ones() as usize == picks);
+    (text, sets.collect())
 }
 
 fn random_major(random: &mut Rng) -> RandomMajor {
@@ -439,7 +711,8 @@ fn random_major(random: &mut Rng) -> RandomMajor {
         .map(|place| random_requirement(random, place, size))
         .unzip();
     let any = |need: &Courses| {
-        let courses: Vec<String> = need.iter().map(|course| format!("C{course}")).collect();
+        let courses = (0..size).filter(|course| need >> course & 1 == 1);
+        let courses: Vec<String> = courses.map(|course| format!("C{course}")).collect();
         format!("({})", courses.join(" | "))
     };
     let courses = needs.iter().enumerate().map(|(course, needs)| {
@@ -452,42 +725,46 @@ fn random_major(random: &mut Rng) -> RandomMajor {
         requirements.concat(),
         courses.collect::<Vec<_>>().concat()
     );
-    RandomMajor { text, ways, needs }
+    RandomMajor {
+        text,
+        size,
+        ways,
+        needs,
+    }
 }
 
 #[test]
 fn the_count_is_that_of_every_path_checked_one_by_one() {
     let mut random = Rng::with_seed(2026);
-    let (mut some, mut none) = (0, 0);
+    let mut by_courses_to_add = [0; 4];
     for _ in 0..2_000 {
-        let RandomMajor { text, ways, needs } = random_major(&mut random);
-        let mut paths = vec![Courses::new()];
-        for each in &ways {
+        let major = random_major(&mut random);
+        let mut paths = vec![0];
+        for each in &major.ways {
             let longer = paths
                 .iter()
                 .flat_map(|path| each.iter().map(move |way| path | way));
             paths = longer.collect();
         }
-        let is_complete = |path: &&Courses| {
-            let mut needs = path.iter().flat_map(|&course| &needs[course]);
-            needs.all(|any| any.iter().any(|course| path.contains(course)))
-        };
+        // Many paths are the same courses, picked for other requirements.
+        let mut known = std::collections::HashMap::new();
+        let to_add = paths
+            .iter()
+            .map(|&path| *known.entry(path).or_insert_with(|| major.to_add(path)));
+        let to_add: Vec<usize> = to_add.collect();
+        let fewest = *to_add.iter().min().expect("a path");
         let number = |paths: usize| u32::try_from(paths).ok().map(f64::from);
-        let complete = paths.iter().filter(is_complete).count();
-        let m = read(&text);
+        let counting = to_add.iter().filter(|&&added| added == fewest).count();
+        let (m, text) = (read(&major.text), &major.text);
         assert_eq!(m.nominal_choice_ways, number(paths.len()), "{text}");
-        if complete == 0 {
-            none += 1;
-            assert!(!m.needs_set_aside.is_empty(), "{text}");
-        } else {
-            some += 1;
-            assert_eq!(m.effective_choice_ways, number(complete), "{text}");
-            assert_empty(&m.needs_set_aside);
-        }
+        assert_eq!(m.courses_to_add, Some(fewest), "{text}");
+        assert_eq!(m.effective_choice_ways, number(counting), "{text}");
+        by_courses_to_add[fewest.min(3)] += 1;
     }
+    let [none, one, two, _] = by_courses_to_add;
     assert!(
-        some > 1_000 && none > 100,
-        "{some} with a complete path, {none} without"
+        none > 1_000 && one > 300 && two > 10,
+        "{by_courses_to_add:?} degrees by courses to add"
     );
 }
 
@@ -496,23 +773,19 @@ fn estimated(text: &str) -> (f64, f64) {
     let (program, _) = parse_degree_auto(text).expect("parses");
     let reader = PoolReader::new(&program.courses, &program.requirements);
     let parts = laid_out(&reader, &program.requirements, None, 5);
-    let is_major = |req: &Requirement| {
-        req.category.as_deref() != Some("gen_ed") && req.category.as_deref() != Some("elective")
+    let is_major = |part: &&Part| {
+        let category = part.req.category.as_deref();
+        category != Some("gen_ed") && category != Some("elective")
     };
-    let requisites = Requisites::new(
-        &program.courses,
-        &program.requirements,
-        &reader,
-        &parts,
-        is_major,
-    );
-    let requisites = requisites.expect("few enough needs");
-    let mut major = Major::new(&reader, &requisites, &parts, is_major);
-    let kept = major.what_to_keep().expect("not too many");
-    major
-        .estimate(&kept)
-        .expect("not too many")
-        .expect("enough hits")
+    let (of_major, others): (Vec<&Part>, Vec<&Part>) = parts.iter().partition(is_major);
+    let lists = Lists::read(&reader, &parts);
+    let all: Vec<&Part> = parts.iter().collect();
+    let requisites = requisites_of(&program, &reader, &lists, &all).expect("few enough needs");
+    let major = Major::new(&requisites, &lists, &of_major, &others);
+    let mut major = major.expect("not too many");
+    major.allow_the_fewest().expect("not too many");
+    let estimate = major.estimate().expect("not too many");
+    estimate.expect("enough hits")
 }
 
 #[test]
@@ -653,23 +926,6 @@ fn a_general_education_option_is_of_use_whatever_the_others_in_its_list_lack() {
         ],
     );
     assert_eq!(m.effective_choice_ways, Some(2.0));
-}
-
-#[test]
-fn as_few_needs_as_possible_are_set_aside() {
-    // R1 needs both options of one pick, which nobody has. R2 needs one of them, so that is
-    // still the only choice.
-    let required = "  r: { type: all, category: major, courses: [R1, R2] }\n";
-    let m = metrics(
-        &format!("{required}{}", pool("a", 1, "A1, A2")),
-        &[("R1", "A1 & A2"), ("R2", "A1"), ("A1", ""), ("A2", "")],
-    );
-    let aside: Vec<&str> = m
-        .needs_set_aside
-        .iter()
-        .map(|aside| aside.of.as_str())
-        .collect();
-    assert_eq!((m.effective_choice_ways, aside), (Some(1.0), vec!["R1"]));
 }
 
 #[test]

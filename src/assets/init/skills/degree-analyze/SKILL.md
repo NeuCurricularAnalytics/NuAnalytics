@@ -62,15 +62,18 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
     `effective_choice_bits`: the ways in which every prerequisite is already in the major.
     `usable_choice_share` is their part of the ways on paper, "9.5% of them". Say "about" and
     give `effective_choice_error_bits` when `effective_choice_method` is `sampled`. Null means
-    the major is too large to count, not that nothing works.
+    it was too much to work out, not that nothing works.
+  - *Does every student need an extra course?* When `courses_to_add` is more than 0, they do,
+    at least that many, and the count is of the ways that need no more. Say so with the count.
+    `needs_set_aside` has the required courses that need them, and `incomplete_requirements`
+    the requirements that no choice fills without one. Where `outside_degree` is false, look at
+    the document first: it is often a mistake there.
   - *Which electives look available and are not?* `usable_options`: for each requirement how
     many options work with `every`, `some` or `no` other choices, and in `limited` what each of
-    the last two `needs`. `outside` names what the program offers nowhere, needed by the option
-    itself or by a course it needs. Without it, an option that works with `no` other choice
-    competes with what it needs for the same pick.
-  - *What does every student pay for?* `needs_set_aside`: requisites that no choice meets, such
-    as a required course that needs one from outside the program. The counts are without them.
-    Where `outside_degree` is false, look at the document first: it is often a mistake there.
+    the last two `needs` and `because` of what it fails: `outside_degree` (it needs a course the
+    program offers nowhere, one or more of `outside`), `other_choice` (it needs another choice),
+    `not_together` (it competes with what it needs for the same pick) or `leaves_out_needed` (it
+    takes the place of a course the major needs).
   - *How do two degrees differ?* `credit_composition`: `major_required`, `major_elective`,
     `other_elective`, `other_required` and `not_modeled`, which add up to 1. More than a
     credit or two of `not_modeled` means the document leaves something out, often some of the

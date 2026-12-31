@@ -4,7 +4,7 @@
 //! read back from this one.
 
 use nu_analytics::core::degree::document_metrics::{
-    ways_in_words, ChoiceByRequirement, ChoiceMethod, DocumentMetrics, Works,
+    ways_in_words, Because, ChoiceByRequirement, ChoiceMethod, DocumentMetrics, Works,
     DEFAULT_ELECTIVE_MIN_OPTIONS,
 };
 use nu_analytics::core::degree::parse_degree_json;
@@ -225,7 +225,10 @@ fn effective_choice_matches_the_values_worked_out_separately() {
         assert_eq!(metrics.effective_choice_method, Some(ChoiceMethod::Exact));
         let share = metrics.usable_choice_share.expect(name);
         assert_close(share, ways / metrics.nominal_choice_ways.expect(name), name);
+        assert_eq!(metrics.courses_to_add, Some(0), "{name}");
         assert!(metrics.needs_set_aside.is_empty(), "{name}");
+        assert!(metrics.incomplete_requirements.is_empty(), "{name}");
+        assert!(!by_requirement(&metrics).usable_options_cut, "{name}");
     }
 }
 
@@ -256,29 +259,63 @@ fn the_usable_options_of_the_ai_concentration_match_the_values_worked_out_separa
     let limited = |name: &str, option: &str| {
         let found = of(name).limited.iter().find(|one| one.option == option);
         let one = found.unwrap_or_else(|| panic!("{option} works"));
-        (
-            one.works,
-            one.needs.as_deref().unwrap_or_default(),
-            one.outside.join(", "),
-        )
+        let needs = one.needs.as_deref().unwrap_or_default();
+        (one.works, one.because, needs, one.outside.join(", "))
     };
     let electives = "Technical Electives";
     assert_eq!(
         limited(electives, "MATH450"),
-        (Works::Some, "MATH256 | MATH261", String::new())
+        (
+            Works::Some,
+            Because::OtherChoice,
+            "MATH256 | MATH261",
+            String::new()
+        )
     );
     assert_eq!(
         limited(electives, "MATH430"),
-        (Works::No, "MATH340", "MATH340".to_string())
+        (
+            Works::No,
+            Because::OutsideDegree,
+            "MATH340",
+            "MATH340".into()
+        )
     );
     // Its prerequisite is in the same pool, and needs one that is not in the degree.
     assert_eq!(
         limited(electives, "STAT342"),
-        (Works::No, "STAT341", "STAT158".to_string())
+        (
+            Works::No,
+            Because::OutsideDegree,
+            "STAT341",
+            "STAT158".into()
+        )
     );
     // This one is offered in the same pool, for the same pick.
     assert_eq!(
         limited("CS course numbered 300", "CS456"),
-        (Works::No, "CS356", String::new())
+        (Works::No, Because::NotTogether, "CS356", String::new())
     );
+}
+
+#[test]
+fn an_option_that_takes_the_place_of_a_needed_course_says_so() {
+    let metrics = metrics_of("computing for creatives");
+    let options = &by_requirement(&metrics).usable_options;
+    let limited = options.iter().flat_map(|row| &row.limited);
+    let math269 = limited.clone().find(|one| one.option == "MATH269");
+    let math269 = math269.expect("it does not work");
+    assert_eq!(
+        (math269.works, math269.because),
+        (Works::No, Because::LeavesOutNeeded)
+    );
+    // Whatever does not work with any other choice has a reason that names the cause.
+    for one in limited.filter(|one| one.works == Works::No) {
+        assert_eq!(
+            one.because == Because::OutsideDegree,
+            !one.outside.is_empty(),
+            "{}",
+            one.option
+        );
+    }
 }
