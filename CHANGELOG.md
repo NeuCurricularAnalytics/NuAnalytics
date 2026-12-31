@@ -86,6 +86,8 @@ project uses semantic versioning.
   Another chart, under "Metric Distributions", has complexity, longest delay and credits on one
   axis, to see which of them a student's choices change most. One more splits each selected
   plan's complexity into delay and blocking, for a fresh run.
+- **A script that downloads the yearly IPEDS files**, `scripts/ipeds_download.py`: the newest year
+  or the ones you name, checked before they are saved. It ends with the command that imports them.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

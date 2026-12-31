@@ -29,6 +29,9 @@ jobs:
       - name: Run Rust tests (database, no MCP)
         run: cargo test --workspace --no-default-features --features database
 
+      - name: Test the IPEDS download script
+        run: python3 tests/scripts/test_ipeds_download.py
+
       # The floor: no optional features at all.
       - name: Run Rust tests (no default features)
         run: cargo test --workspace --no-default-features
