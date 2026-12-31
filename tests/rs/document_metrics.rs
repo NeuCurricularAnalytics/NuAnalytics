@@ -25,22 +25,63 @@ fn assert_close(actual: f64, expected: f64, what: &str) {
     );
 }
 
-/// Name, then fixed, either/or, pool and open credits. Each degree lays out 120.
-const CLASSES: [(&str, [f64; 4]); 8] = [
-    ("computer science", [23.0, 24.0, 31.0, 42.0]),
-    ("artificial intelligence", [26.0, 40.0, 20.0, 34.0]),
-    ("computing for creatives", [30.0, 23.5, 27.0, 39.5]),
-    ("computer science education", [45.0, 32.0, 18.0, 25.0]),
-    ("human-centered computing", [26.0, 36.0, 23.0, 35.0]),
-    ("networks and security", [34.0, 28.0, 20.0, 38.0]),
-    ("software engineering", [40.0, 24.0, 18.0, 38.0]),
-    ("computing systems", [23.0, 28.0, 32.0, 37.0]),
+/// What was worked out for one degree.
+struct Expected {
+    name: &'static str,
+    /// Fixed, either/or, pool and open. Each degree lays out 120.
+    classes: [f64; 4],
+    /// The major's elective credits, and all of its credits.
+    major: [f64; 2],
+}
+
+const EXPECTED: [Expected; 8] = [
+    Expected {
+        name: "computer science",
+        classes: [23.0, 24.0, 31.0, 42.0],
+        major: [33.0, 77.0],
+    },
+    Expected {
+        name: "artificial intelligence",
+        classes: [26.0, 40.0, 20.0, 34.0],
+        major: [17.0, 80.0],
+    },
+    Expected {
+        name: "computing for creatives",
+        classes: [30.0, 23.5, 27.0, 39.5],
+        major: [21.0, 71.5],
+    },
+    Expected {
+        name: "computer science education",
+        classes: [45.0, 32.0, 18.0, 25.0],
+        major: [15.0, 89.0],
+    },
+    Expected {
+        name: "human-centered computing",
+        classes: [26.0, 36.0, 23.0, 35.0],
+        major: [20.0, 79.0],
+    },
+    Expected {
+        name: "networks and security",
+        classes: [34.0, 28.0, 20.0, 38.0],
+        major: [17.0, 76.0],
+    },
+    Expected {
+        name: "software engineering",
+        classes: [40.0, 24.0, 18.0, 38.0],
+        major: [15.0, 76.0],
+    },
+    Expected {
+        name: "computing systems",
+        classes: [23.0, 28.0, 32.0, 37.0],
+        major: [29.0, 77.0],
+    },
 ];
 
 #[test]
 fn the_credits_and_the_elective_share_match_the_values_worked_out_separately() {
-    for (name, [fixed, either_or, pool, open]) in CLASSES {
+    for Expected { name, classes, .. } in EXPECTED {
         let metrics = metrics_of(name);
+        let [fixed, either_or, pool, open] = classes;
         assert_close(metrics.fixed_credits, fixed, name);
         assert_close(metrics.either_or_credits, either_or, name);
         assert_close(metrics.pool_credits, pool, name);
@@ -49,5 +90,17 @@ fn the_credits_and_the_elective_share_match_the_values_worked_out_separately() {
         assert_eq!(metrics.stated_credits, Some(120), "{name}");
         let share = metrics.elective_share.expect(name);
         assert_close(share, (pool + open) / 120.0, name);
+    }
+}
+
+#[test]
+fn the_majors_own_electives_match_the_values_worked_out_separately() {
+    for Expected { name, major, .. } in EXPECTED {
+        let metrics = metrics_of(name);
+        let [elective, all] = major;
+        assert_close(metrics.major_elective_credits, elective, name);
+        assert_close(metrics.major_credits, all, name);
+        let share = metrics.major_elective_share.expect(name);
+        assert_close(share, elective / all, name);
     }
 }

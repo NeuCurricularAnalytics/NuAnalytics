@@ -25,13 +25,16 @@ project uses semantic versioning.
   `degree_analysis.elective_min_options` for `degree analyze`.
 - **Either/or and fixed credits** beside it: `either_or_credits` come from a choice of fewer
   than five options, such as "MATH 156 or MATH 160", or of one path among several, and
-  `fixed_credits` leave no choice.
-  With `pool_credits` and `open_credits` they add up to `laid_out_credits`.
+  `fixed_credits` leave no choice. With `pool_credits` and `open_credits` they add up to
+  `laid_out_credits`.
+- **Major elective share** and credits: `major_elective_share` is the elective share within
+  the requirements tagged `major` or `supporting`. General education and free electives are
+  often the same across a school, so this is the figure that tells its programs apart.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with
-  different gender mixes can be compared. At a school where women earn 56% of all degrees and 16% of those in computer
-  science, it is 14.
+  different gender mixes can be compared. At a school where women earn 56% of all degrees
+  and 16% of those in computer science, it is 14.
 - **Pooled URM parity**: completion demographics end with a `URM` row that adds up the
   underrepresented minority groups and compares them as one. Averaging the groups' ratios
   gives a wrong figure. The row is marked `pooled: true`, because its graduates are in their
