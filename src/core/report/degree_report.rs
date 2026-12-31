@@ -160,7 +160,10 @@ impl DegreeReportGenerator {
                     "stats_section",
                     Self::render_degree_stats(degree_stats) + &choice_section::cards(ctx.document),
                 ),
-                ("choice_section", choice_section::render(ctx.document)),
+                (
+                    "choice_section",
+                    choice_section::render(ctx.program, ctx.document),
+                ),
                 ("box_plots", Self::render_box_plots(degree_stats)),
                 ("course_stats_table", Self::render_course_stats_table(ctx)),
                 // One tab per selected plan (named plans + each random sample)

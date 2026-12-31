@@ -109,7 +109,7 @@ impl SegmentedBars {
             }
             match &row.parts {
                 Ok(parts) => {
-                    marks += &self.bar(parts, y, left, right);
+                    marks += &bar(parts, &self.axis, (left, right), y, BAR);
                     let parts = parts.iter().filter(|part| part.value > 0.0);
                     let parts: Vec<&str> = parts.map(|part| part.says.as_str()).collect();
                     said.push(described(&row.name, &parts.join(", ")));
@@ -134,38 +134,41 @@ impl SegmentedBars {
             description: said.join(". "),
         })
     }
+}
 
-    fn bar(&self, parts: &[Segment], y: f64, left: f64, right: f64) -> String {
-        let mut marks = String::new();
-        let mut sum = 0.0;
-        for part in parts.iter().filter(|part| part.value > 0.0) {
-            let from = self.axis.place(sum, left, right);
-            sum += part.value;
-            let to = self.axis.place(sum, left, right);
-            // A part too small for the gap is a line all the same.
-            let width = (to - from - GAP).max(1.0);
-            let _ = write!(
-                marks,
-                "<g><title>{}</title><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{BAR}\" rx=\"3\" {}/>",
-                escape_html(&part.says),
-                at(from),
-                at(y - BAR / 2.0),
-                at(width),
-                part.fill.attributes()
+/// The `parts` one after the other, `height` high with their middle at `y`, on an `axis` that
+/// spans `plot`.
+pub(super) fn bar(parts: &[Segment], axis: &Axis, plot: (f64, f64), y: f64, height: f64) -> String {
+    let mut marks = String::new();
+    let mut sum = 0.0;
+    for part in parts.iter().filter(|part| part.value > 0.0) {
+        let from = axis.place(sum, plot.0, plot.1);
+        sum += part.value;
+        let to = axis.place(sum, plot.0, plot.1);
+        // A part too small for the gap is a line all the same.
+        let width = (to - from - GAP).max(1.0);
+        let _ = write!(
+            marks,
+            "<g><title>{}</title><rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" rx=\"3\" {}/>",
+            escape_html(&part.says),
+            at(from),
+            at(y - height / 2.0),
+            at(width),
+            at(height),
+            part.fill.attributes()
+        );
+        if !part.label.is_empty() && width_of(&part.label) + 12.0 <= width {
+            marks += &super::plot::text(
+                from + width / 2.0,
+                y,
+                super::plot::Anchor::Middle,
+                part.fill.ink(),
+                &part.label,
             );
-            if !part.label.is_empty() && width_of(&part.label) + 12.0 <= width {
-                marks += &super::plot::text(
-                    from + width / 2.0,
-                    y,
-                    super::plot::Anchor::Middle,
-                    part.fill.ink(),
-                    &part.label,
-                );
-            }
-            marks += "</g>\n";
         }
-        marks
+        marks += "</g>\n";
     }
+    marks
 }
 
 /// What a row shows, in words.

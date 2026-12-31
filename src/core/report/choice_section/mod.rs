@@ -6,14 +6,16 @@
 
 mod composition;
 mod elective;
+mod requirements;
 
 use crate::core::degree::document_metrics::DocumentMetrics;
+use crate::core::models::DegreeProgram;
 use crate::core::report::charts::{self, Chart};
 
-/// The section with its charts.
+/// The section with its charts, for a degree and its `metrics`.
 #[must_use]
-pub fn render(metrics: &DocumentMetrics) -> String {
-    charts::section("Choice and Credits", &charts_of(metrics))
+pub fn render(program: &DegreeProgram, metrics: &DocumentMetrics) -> String {
+    charts::section("Choice and Credits", &charts_of(program, metrics))
 }
 
 /// The cards that "Degree Statistics" has of it.
@@ -23,8 +25,12 @@ pub fn cards(metrics: &DocumentMetrics) -> String {
 }
 
 /// The charts of the section, in order.
-fn charts_of(metrics: &DocumentMetrics) -> Vec<Chart> {
-    vec![composition::chart(metrics), elective::chart(metrics)]
+fn charts_of(program: &DegreeProgram, metrics: &DocumentMetrics) -> Vec<Chart> {
+    vec![
+        composition::chart(metrics),
+        elective::chart(metrics),
+        requirements::chart(program, metrics),
+    ]
 }
 
 /// Why a degree has no shares.

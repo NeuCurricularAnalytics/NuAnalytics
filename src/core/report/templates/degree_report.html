@@ -283,6 +283,53 @@
             margin-top: 0.5rem;
         }
 
+        /* A table with a bar in each row. */
+        .chart-ledger {
+            width: 100%;
+            max-width: 860px;
+            border-collapse: collapse;
+            margin: 0.75rem 0;
+            font-size: 0.85rem;
+        }
+
+        .chart-ledger th,
+        .chart-ledger td {
+            text-align: left;
+            padding: 0.2rem 0.75rem 0.2rem 0;
+            border-bottom: 1px solid var(--border-color);
+        }
+
+        .chart-ledger .group th {
+            padding-top: 0.75rem;
+        }
+
+        .chart-ledger td:last-child {
+            width: 50%;
+            padding-right: 0;
+        }
+
+        .chart-ledger .amount {
+            text-align: right;
+            white-space: nowrap;
+        }
+
+        .chart-ledger .remark {
+            display: block;
+            font-size: 0.75rem;
+            color: #666;
+        }
+
+        .chart .chart-ledger svg {
+            height: 18px;
+            min-width: 0;
+            max-width: none;
+            margin: 0;
+        }
+
+        .chart-ledger tr {
+            break-inside: avoid;
+        }
+
         .chart-legend {
             display: flex;
             flex-wrap: wrap;
