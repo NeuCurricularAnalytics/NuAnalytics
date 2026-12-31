@@ -2368,6 +2368,24 @@ mod tests {
     }
 
     #[test]
+    fn graduates_are_asked_about_only_beside_another_question() {
+        let asks = |given, was_asked, says| {
+            let mut asked = false;
+            let school = school_of_graduates(given, was_asked, || {
+                asked = true;
+                says
+            });
+            (school, asked)
+        };
+        assert_eq!(asks(None, false, true), (None, false));
+        assert_eq!(asks(None, true, true), (Some(AtSchool::Own), true));
+        assert_eq!(asks(None, true, false), (None, true));
+        let given = Some(AtSchool::Code(5));
+        assert_eq!(asks(given, true, false), (given, false));
+        assert_eq!(asks(given, false, false), (given, false));
+    }
+
+    #[test]
     fn test_institution_label_prefers_the_intl_ref_over_a_unitid() {
         for (name, unitid, reference, want) in [
             (
@@ -3443,9 +3461,9 @@ fn run_report(
         },
         ToString::to_string,
     );
-    // A command that had all it needed runs without a question, as in a script.
-    let school = include_demographics
-        .or_else(|| (has_asked && wants_demographics(chosen.unitid)).then_some(AtSchool::Own));
+    let school = school_of_graduates(include_demographics, has_asked, || {
+        wants_demographics(chosen.unitid)
+    });
 
     let stored = match rt.block_on(nu_analytics::core::query::report_source::load(
         &client,
@@ -3485,6 +3503,17 @@ fn run_report(
             .map_or(String::new(), |v| format!("  ·  analyzer {v}")),
     );
     println!("{}", path.display());
+}
+
+/// The school whose graduates to add: the one `given`, or the program's own when `ask` says yes.
+/// A command that had all it needed, so that nothing else `was_asked`, runs without a question,
+/// as in a script.
+fn school_of_graduates(
+    given: Option<AtSchool>,
+    was_asked: bool,
+    ask: impl FnOnce() -> bool,
+) -> Option<AtSchool> {
+    given.or_else(|| (was_asked && ask()).then_some(AtSchool::Own))
 }
 
 /// Ask whether to add the graduates to a report on a program of the school `unitid`.

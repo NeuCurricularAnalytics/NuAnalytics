@@ -1,12 +1,15 @@
 //! Each group's share of the field's graduates beside its share of the whole school's.
 
-use super::{people, percent, GraduateGroup, GraduateYear, Graduates, WOMEN};
+use super::{
+    award, graduates_in_words, people, percent, short, GraduateGroup, GraduateYear, Graduates,
+    WOMEN,
+};
 use crate::core::report::charts::{
     amount, Axis, Chart, Color, Dot, DotFill, DotRow, Dots, LegendEntry, Table,
 };
 
 const FIELD: DotFill = DotFill::Solid(Color::Delay);
-const SCHOOL: DotFill = DotFill::Hollow(Color::Delay);
+const SCHOOL: DotFill = DotFill::Solid(Color::School);
 
 /// One row for each group of the newest year, a dot for the field and one for the school.
 pub fn chart(graduates: &Graduates) -> Option<Chart> {
@@ -21,32 +24,42 @@ pub fn chart(graduates: &Graduates) -> Option<Chart> {
         axis: Axis::from_zero(most, |share| format!("{}%", amount(share))),
         reference: None,
     };
-    let mut chart = Chart::new(title(latest), dots.draw());
+    let mut chart = Chart::new(title(graduates, latest), dots.draw());
     chart.notes = vec![
         "The farther apart the two dots, the less the group's part of this field is like its part \
          of the school."
             .to_string(),
     ];
+    if graduates.has_few(latest) {
+        chart.notes.push(format!(
+            "The field had {}, so one more or less would move its dots far.",
+            graduates_in_words(latest.total)
+        ));
+    }
     chart.legend = vec![
         LegendEntry::of_dot(
             FIELD,
-            format!("This field ({} graduates)", people(latest.total)),
+            format!("This field ({})", graduates_in_words(latest.total)),
         ),
         LegendEntry::of_dot(
             SCHOOL,
-            format!("Whole school ({})", people(latest.school_total)),
+            format!(
+                "Whole school, {} ({})",
+                award(graduates.award_level),
+                people(latest.school_total)
+            ),
         ),
     ];
     chart.numbers = counts(graduates, latest);
     Some(chart)
 }
 
-fn title(latest: &GraduateYear) -> String {
-    let women = latest.group(WOMEN);
+fn title(graduates: &Graduates, latest: &GraduateYear) -> String {
+    let women = latest.group(WOMEN).filter(|_| !graduates.has_few(latest));
     women
         .and_then(|women| Some((women.share, women.school_share?)))
         .map_or_else(
-            || format!("Who graduated in {}", latest.year),
+            || format!("Who graduated in {}, compared with the school", latest.year),
             |(field, school)| {
                 format!(
                     "Women are {} of this field's graduates and {} of the school's ({})",
@@ -81,7 +94,7 @@ fn row(of: &GraduateGroup) -> DotRow {
         .school_share
         .map_or_else(|| "not known".to_string(), percent);
     DotRow {
-        name: of.group.clone(),
+        name: short(&of.group),
         is_part: false,
         dots: Ok(dots),
         end: format!("{} / {school}", percent(of.share)),

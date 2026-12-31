@@ -168,6 +168,22 @@ fn academic_year_of_date(date: &str) -> Option<i32> {
     })
 }
 
+/// Whether `code` is one whole CIP code, such as `11.0701`.
+#[must_use]
+pub fn is_cip(code: &str) -> bool {
+    code.len() == 7
+        && code.bytes().enumerate().all(|(place, letter)| match place {
+            2 => letter == b'.',
+            _ => letter.is_ascii_digit(),
+        })
+}
+
+/// Whether an IPEDS award level is of a certificate and not of a degree.
+#[must_use]
+pub const fn is_certificate_level(award_level: i32) -> bool {
+    matches!(award_level, 1 | 2 | 4 | 6 | 8 | 20 | 21)
+}
+
 /// The IPEDS award level a degree type implies, when it implies one.
 ///
 /// Only the unambiguous ones. A certificate spans IPEDS levels 1, 2, 4, 6 and 8, and a
@@ -176,8 +192,11 @@ fn academic_year_of_date(date: &str) -> Option<i32> {
 pub fn default_award_level(degree_type: &str) -> Option<i32> {
     match degree_type.trim().to_ascii_uppercase().as_str() {
         "AA" | "AS" | "AAS" => Some(3),
-        "BS" | "BA" | "BSE" | "BAS" | "BFA" | "BBA" | "AB" | "BSC" | "BASC" => Some(5),
+        "BS" | "BA" | "BSE" | "BAS" | "BFA" | "BBA" | "AB" | "BSC" | "BASC" | "SCB" | "BCS"
+        | "BACS" | "BCOSC" | "BSCS" | "BSA" | "BSBA" | "BENG" | "BTECH" | "BT" | "BICT"
+        | "BMATH" | "BA/BS" | "BS/BA" => Some(5),
         "MS" | "MA" | "MENG" | "MBA" | "MSC" | "MPS" => Some(7),
+        "PHD" => Some(17),
         _ => None,
     }
 }
@@ -1488,13 +1507,38 @@ mod tests {
     }
 
     #[test]
+    fn a_cip_is_one_whole_code() {
+        assert!(is_cip("11.0701"));
+        for other in [
+            "",
+            " ",
+            ",",
+            "11",
+            "11.07",
+            "11.07.1",
+            "11.0701 ",
+            "11.0701,52.0201",
+            "110701",
+            "ab.cdef",
+        ] {
+            assert!(!is_cip(other), "{other:?}");
+        }
+    }
+
+    #[test]
     fn test_default_award_level_only_where_unambiguous() {
         for (t, want) in [
             ("BS", Some(5)),
             ("ba", Some(5)),
             ("MS", Some(7)),
             ("AS", Some(3)),
+            ("ScB", Some(5)),
+            ("BCS", Some(5)),
+            ("BA/BS", Some(5)),
+            ("PhD", Some(17)),
             ("CERT", None),
+            ("Badge", None),
+            ("BS/MS", None),
             ("MINOR", None),
             ("certificate", None),
             ("", None),

@@ -1603,6 +1603,41 @@ mod tests {
         }
     }
 
+    /// The degree names school 7, and 5 is asked for: the page and the warning are about that.
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_fresh_report_has_the_graduates_of_the_school_asked_for() {
+        let backend = crate::core::database::test_backend::routed(vec![
+            (
+                "/institutions?",
+                r#"[{"unitid":5,"name":"Example University"}]"#.to_string(),
+            ),
+            (
+                "/institution_completion_totals",
+                r#"[{"year":2025}]"#.to_string(),
+            ),
+            (
+                "/rpc/",
+                r#"[{"unitid":5,"name":"E","year":2025,"rows":[]}]"#.to_string(),
+            ),
+        ])
+        .await;
+        let server = NuAnalyticsMcpServer::with_db(Arc::new(backend.client));
+        let degree = r#"{"degree":{"id":"t","name":"T","degree_type":"BS","unitid":7,"system_type":"semester","cip_code":"11.0701"},"requirements":{"core":{"type":"all","courses":["CS1"]}},"courses":{"CS1":{"name":"C","prefix":"CS","number":"1","credit_hours":3}}}"#;
+        let args = serde_json::json!({
+            "content": degree, "include_demographics": true, "demographics_unitid": 5,
+        });
+        let args = Parameters(serde_json::from_value(args).unwrap());
+        let answer: serde_json::Value =
+            serde_json::from_str(&server.render_degree_report(args)).unwrap();
+        let page = answer["html_content"].as_str().expect("a page");
+        assert!(page.contains("no graduates of Example University under CIP 11.0701"));
+        let warning = answer["demographics_warning"].as_str().expect("a warning");
+        assert!(
+            warning.contains("(5), and the degree is of the school 7"),
+            "{warning}"
+        );
+    }
+
     #[test]
     fn a_sample_reference_resolves_without_a_database() {
         let server = NuAnalyticsMcpServer::new();

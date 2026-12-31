@@ -666,6 +666,7 @@ pub fn run_analyze(files: &[PathBuf], options: &AnalyzeOptions, config: &Config)
         options.graduates = if in_worker {
             super::graduates::from_pool(files)
         } else {
+            super::graduates::refuse_a_code_among(files, school);
             super::graduates::of_files(&filter_degree_inputs(files), school, config)
         };
         // Nothing to add, as when no file can be read, is not a reason to ask again.

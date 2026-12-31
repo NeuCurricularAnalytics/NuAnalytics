@@ -74,11 +74,16 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> String {
     String::from_utf8_lossy(&buf).into_owned()
 }
 
+/// Answers a function call from the `params` it binds.
+type Compute = fn(&serde_json::Value) -> serde_json::Value;
+
 /// The extra headers and body for one request: a `GET` or a function call answered from the
-/// first route in its request line (else `[]`), anything else recorded as a write.
+/// first route in its request line (else `[]`), anything else recorded as a write. With
+/// `compute` that answers the function calls.
 fn respond(
     request: &str,
     routes: &[(&'static str, String)],
+    compute: Option<Compute>,
     writes: &Mutex<Vec<String>>,
     calls: &Mutex<Vec<serde_json::Value>>,
 ) -> (&'static str, String) {
@@ -86,10 +91,13 @@ fn respond(
     let is_call = line.contains("/rpc/");
     if is_call {
         let body = request.split_once("\r\n\r\n").map_or("", |(_, body)| body);
-        calls
-            .lock()
-            .expect("no panic while held")
-            .push(serde_json::from_str(body).expect("a function call sends JSON"));
+        let body: serde_json::Value =
+            serde_json::from_str(body).expect("a function call sends JSON");
+        let answer = compute.map(|compute| compute(&body["params"]).to_string());
+        calls.lock().expect("no panic while held").push(body);
+        if let Some(answer) = answer {
+            return ("", answer);
+        }
     }
     if is_call || line.starts_with("GET ") {
         let body = routes
@@ -108,6 +116,15 @@ fn respond(
 
 /// Start a stub serving `routes` — `(text in the request line, JSON body)` pairs.
 pub async fn routed(routes: Vec<(&'static str, String)>) -> Backend {
+    serving(routes, None).await
+}
+
+/// The same, with every function call answered by `compute`.
+pub async fn computed(routes: Vec<(&'static str, String)>, compute: Compute) -> Backend {
+    serving(routes, Some(compute)).await
+}
+
+async fn serving(routes: Vec<(&'static str, String)>, compute: Option<Compute>) -> Backend {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind ephemeral port");
@@ -122,7 +139,7 @@ pub async fn routed(routes: Vec<(&'static str, String)>) -> Backend {
                 return;
             };
             let request = read_request(&mut stream).await;
-            let (extra, body) = respond(&request, &routes, &counter, &recorder);
+            let (extra, body) = respond(&request, &routes, compute, &counter, &recorder);
             let response = format!(
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n{extra}\
                  Content-Length: {}\r\nConnection: close\r\n\r\n{body}",

@@ -1,6 +1,6 @@
 //! How often women and men choose the field, year by year.
 
-use super::{percent, GraduateYear, Graduates, MEN, WOMEN};
+use super::{award, percent, GraduateYear, Graduates, MEN, WOMEN};
 use crate::core::report::charts::{
     amount, Axis, Body, Chart, Color, DotFill, LegendEntry, Line, Lines, Point, Table,
 };
@@ -21,10 +21,9 @@ pub fn chart(graduates: &Graduates) -> Chart {
     };
     let (women, men) = (points(WOMEN), points(MEN));
     let newest = years.iter().zip(women.iter().zip(&men)).rev();
-    let mut newest = newest.filter_map(|(year, (women, men))| Some((year, (*women)?, (*men)?)));
-    let Some((year, of_women, of_men)) = newest.next() else {
-        let why = "Not available: there is no year with graduates of the field and both women and \
-                   men among the school's.";
+    let mut newest = newest.filter(|(_, (women, men))| women.is_some() || men.is_some());
+    let Some((year, (&of_women, &of_men))) = newest.next() else {
+        let why = "Not available: there is no year with graduates of the field.";
         return Chart::new(
             "How often women and men choose the field",
             Body::Sentence(why.to_string()),
@@ -38,11 +37,7 @@ pub fn chart(graduates: &Graduates) -> Chart {
         color,
         points,
     };
-    let mut lines = vec![line(MEN, Color::Men, men), line(WOMEN, Color::Women, women)];
-    // The upper one first, as its values are written above it.
-    if of_women.value > of_men.value {
-        lines.reverse();
-    }
+    let lines = vec![line(MEN, Color::Men, men), line(WOMEN, Color::Women, women)];
     let drawing = Lines {
         years: years.iter().map(|year| year.year).collect(),
         lines,
@@ -51,18 +46,11 @@ pub fn chart(graduates: &Graduates) -> Chart {
         reference: None,
         write: percent,
     };
-    let mut chart = Chart::new(
-        format!(
-            "{} of women and {} of men graduates earned a degree in this field in {}",
-            percent(of_women.value),
-            percent(of_men.value),
-            year.year
-        ),
-        drawing.draw(),
-    );
+    let mut chart = Chart::new(title(year, of_women, of_men), drawing.draw());
     chart.notes = vec![format!(
-        "Of all women who graduated from the school in a year, the part that did so in this field, \
-         and the same for men. {}",
+        "Of all women who earned one of the school's {} in a year, the part that earned it in this \
+         field, and the same for men. {}",
+        award(graduates.award_level),
         compared(year)
     )];
     chart.notes.extend(graduates.about_breaks());
@@ -81,52 +69,88 @@ pub fn chart(graduates: &Graduates) -> Chart {
     chart
 }
 
-/// The rate of men over that of women in one year, in a sentence.
-fn compared(year: &GraduateYear) -> String {
-    match year.uptake_ratio_men_women {
-        None => format!("In {} no woman graduated in it.", year.year),
-        Some(ratio) if ratio >= 1.0 => format!(
-            "In {} men chose it {ratio:.1} times as often as women.",
-            year.year
+/// What the newest year shows, unless it says little.
+fn title(year: &GraduateYear, of_women: Option<Point>, of_men: Option<Point>) -> String {
+    let telling = |point: Option<Point>| point.filter(|point| !point.is_weak);
+    let earned = format!("earned a degree in this field in {}", year.year);
+    match (telling(of_women), telling(of_men)) {
+        (Some(women), Some(men)) => format!(
+            "{} of women and {} of men graduates {earned}",
+            percent(women.value),
+            percent(men.value)
         ),
-        // Worked out again, as one over a rounded number can be far off.
-        Some(ratio) if ratio > 0.0 => format!(
-            "In {} women chose it {:.1} times as often as men.",
-            year.year,
-            women_over_men(year).unwrap_or(1.0 / ratio)
-        ),
-        Some(_) => format!("In {} no man graduated in it.", year.year),
+        (Some(women), None) if of_men.is_none() => {
+            format!("{} of women graduates {earned}", percent(women.value))
+        }
+        (None, Some(men)) if of_women.is_none() => {
+            format!("{} of men graduates {earned}", percent(men.value))
+        }
+        _ => "How often women and men choose the field, by year".to_string(),
     }
 }
 
-/// The rate of women over that of men, from the numbers of people.
-#[allow(clippy::cast_precision_loss)] // No school has so many graduates.
-fn women_over_men(year: &GraduateYear) -> Option<f64> {
-    let rate = |name: &str| {
-        let group = year.group(name)?;
-        let of_school = group.school_count.filter(|count| *count > 0)?;
-        Some(group.count as f64 / of_school as f64)
-    };
-    Some(rate(WOMEN)? / rate(MEN).filter(|rate| *rate > 0.0)?)
+/// How often one group chose the field for each time another did.
+fn times(ratio: f64) -> String {
+    if ratio < 0.1 {
+        format!("{ratio:.2}")
+    } else {
+        format!("{ratio:.1}")
+    }
+}
+
+/// Whether the school has graduates of a group in a year with graduates of the field.
+fn has_none_of(year: &GraduateYear, name: &str) -> bool {
+    let group = year.group(name);
+    group.is_some_and(|group| group.school_count == Some(0))
+}
+
+/// The rate of men over that of women in one year, in a sentence.
+fn compared(year: &GraduateYear) -> String {
+    let when = year.year;
+    if has_none_of(year, WOMEN) {
+        return format!("In {when} no woman graduated from the school.");
+    }
+    if has_none_of(year, MEN) {
+        return format!("In {when} no man graduated from the school.");
+    }
+    match year.uptake_men_over_women() {
+        None => format!("In {when} no woman graduated in it."),
+        // As written, so that nobody is said to choose it 1.0 times as often.
+        Some(ratio) if times(ratio) == "1.0" => {
+            format!("In {when} men and women chose it about as often.")
+        }
+        Some(ratio) if ratio > 1.0 => format!(
+            "In {when} men chose it {} times as often as women.",
+            times(ratio)
+        ),
+        Some(ratio) if ratio > 0.0 => format!(
+            "In {when} women chose it {} times as often as men.",
+            times(1.0 / ratio)
+        ),
+        Some(_) => format!("In {when} no man graduated in it."),
+    }
 }
 
 /// A line of the table.
 fn numbers(year: &GraduateYear) -> Vec<String> {
     let uptake = |name: &str| {
         let uptake = year.group(name).and_then(|group| group.uptake);
-        uptake.map(|share| format!("{share:.2}%"))
+        uptake.map_or_else(
+            || {
+                if has_none_of(year, name) {
+                    format!("no {} at the school", name.to_lowercase())
+                } else {
+                    "no graduates".to_string()
+                }
+            },
+            |share| format!("{share:.2}%"),
+        )
     };
-    let (women, men) = (uptake(WOMEN), uptake(MEN));
-    let ratio = match year.uptake_ratio_men_women {
-        Some(ratio) => format!("{ratio:.1}"),
-        None if women.is_some() => "no women graduates".to_string(),
+    let has_no_women = year.group(WOMEN).is_some_and(|women| women.count == 0);
+    let ratio = match year.uptake_men_over_women() {
+        Some(ratio) => times(ratio),
+        None if has_no_women && !has_none_of(year, WOMEN) => "no women graduates".to_string(),
         None => String::new(),
     };
-    let none = || "no graduates".to_string();
-    vec![
-        year.year.to_string(),
-        women.unwrap_or_else(none),
-        men.unwrap_or_else(none),
-        ratio,
-    ]
+    vec![year.year.to_string(), uptake(WOMEN), uptake(MEN), ratio]
 }
