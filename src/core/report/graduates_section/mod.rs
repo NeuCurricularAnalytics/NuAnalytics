@@ -9,6 +9,7 @@ mod parity;
 mod uptake;
 mod women;
 
+use crate::core::models::degree::is_certificate_level;
 use crate::core::report::charts::{self, Chart};
 pub use numbers::{
     CipChange, GraduateGroup, GraduateYear, Graduates, GraduatesAnswer, SchoolFound,
@@ -170,7 +171,7 @@ fn award(level: i32) -> String {
         5 => "bachelor's degrees".to_string(),
         7 => "master's degrees".to_string(),
         17..=19 => "doctoral degrees".to_string(),
-        level if crate::core::database::cips::is_certificate_level(level) => {
+        level if is_certificate_level(level) => {
             format!("certificates of award level {level}")
         }
         other => format!("award level {other}"),

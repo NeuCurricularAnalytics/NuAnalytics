@@ -14,8 +14,8 @@ in a unit test uses `crate::test_util::assert_empty`, which `clippy::assert_is_e
 
 Default features: `log-info`, `log-debug`, `verbose`, `file-logging`, `database`, `mcp`.
 
-    cargo test --all-features                       # 2012 tests, clean
-    cargo test --no-default-features --features database   # 1748 — the CLI's feature set
+    cargo test --all-features                       # 2066 tests, clean
+    cargo test --no-default-features --features database   # 1797 — the CLI's feature set
     cargo build --features database
 
 **Three feature sets are tested in CI, and the middle one is load-bearing.** The query
@@ -251,8 +251,16 @@ such as `METCS422` for `CS 422` are missed by a `CS:` pattern in 16 corpus degre
 once it is read. It refuses a course whose credits are negative or no number, and a degree
 that states more than 50,000 credits in all (`MAX_STATED_CREDITS`). Every three credits
 without a named course are a placeholder in every plan, and a few hundred bytes stating four
-billion of them, or a course of minus three billion, filled all memory. Run a made-up degree
-under a memory limit.
+billion of them, or a course of minus three billion, filled all memory. It also refuses
+prerequisites that ask for more than 500 courses in a row (`prerequisite_depth.rs`; real degrees
+have 13 at most), because everything that follows prerequisites is recursive and 2,000 ended the
+MCP server. Run a made-up degree under a memory limit.
+
+**A search through prerequisites answers once for each course** (`Walk` in `course_graph.rs`). An
+answer that a cycle was met for holds only on the way it was met on and is not kept, and the
+structured chain, which depends on its siblings, has a budget instead. The budgets are far above
+what any corpus degree takes: measure that again before lowering one. Interchangeable courses are
+kept as groups (`Equivalences`), never as a set for each course.
 
 **`"{[A, B], C}"` is expanded at parse time** (`src/core/degree/group_choice.rs`, called
 from `ready_to_use`) into the `one_of` it means, so nothing
@@ -308,6 +316,13 @@ program and not from this code.
 every case after a change, and look at the page, wide, narrow and printed. A stored run does not
 keep a plan's delay and blocking, and `RunOrigin` lets the page say so. The report reads
 `elective_min_options` from the configuration on the command line and always takes 5 over MCP.
+
+**The Graduates section says what its numbers are not** (`core/query/graduates.rs`,
+`graduates_section/`): first majors only, at one award level, under the confirmed CIP or else the
+one of the degree's own document. A blank or partial CIP is refused, since the query takes it for
+every CIP. A title states no result where fewer than ten graduates are expected. Shares are worked
+out from the counts, since a rounded share rounded again is off by a digit; the ratios of single
+groups are the query's, which are made from rounded shares on purpose.
 
 **Two chain lengths are reported, and they differ on purpose.** The audit's `deep_chains`
 counts every course that a course needs before it, and the `long_chain` finding counts courses

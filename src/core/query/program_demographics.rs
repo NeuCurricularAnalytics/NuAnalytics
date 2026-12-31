@@ -20,6 +20,7 @@ use super::completions::{self, CompletionDemographicsRequest, DemographicsGroupB
 use crate::core::database::cips::{self, ProgramCip};
 use crate::core::database::{tables, DbClient, QueryFilters};
 use crate::core::json::{bad_arguments, coded_error, error_code, parse_json_array, to_json_pretty};
+use crate::core::models::degree::is_certificate_level;
 
 /// The stored-program columns this reads.
 const PROGRAM_COLS: &str =
@@ -536,7 +537,7 @@ fn can_be_at(kind: Option<&str>, degree_type: Option<&str>, award_level: i32) ->
         of(kind) || of(degree_type)
     };
     let is_certificate = is(program_kinds::CERTIFICATE) || is(program_kinds::MICRO);
-    !is_certificate || cips::is_certificate_level(award_level)
+    !is_certificate || is_certificate_level(award_level)
 }
 
 /// Of the school's stored and registered programs, those IPEDS counts with this one: the
