@@ -1,6 +1,9 @@
-//! How much of the degree a student fills by choosing.
+//! How much of the degree, and of the major, a student fills by choosing.
 
-use super::NO_CREDITS;
+use std::fmt::Write as _;
+use std::iter::once;
+
+use super::{NO_CREDITS, NO_MAJOR};
 use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::report::charts::{
     amount, percent, stat_card, Axis, Body, Chart, Color, Fill, LegendEntry, Segment,
@@ -54,6 +57,17 @@ fn of_degree(metrics: &DocumentMetrics) -> Option<Chosen> {
     })
 }
 
+/// The credits of the major, or `None` when it has none.
+fn of_major(metrics: &DocumentMetrics) -> Option<Chosen> {
+    (metrics.major_credits > 0.0).then_some(Chosen {
+        name: "Major only",
+        pool: metrics.major_elective_credits - metrics.major_open_credits,
+        open: metrics.major_open_credits,
+        missing: 0.0,
+        all: metrics.major_credits,
+    })
+}
+
 /// The card for "Degree Statistics".
 pub fn card(metrics: &DocumentMetrics) -> String {
     let (value, detail) = match (metrics.elective_share, of_degree(metrics)) {
@@ -63,17 +77,23 @@ pub fn card(metrics: &DocumentMetrics) -> String {
             "no credits are stated".to_string(),
         ),
     };
-    stat_card("Elective share", &value, &[detail])
+    let major = metrics.major_elective_share;
+    let major = major.map(|share| format!("Major: {}", percent(share)));
+    let details: Vec<String> = once(detail).chain(major).collect();
+    stat_card("Elective share", &value, &details)
 }
 
-/// One bar from 0% to 100% of the degree.
+/// One bar from 0% to 100% of the degree, and one of the major below it.
 pub fn chart(metrics: &DocumentMetrics) -> Chart {
     let (Some(share), Some(degree)) = (metrics.elective_share, of_degree(metrics)) else {
         let title = "How much of the degree is elective";
         return Chart::new(title, Body::Sentence(NO_CREDITS.to_string()));
     };
-    let title = format!("{} of the degree is elective", percent(share));
-    let rows = [degree];
+    let mut title = format!("{} of the degree is elective", percent(share));
+    if let Some(share) = metrics.major_elective_share {
+        let _ = write!(title, ", and {} of the major", percent(share));
+    }
+    let rows: Vec<Chosen> = once(degree).chain(of_major(metrics)).collect();
     let bars = SegmentedBars {
         rows: rows.iter().map(row).collect(),
         axis: Axis::percent(1.0),
@@ -85,6 +105,11 @@ pub fn chart(metrics: &DocumentMetrics) -> Chart {
         metrics.elective_min_options,
         covers(metrics)
     )];
+    if rows.len() < 2 {
+        chart
+            .notes
+            .push(format!("{NO_MAJOR}, so there is no bar for the major."));
+    }
     let is_shown = |place: usize| place < 3 || rows.iter().any(|row| row.missing > 0.0);
     let legend = rows[0].parts().into_iter().enumerate();
     chart.legend = legend

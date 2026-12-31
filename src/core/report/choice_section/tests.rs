@@ -163,23 +163,30 @@ mod elective {
     #[test]
     fn the_bar_is_the_whole_degree_by_who_chooses() {
         let chart = &charts("  total_credits: 120\n", &worked_example())[1];
-        assert_eq!(chart.title, "47.5% of the degree is elective");
+        assert_eq!(
+            chart.title,
+            "47.5% of the degree is elective, and 12.5% of the major"
+        );
         assert_eq!(
             rows(chart),
             [
                 "Whole degree | Pool | 9 | 7.5%",
                 "Whole degree | Open | 48 | 40.0%",
-                "Whole degree | Not elective | 63 | 52.5%"
+                "Whole degree | Not elective | 63 | 52.5%",
+                "Major only | Pool | 9 | 12.5%",
+                "Major only | Open | 0 | 0.0%",
+                "Major only | Not elective | 63 | 87.5%"
             ]
         );
         let page = chart.render();
         // The plot is 480 wide.
         let drawn = bars(&page);
         assert_eq!(drawn[0].0, "Pool: 9 credits, 7.5%");
-        for ((_, width), all) in drawn.iter().zip([36.0, 192.0, 252.0]) {
+        for ((_, width), all) in drawn.iter().zip([36.0, 192.0, 252.0, 60.0, 420.0]) {
             assert!((width - (all - 2.0)).abs() < 0.1, "{drawn:?}");
         }
         assert!(page.contains(">57 of 120 credits</text>"));
+        assert!(page.contains(">9 of 72 credits</text>"));
         assert!(
             page.contains("A pool has 5 or more options, and open credits can be any course.</p>")
         );
@@ -193,9 +200,12 @@ mod elective {
             list(1, 30)
         );
         let chart = &charts("  total_credits: 120\n", &core)[1];
-        assert_eq!(chart.title, "0.0% of the degree is elective");
         assert_eq!(
-            rows(chart)[2..],
+            chart.title,
+            "0.0% of the degree is elective, and 0.0% of the major"
+        );
+        assert_eq!(
+            rows(chart)[2..4],
             [
                 "Whole degree | Not elective | 90 | 75.0%",
                 "Whole degree | Not modeled | 30 | 25.0%"
@@ -209,6 +219,28 @@ mod elective {
     }
 
     #[test]
+    fn the_bar_of_the_major_has_its_own_open_credits_and_can_be_left_out() {
+        let open = "{ type: select, credits: 6, from: { include: ['*:*'] }";
+        let requirements = format!(
+            "  core: {{ type: all, category: major, courses: {} }}\n  slot: {open}, category: supporting }}\n  free: {open}, category: elective }}\n",
+            list(1, 8)
+        );
+        let chart = &charts("  total_credits: 36\n", &requirements)[1];
+        assert_eq!(
+            chart.title,
+            "33.3% of the degree is elective, and 20.0% of the major"
+        );
+        assert_eq!(rows(chart)[4], "Major only | Open | 6 | 20.0%");
+
+        let core = format!("  core: {{ type: all, courses: {} }}\n", list(1, 30));
+        let chart = &charts("  total_credits: 90\n", &core)[1];
+        assert_eq!(chart.title, "0.0% of the degree is elective");
+        assert_eq!(rows(chart).len(), 3);
+        assert!(chart.render().contains("so there is no bar for the major"));
+        assert!(!cards(&metrics("  total_credits: 90\n", &core)).contains("Major"));
+    }
+
+    #[test]
     fn a_degree_without_credits_has_no_share() {
         let chart = &charts("", "")[1];
         let page = chart.render();
@@ -218,6 +250,10 @@ mod elective {
         assert!(card.contains("not available") && card.contains("no credits are stated"));
         let card = cards(&metrics("  total_credits: 120\n", &worked_example()));
         assert!(card.contains("Elective share"));
-        assert!(card.contains(">47.5%<") && card.contains(">57 of 120 credits<"));
+        assert!(
+            card.contains(">47.5%<")
+                && card.contains(">57 of 120 credits<")
+                && card.contains(">Major: 12.5%<")
+        );
     }
 }
