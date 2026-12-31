@@ -40,15 +40,22 @@ impl Wording<'_> {
         needs.map(PrereqExpr::to_expression_string).collect()
     }
 
-    /// One need of `course` by its number, as the courses it states that would do.
-    pub(super) fn need_of(&self, course: &str, need: usize) -> String {
+    /// The courses that `course` states it needs, one way or another, each once.
+    pub(super) fn stated_by(&self, course: &str) -> Vec<String> {
         let mut stated = Vec::new();
         for expression in self.0.expressions(course) {
-            named_in(&expression, &mut stated);
+            add_named_in(&expression, &mut stated);
         }
+        let mut seen = HashSet::new();
+        stated.retain(|course| seen.insert(course.clone()));
+        stated
+    }
+
+    /// One need by its number, as those of the `stated` courses that would do.
+    pub(super) fn need_of(&self, stated: &[String], need: usize) -> String {
         let would_do = self.0.courses_for(need);
-        stated.retain(|course| would_do.contains(course));
-        stated.join(" | ")
+        let stated = stated.iter().filter(|course| would_do.contains(*course));
+        stated.map(String::as_str).collect::<Vec<_>>().join(" | ")
     }
 
     /// What `courses`, taken together, need that nobody `has`: everything that must be met. Of
@@ -123,17 +130,13 @@ impl Wording<'_> {
     }
 }
 
-/// Add the courses that `expression` names to `named`, each once.
-fn named_in(expression: &PrereqExpr, named: &mut Vec<String>) {
+/// Add the courses that `expression` names to `named`.
+fn add_named_in(expression: &PrereqExpr, named: &mut Vec<String>) {
     match expression {
-        PrereqExpr::Course(course) => {
-            if !named.contains(course) {
-                named.push(course.clone());
-            }
-        }
+        PrereqExpr::Course(course) => named.push(course.clone()),
         PrereqExpr::All(parts) | PrereqExpr::Any(parts) => {
             for part in parts {
-                named_in(part, named);
+                add_named_in(part, named);
             }
         }
     }

@@ -651,6 +651,52 @@ fn a_path_is_of_use_when_its_courses_need_one_another() {
 }
 
 #[test]
+fn a_path_with_two_pairs_asks_for_what_either_course_of_each_needs() {
+    let path = gen_ed_path("'{G1, G2}', '{H1, H2}'");
+    let pools = format!("{}{}", pool("e", 1, "E1, E2"), pool("b", 1, "B1, B2, B3"));
+    let courses = [
+        ("E1", ""),
+        ("E2", "G1"),
+        ("B1", ""),
+        ("B2", ""),
+        ("B3", ""),
+        ("G1", ""),
+        ("G2", ""),
+        ("H1", "B1"),
+        ("H2", "B2"),
+        ("Q1", ""),
+    ];
+    let m = metrics(&format!("{pools}{path}"), &courses);
+    // E2 with B1 or B2, since G1 comes with H1 or H2.
+    assert_eq!(counted(&m), (5.0, 0));
+    assert_eq!(limited(&m), ["E2 some other_choice; needs G1"]);
+}
+
+#[test]
+fn courses_from_outside_that_would_fill_a_report_are_left_out_and_it_says_so() {
+    // R0 to R99 each need G1, which takes one of 200 courses from outside.
+    let names: Vec<String> = (0..100).map(|i| format!("R{i}")).collect();
+    let outside: Vec<String> = (0..200).map(|i| format!("X{i}")).collect();
+    let outside = outside.join(" | ");
+    let mut courses: Vec<(&str, &str)> = names.iter().map(|name| (name.as_str(), "G1")).collect();
+    courses.extend([("G1", outside.as_str()), ("G2", "")]);
+    let m = metrics(
+        &format!(
+            "  r: {{ type: all, category: major, courses: [{}] }}\n  g: {{ type: select, category: gen_ed, count: 1, from: {{ courses: [G1, G2] }} }}\n",
+            names.join(", ")
+        ),
+        &courses,
+    );
+    assert_eq!(m.needs_set_aside.len(), 100);
+    let each = m.needs_set_aside.iter();
+    let complete = each.filter(|aside| !aside.outside.is_empty()).count();
+    assert!(
+        m.effective_choice_cut && complete > 10 && complete < 50,
+        "{complete}"
+    );
+}
+
+#[test]
 fn a_pool_cut_below_what_its_groups_ask_for_has_no_groups() {
     // The free elective has groups, and no credits are left for it: it takes nothing.
     let fill = |category: &str| {

@@ -10,9 +10,12 @@ use super::requisites::Requisites;
 use crate::core::degree::course_reference::CourseReference;
 use crate::core::models::degree::{Requirement, RequirementOption, RequirementType};
 
-/// The steps each part of the work may take: a count takes about a second for so many. All but
-/// a few of the largest majors need far fewer.
+/// The steps each part of the work may take, which is a few seconds for so many. All but a few
+/// of the largest majors need far fewer.
 pub(super) const MOST_STEPS: usize = 10_000_000;
+
+/// The steps that putting two tables of ways together takes besides those for each pair.
+const TO_JOIN: usize = 4;
 
 /// The most kinds of ways one table may keep apart, which bounds the memory.
 pub(super) const MOST_KINDS: usize = 100_000;
@@ -305,6 +308,7 @@ impl<'a> Counter<'a> {
         scope: Scope,
         search: Search,
     ) -> Result<Ways, TooMany> {
+        self.spend(TO_JOIN)?;
         let mut joined = Ways::default();
         for (one, number) in a {
             for (other, times) in b {

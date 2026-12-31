@@ -17,8 +17,8 @@ use super::wording::Wording;
 use crate::core::degree::course_reference::CourseReference;
 use crate::core::models::degree::{Requirement, RequirementType};
 
-/// The most that may be written about the options of one degree, in characters. Real ones take
-/// up to about 20,000.
+/// The most that may be written about the options of one degree, and about the courses that
+/// needs lead to outside it, in characters. Real ones take up to about 20,000.
 const MOST_TEXT: usize = 500_000;
 
 /// The room each option and each course named for it takes in a report, besides its text.
@@ -133,8 +133,10 @@ impl<'a> Major<'a> {
         });
         let mut found: Vec<SetAside> = not_offered.collect();
         let mut is_cut = false;
+        let mut room = MOST_TEXT;
         if self.most_added > 0 {
             for (course, needs) in requisites.needs_of_everyone() {
+                let stated = wording.stated_by(course);
                 let mut unmet = Vec::new();
                 let mut open = Needs::NONE;
                 for need in needs.numbers() {
@@ -144,7 +146,7 @@ impl<'a> Major<'a> {
                     }
                     match self.can_be_left(need) {
                         Ok(true) => {
-                            unmet.push(wording.need_of(course, need));
+                            unmet.push(wording.need_of(&stated, need));
                             open = open | Needs::one(need);
                         }
                         Ok(false) => {}
@@ -153,7 +155,13 @@ impl<'a> Major<'a> {
                 }
                 unmet.sort_unstable();
                 let outside = reach.outside(open, &mut self.counter);
-                is_cut |= outside.is_err();
+                let outside = outside.ok().filter(|outside| {
+                    let size = outside.iter().map(|course| course.len() + ROOM_FOR_ONE);
+                    let left = room.checked_sub(size.sum());
+                    room = left.unwrap_or(room);
+                    left.is_some()
+                });
+                is_cut |= outside.is_none();
                 found.push(SetAside {
                     of: course.clone(),
                     needs: unmet,
@@ -550,7 +558,7 @@ fn choices_of<'a>(req: &Requirement, lists: &'a Lists) -> Vec<Choice<'a>> {
     }
 }
 
-/// An option as a requirement writes it.
+/// An option as [`LimitedOption::option`] has it.
 fn as_written(option: &CourseReference) -> String {
     let courses = option.courses().join(", ");
     match option {

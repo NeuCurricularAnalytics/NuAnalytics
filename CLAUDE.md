@@ -235,6 +235,11 @@ Things that are easy to get wrong:
 through `report::markup` (`escape_html`, `script_json`); in a planner or plan CSV through
 `planner::csv_format`; prerequisites deeper than `MAX_NESTING_DEPTH` are refused on read.
 
+**A prerequisite is read once, by `prerequisite_parser`.** An item of a list that is itself an
+expression ("A and [B | C]") keeps its parentheses, and `[A, B]` where a course may stand is
+both (#59, #60). An exported plan takes its prerequisites from the plan's graph, which the
+metrics use (#61). Programs imported before 0.9.0 can hold the old reading.
+
 **One matcher reads course patterns** (`src/core/degree/course_pattern.rs`), for the resolver,
 validation and trim. They still differ on a bare number, on purpose: `CS:3000` is the whole
 thousand in analysis and one course in the other two (`ExactNumber`), because changing
@@ -286,6 +291,15 @@ them in `analysis.metrics` so that an import keeps them. They count a pool's opt
 written (`pool.rs`), not as the resolver enumerates it: it caps, reorders, and does not read
 `groups_required`, `per_group` or a pattern in `exclude`. The issues' rules were checked on
 the whole corpus against a separate program, so check a change to them the same way.
+
+**Effective choice costs each way the fewest courses to add** (`effective.rs`, #26), and counts
+the ways that cost the least: nothing is "set aside" by an owner's name. A course is of use only
+with all that comes with it (a bundle, a path of a `one_of`), so `reach::each_offer` is the one
+place that says what a course is offered with. A stored degree is untrusted, so every loop here
+is charged (`Counter::spend`) or bounded by size, and a list cut short sets
+`effective_choice_cut`. `tests/assets/effective-choice-cases.json` holds small degrees answered
+by a separate program that lists every way. After changing a rule, get new answers from such a
+program and not from this code.
 
 **An OR between AND groups is resolved per plan, by branch** (2026-10-01; section 6 of
 that document). `(MATH124 & MATH126) | MATH127` is not "any one of three": the parser

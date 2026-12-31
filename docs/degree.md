@@ -246,8 +246,8 @@ that need the fewest extra courses, and `courses_to_add` says how many that is.
 - A way that needs more than the fewest does not count. If MATH156 needs one placement course
   and MATH160 needs two, the ways with MATH156 count and those with MATH160 do not.
 - What an extra course needs itself is not looked at.
-- An extra course can be one the degree offers, where a way has no room for it. Other courses
-  that need it have it on the ways that add it, and not on every way.
+- An extra course can be one the degree offers, where a way has no room for it. An option that
+  needs the same course is then `some` below, and not `every`.
 
 `needs_set_aside` lists the required courses that need one: the course (`of`), what it `needs`
 (all of the list) and `outside_degree`. When that is false the degree does offer what is needed,
@@ -257,8 +257,8 @@ document. Where what is offered needs a course from outside in turn, `outside` n
 would do. A course that lacks something of both kinds is listed twice.
 
 `incomplete_requirements` names the requirements with a choice that no choice fills with all
-they need. When neither list has anything, two requirements each need another option of the
-same pick.
+they need. When neither list has anything, most often two or more requirements each need
+another option of the same pick.
 
 #### Which options can be used
 
@@ -272,8 +272,8 @@ work with what else a student can choose:
 | `no` | that are in none of them |
 
 `limited` lists each option of the last two. `needs` is what it needs that not every student
-has, such as `MATH256 \| MATH261` (either will do; `&` is both). An alternative that nothing in
-the degree offers is left out where another is offered. `because` says why the option does not
+has, such as `MATH256 \| MATH261` (either will do; `&` is both). An alternative that cannot
+be had without a course from outside is left out where another can. `because` says why the option does not
 always work:
 
 | `because` | Meaning |

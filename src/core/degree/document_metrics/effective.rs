@@ -38,7 +38,7 @@ use super::usable::{SetAside, UsableOptions};
 use crate::core::degree::course_reference::CourseReference;
 use crate::core::models::degree::{Requirement, RequirementType};
 use crate::core::models::DegreeProgram;
-use crate::core::report::inputs::build_equivalence_map;
+use crate::core::report::inputs::equivalence_groups;
 
 /// The paths drawn for an estimate, and the seed they are drawn with.
 const DRAWS: u32 = 100_000;
@@ -568,8 +568,8 @@ pub(super) fn requisites_of<'a>(
     let options = lists.iter().flat_map(|(_, list)| &list.options);
     let offered = options.flat_map(CourseReference::courses);
     let offered = offered.map(str::to_string).collect();
-    let equivalents = build_equivalence_map(&program.requirements);
-    Requisites::new(&program.courses, equivalents, everyone, offered)
+    let interchangeable = equivalence_groups(&program.requirements);
+    Requisites::new(&program.courses, interchangeable, everyone, offered)
 }
 
 /// The base-2 logarithm of a number of ways.

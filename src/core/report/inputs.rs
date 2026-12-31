@@ -20,25 +20,34 @@ use crate::core::models::School;
 pub fn build_equivalence_map<S: std::hash::BuildHasher>(
     requirements: &HashMap<String, Requirement, S>,
 ) -> HashMap<String, HashSet<String>> {
-    let mut equivalences = HashMap::new();
-    for req in requirements.values() {
-        collect_equivalences(req, &mut equivalences);
+    let mut equivalences: HashMap<String, HashSet<String>> = HashMap::new();
+    for group in equivalence_groups(requirements) {
+        for course in &group {
+            let own = equivalences.entry(course.clone()).or_default();
+            own.extend(group.iter().cloned());
+        }
     }
     equivalences
 }
 
+/// The `{A, B, C}` groups [`build_equivalence_map`] is of, as the requirements name them. One
+/// can be there more than once.
+#[must_use]
+pub fn equivalence_groups<S: std::hash::BuildHasher>(
+    requirements: &HashMap<String, Requirement, S>,
+) -> Vec<HashSet<String>> {
+    let mut groups = Vec::new();
+    for req in requirements.values() {
+        collect_equivalences(req, &mut groups);
+    }
+    groups
+}
+
 /// Add the equivalence groups `req` names, recursing into its options.
-fn collect_equivalences(req: &Requirement, out: &mut HashMap<String, HashSet<String>>) {
+fn collect_equivalences(req: &Requirement, out: &mut Vec<HashSet<String>>) {
     let pool = req.from.as_ref().and_then(|f| f.courses.as_ref());
     for course_ref in req.courses.iter().chain(pool).flatten() {
-        let Some(group) = parse_equivalent_courses(course_ref) else {
-            continue;
-        };
-        for course in &group {
-            out.entry(course.clone())
-                .or_default()
-                .extend(group.iter().cloned());
-        }
+        out.extend(parse_equivalent_courses(course_ref));
     }
     for option in req.options.iter().flatten() {
         for nested in &option.requirements {

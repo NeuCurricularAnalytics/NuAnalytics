@@ -2371,10 +2371,10 @@ fn usable_choice_lines(
         let why = match (aside.outside_degree, aside.outside.as_slice()) {
             (true, _) => "which no requirement offers".to_string(),
             (_, []) => "which not every one of these ways has".to_string(),
-            (_, [one]) => format!("and for that {one}, which no requirement offers"),
+            (_, [one]) => format!("which takes {one}, and no requirement offers that"),
             (_, several) => {
                 let several = shortened(&several.join(", "));
-                format!("and for that one or more of {several}, which no requirement offers")
+                format!("which takes one or more of {several}, and no requirement offers those")
             }
         };
         format!("    {} needs {needs}, {why}", aside.of)
@@ -2390,6 +2390,8 @@ fn usable_choice_lines(
             "    Cannot be filled without one: {}",
             document.incomplete_requirements.join(", ")
         ));
+    } else if to_add > 0 && document.needs_set_aside.is_empty() {
+        lines.push("    Requirements need courses that cannot be taken together".to_string());
     }
     lines.iter().map(|line| super::one_line(line)).collect()
 }
@@ -3081,7 +3083,10 @@ courses:
         let two: fn(&mut DocumentMetrics) = |d| d.courses_to_add = Some(2);
         assert_eq!(
             with(two),
-            ["  Every way needs at least 2 extra courses. With no more than that: about 33,000 ways, 15.0 bits, 12.4% of them"]
+            [
+                "  Every way needs at least 2 extra courses. With no more than that: about 33,000 ways, 15.0 bits, 12.4% of them",
+                "    Requirements need courses that cannot be taken together",
+            ]
         );
 
         let mut changed = document_metrics();
@@ -3104,20 +3109,15 @@ courses:
         // What a course the degree offers needs from outside is said too.
         changed.needs_set_aside = vec![needs("R1", &["G1 | G2"], false)];
         for (outside, said) in [
-            (vec!["X1"], "and for that X1, which"),
+            (vec!["X1"], "X1, and no requirement offers that"),
             (
                 vec!["X1", "X2"],
-                "and for that one or more of X1, X2, which",
+                "one or more of X1, X2, and no requirement offers those",
             ),
         ] {
             changed.needs_set_aside[0].outside = outside.into_iter().map(Into::into).collect();
             let line = document_summary(&changed).split_off(6);
-            assert_eq!(
-                line,
-                [format!(
-                    "    R1 needs G1 | G2, {said} no requirement offers"
-                )]
-            );
+            assert_eq!(line, [format!("    R1 needs G1 | G2, which takes {said}")]);
         }
 
         // One that is long is cut, and a small share is not 0.
@@ -3132,7 +3132,13 @@ courses:
         let fixed = with(|d| {
             (d.nominal_choice_bits, d.courses_to_add) = (Some(0.0), Some(1));
         });
-        assert_eq!(fixed, ["  Every student needs 1 extra course"]);
+        assert_eq!(
+            fixed,
+            [
+                "  Every student needs 1 extra course",
+                "    Requirements need courses that cannot be taken together",
+            ]
+        );
         assert_eq!(with(|d| d.nominal_choice_bits = Some(0.0)).len(), 0);
         assert_eq!(with(|d| d.nominal_choice_bits = None).len(), 0);
 

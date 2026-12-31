@@ -136,7 +136,11 @@ fn offers_of(
             .into_iter()
             .flat_map(CourseReference::courses)
             .collect();
-        let with = together(requisites, &fixed, with);
+        let mut with = together(requisites, &fixed, with);
+        // One course of each `{A, B}` comes too, and what it needs may be needed.
+        let either_asks = either.iter().flat_map(|option| option.courses());
+        let either_asks: Needs = either_asks.map(|course| requisites.needs(course)).collect();
+        with.asks = with.asks | either_asks;
         take(with);
         for option in either {
             offer_option(requisites, option, with, take);

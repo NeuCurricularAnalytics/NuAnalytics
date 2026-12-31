@@ -28,8 +28,9 @@ type AnyOf = BTreeSet<String>;
 /// The requisites of a degree's courses.
 pub(super) struct Requisites<'a> {
     courses: &'a HashMap<String, Course>,
-    /// Every course's equivalents, itself included.
-    equivalents: HashMap<String, HashSet<String>>,
+    /// The groups of interchangeable courses, and those each course is in.
+    interchangeable: Vec<BTreeSet<String>>,
+    groups_of: HashMap<String, Vec<usize>>,
     /// Courses every student takes for a requirement.
     everyone: HashSet<String>,
     /// Courses that some requirement offers or asks for.
@@ -53,13 +54,24 @@ impl<'a> Requisites<'a> {
     /// tangled to keep apart.
     pub(super) fn new(
         courses: &'a HashMap<String, Course>,
-        equivalents: HashMap<String, HashSet<String>>,
+        interchangeable: Vec<HashSet<String>>,
         everyone: HashSet<String>,
         offered: HashSet<String>,
     ) -> Option<Self> {
+        // Each group once, and not once for each of its courses.
+        let groups = interchangeable.into_iter().map(BTreeSet::from_iter);
+        let groups: BTreeSet<BTreeSet<String>> = groups.collect();
+        let interchangeable: Vec<BTreeSet<String>> = groups.into_iter().collect();
+        let mut groups_of: HashMap<String, Vec<usize>> = HashMap::new();
+        for (number, group) in interchangeable.iter().enumerate() {
+            for course in group {
+                groups_of.entry(course.clone()).or_default().push(number);
+            }
+        }
         let mut read = Self {
             courses,
-            equivalents,
+            interchangeable,
+            groups_of,
             everyone,
             offered,
             added: BTreeSet::new(),
@@ -165,7 +177,7 @@ impl<'a> Requisites<'a> {
         match expression {
             PrereqExpr::Course(course) if course == dependent => Some(Vec::new()),
             PrereqExpr::Course(course) => {
-                let number = 1 + self.equivalents.get(course).map_or(0, HashSet::len);
+                let number = 1 + self.equivalents_of(course).count();
                 *left = left.checked_sub(number.saturating_mul(TO_WRITE_ONE))?;
                 let mut any: AnyOf = self.equivalents_of(course).map(str::to_string).collect();
                 any.insert(course.clone());
@@ -196,10 +208,11 @@ impl<'a> Requisites<'a> {
         }
     }
 
-    /// The courses interchangeable with `course`.
+    /// The courses interchangeable with `course`, itself among them. One can come twice.
     pub(super) fn equivalents_of(&self, course: &str) -> impl Iterator<Item = &str> {
-        let equivalents = self.equivalents.get(course).into_iter().flatten();
-        equivalents.map(String::as_str)
+        let groups = self.groups_of.get(course).into_iter().flatten();
+        let courses = groups.flat_map(|&group| &self.interchangeable[group]);
+        courses.map(String::as_str)
     }
 
     /// Whether no course needs anything that not every student has.
