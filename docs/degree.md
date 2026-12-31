@@ -155,7 +155,8 @@ the degree, the second as a part of the major.
   the median credits of its options. A bundle `[A, B]` is one option.
 - an open slot that states no credits: 3 a course, or 1 in a degree that counts courses
   instead of credits.
-- `one_of`: the median over its options, worked out separately for each kind of credit.
+- `one_of`: the median over its options, worked out separately for each kind of credit. Where
+  the options are of different kinds, that can come to less than any one of them.
 - free electives marked [`fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total):
   what is needed to reach the total, and never more than they state. Inside a `one_of` the
   mark has no effect.
@@ -168,9 +169,9 @@ These figures depend on how the degree was written down:
   constraint `exclude_used: true`, courses the degree already requires are not options, so a
   list can be shorter than it looks.
 - A list given only as `*:*` counts as open.
-- A list the document gives as a pattern but defines no course of, such as `CS:5000+` with
-  no 5000-level course under `courses`, has no options to count, so its credits count as
-  fixed. Add the courses.
+- Only courses defined under `courses` are options. A list of ten with three defined counts
+  as three, and a pattern such as `CS:5000+` with no 5000-level course defined has none, so
+  its credits count as fixed. Add the courses.
 
 ### Options
 

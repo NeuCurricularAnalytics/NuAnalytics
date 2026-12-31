@@ -80,7 +80,7 @@ pub struct AnalyzeDegreeRequest {
 
     /// Options a pool needs for its credits to count as elective in `document_metrics`.
     #[schemars(
-        description = "document_metrics: how many options a requirement must offer for its credits to count as elective (default 5). A choice from fewer is an either/or. Works with stored programs too."
+        description = "document_metrics: how many options a requirement must offer for its credits to count as elective (default 5). A choice from fewer is an either/or. Works with stored programs too; with variant=\"trimmed\", document_metrics describe the trimmed degree."
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_usize")]
     pub elective_min_options: Option<usize>,

@@ -95,8 +95,8 @@ pub(super) struct Part<'a> {
     pub credits: Credits,
 }
 
-/// Every requirement's credits, in id order, with the free-elective blocks sized to what the
-/// `stated` total still needs.
+/// Every requirement's credits. The free-elective blocks come last, in id order, each sized to
+/// what the `stated` total still needs.
 pub(super) fn laid_out<'a>(
     reader: &PoolReader<'_>,
     requirements: &'a HashMap<String, Requirement>,
@@ -105,26 +105,24 @@ pub(super) fn laid_out<'a>(
 ) -> Vec<Part<'a>> {
     let mut by_id: Vec<(&String, &Requirement)> = requirements.iter().collect();
     by_id.sort_by_key(|(id, _)| *id);
-    let mut parts: Vec<Part> = by_id
+    let part = |id, req, limit| Part {
+        id,
+        req,
+        credits: of_requirement(reader, req, elective_min_options, limit),
+    };
+    let (fills, others): (Vec<_>, Vec<_>) = by_id.into_iter().partition(|(_, req)| req.is_fill());
+    let mut parts: Vec<Part> = others
         .into_iter()
-        .map(|(id, req)| Part {
-            id,
-            req,
-            credits: of_requirement(reader, req, elective_min_options),
-        })
+        .map(|(id, req)| part(id, req, f64::INFINITY))
         .collect();
 
-    if let Some(stated) = stated {
-        let rest: Credits = parts
-            .iter()
-            .filter(|part| !part.req.is_fill())
-            .map(|part| part.credits)
-            .sum();
-        let mut left = (stated - rest.total()).max(0.0);
-        for part in parts.iter_mut().filter(|part| part.req.is_fill()) {
-            part.credits = part.credits.at_most(left);
-            left -= part.credits.total();
-        }
+    let rest: Credits = parts.iter().map(|part| part.credits).sum();
+    let mut left = stated.map_or(f64::INFINITY, |stated| stated - rest.total());
+    for (id, req) in fills {
+        left = left.max(0.0);
+        let fill = part(id, req, left);
+        left -= fill.credits.total();
+        parts.push(fill);
     }
     parts
 }
@@ -134,20 +132,28 @@ pub(super) fn stated(req: &Requirement) -> Option<f64> {
     crate::core::degree::requirement_resolver::stated_credits(req).map(f64::from)
 }
 
-fn of_requirement(reader: &PoolReader<'_>, req: &Requirement, elective_min: usize) -> Credits {
-    if is_open(req) {
-        return Credits {
+/// A requirement's credits, at most `limit` of them.
+fn of_requirement(
+    reader: &PoolReader<'_>,
+    req: &Requirement,
+    elective_min: usize,
+    limit: f64,
+) -> Credits {
+    let credits = if is_open(req) {
+        Credits {
             open: stated(req)
                 .or_else(|| req.external_credits.map(f64::from))
                 .unwrap_or_else(|| reader.unnamed(req.count.unwrap_or(1))),
             ..Credits::default()
-        };
-    }
-    match req.req_type {
-        RequirementType::All => of_list(reader, req),
-        RequirementType::Select => of_select(reader, req, elective_min),
-        RequirementType::OneOf => of_paths(reader, req, elective_min),
-    }
+        }
+    } else {
+        match req.req_type {
+            RequirementType::All => of_list(reader, req),
+            RequirementType::Select => of_select(reader, req, elective_min, limit),
+            RequirementType::OneOf => of_paths(reader, req, elective_min),
+        }
+    };
+    credits.at_most(limit)
 }
 
 /// An `all`: its courses are fixed, and a `{A, B}` among them is a choice of one. An entry
@@ -172,11 +178,22 @@ fn of_list(reader: &PoolReader<'_>, req: &Requirement) -> Credits {
     credits
 }
 
-fn of_select(reader: &PoolReader<'_>, req: &Requirement, elective_min: usize) -> Credits {
-    let Pool { options, picks } = reader.pool(req);
+/// A `select`, classed by the options left to choose from at the size it has: a block of 40
+/// credits from ten courses takes them all, and the 6 credits of it a degree needs do not.
+fn of_select(
+    reader: &PoolReader<'_>,
+    req: &Requirement,
+    elective_min: usize,
+    limit: f64,
+) -> Credits {
+    let Pool { options, mut picks } = reader.pool(req);
     // A handful of courses, far below where a count stops being exact.
     #[allow(clippy::cast_precision_loss)]
-    let worth = stated(req).unwrap_or_else(|| picks as f64 * reader.median_credits(&options));
+    let mut worth = stated(req).unwrap_or_else(|| picks as f64 * reader.median_credits(&options));
+    if worth > limit {
+        worth = limit;
+        picks = reader.picks_worth(limit, &options).unwrap_or(picks);
+    }
     let mut credits = Credits::default();
     let class = if options.len() <= picks {
         &mut credits.fixed
@@ -199,7 +216,7 @@ fn of_paths(reader: &PoolReader<'_>, req: &Requirement, elective_min: usize) -> 
         .map(|option| {
             let nested = option.requirements.iter();
             nested
-                .map(|r| of_requirement(reader, r, elective_min))
+                .map(|r| of_requirement(reader, r, elective_min, f64::INFINITY))
                 .sum()
         })
         .collect();

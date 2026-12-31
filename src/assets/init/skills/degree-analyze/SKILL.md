@@ -39,7 +39,7 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   term-by-term schedule.
 - **`document_metrics`** come from the requirements, not the plans, so no sample or cap
   changes them. They depend on how the degree was written down, so compare degrees that
-  were written the same way.
+  were written the same way, and not a trimmed one (`variant="trimmed"`) with a full one.
   - *How much can a student choose?* `elective_share`: credits from a list of at least five
     options (`pool_credits`) or an open slot (`open_credits`). Give `major_elective_share`
     with it, the same within the requirements tagged `major` or `supporting`, since general

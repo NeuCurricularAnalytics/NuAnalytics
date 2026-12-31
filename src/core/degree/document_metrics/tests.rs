@@ -891,3 +891,121 @@ courses:
     );
     assert_eq!(m.free_elective_share, Some(0.0));
 }
+
+/// Whatever a document says, every figure is a number, and none is below 0 or written -0.
+#[track_caller]
+fn assert_plain_numbers(m: &DocumentMetrics) {
+    let text = serde_json::to_string(m).expect("serializes");
+    let value: serde_json::Value = serde_json::from_str(&text).expect("parses");
+    let mut numbers = vec![&value];
+    while let Some(next) = numbers.pop() {
+        match next {
+            serde_json::Value::Object(fields) => numbers.extend(fields.values()),
+            serde_json::Value::Number(n) => {
+                let n = n.as_f64().expect("a number");
+                assert!(n.is_finite() && n.is_sign_positive(), "{n} in {text}");
+            }
+            _ => {}
+        }
+    }
+    // A figure that is not a number is written null, so nothing may be null here.
+    assert!(!text.contains("null"), "{text}");
+}
+
+#[test]
+fn a_second_free_block_after_the_total_is_reached_counts_for_nothing() {
+    // 64.4 and 55.6 do not add up to exactly 120, which left a trace for the second block.
+    let text = "degree: { name: T, degree_type: BS, system_type: semester, total_credits: 120 }
+requirements:
+  core: { type: all, category: major, courses: [A1] }
+  f1: { type: select, category: elective, credits: 60, from: { include: ['*:*'] }, fills_to_total: true }
+  f2: { type: select, category: elective, credits: 0, from: { include: ['*:*'] }, fills_to_total: true }
+  f3: { type: select, category: elective, credits: 9, from: { include: ['*:*'] }, fills_to_total: true }
+courses:
+  A1: { name: A, prefix: A, number: '1', credit_hours: 64.4 }
+";
+    let (program, _) = parse_degree_auto(text).expect("parses");
+    let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    assert_plain_numbers(&m);
+    assert_eq!(
+        (m.laid_out_credits, m.free_elective_credits),
+        (120.0, Some(55.6))
+    );
+}
+
+#[test]
+fn a_complete_degree_without_free_electives_has_zero_of_them() {
+    let m = metrics(
+        "  total_credits: 30\n",
+        &format!(
+            "  core: {{ type: all, category: major, courses: {} }}\n",
+            courses(1, 10)
+        ),
+    );
+    assert_plain_numbers(&m);
+    assert_eq!(
+        serde_json::json!(m.free_elective_credits).to_string(),
+        "0.0"
+    );
+}
+
+#[test]
+fn a_free_block_is_classed_at_the_size_it_has() {
+    // 40 credits would take all ten courses. The 6 a full degree still needs are 2 of them.
+    let degree = |credits: u32| {
+        metrics(
+            TOTAL_120,
+            &format!(
+                "  core: {{ type: all, category: major, courses: {} }}
+  more: {{ type: all, category: major, courses: {} }}
+  fill: {{ type: select, category: elective, credits: {credits}, from: {{ courses: {} }}, fills_to_total: true }}\n",
+                courses(1, 30),
+                "[L1, L2, L3, L4, '[X31, X32]', LAB1, LAB1]",
+                courses(31, 40),
+            ),
+        )
+    };
+    let m = degree(40);
+    // 90 and 23 are required, so 7 are left.
+    assert_eq!((m.pool_credits, m.fixed_credits), (7.0, 113.0));
+    assert_eq!(degree(3).pool_credits, 3.0, "never more than stated");
+}
+
+#[test]
+fn what_a_block_is_left_carries_no_residue_of_the_sums_before_it() {
+    // 1.1 + 3.2 + 3.2 is a hair over 7.5, and what is left of 10 a hair under 2.5: three of
+    // the three one-credit options, and not two.
+    let text = "degree: { name: T, degree_type: BS, system_type: semester, total_credits: 10 }
+requirements:
+  core: { type: all, category: major, courses: [A1, A2, A3] }
+  fill: { type: select, category: elective, credits: 9, from: { courses: [B1, B2, B3] }, fills_to_total: true }
+courses:
+  A1: { name: A, prefix: A, number: '1', credit_hours: 1.1 }
+  A2: { name: A, prefix: A, number: '2', credit_hours: 3.2 }
+  A3: { name: A, prefix: A, number: '3', credit_hours: 3.2 }
+  B1: { name: B, prefix: B, number: '1', credit_hours: 1 }
+  B2: { name: B, prefix: B, number: '2', credit_hours: 1 }
+  B3: { name: B, prefix: B, number: '3', credit_hours: 1 }
+";
+    let (program, _) = parse_degree_auto(text).expect("parses");
+    let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    assert_eq!((m.fixed_credits, m.either_or_credits), (10.0, 0.0));
+}
+
+#[test]
+fn a_degree_within_a_hundredth_of_a_credit_of_its_total_is_complete() {
+    let text = "degree: { name: T, degree_type: BS, system_type: semester, total_credits: 4 }
+requirements:
+  core: { type: all, category: major, courses: [A1, A2, A3] }
+courses:
+  A1: { name: A, prefix: A, number: '1', credit_hours: 1.3333 }
+  A2: { name: A, prefix: A, number: '2', credit_hours: 1.3333 }
+  A3: { name: A, prefix: A, number: '3', credit_hours: 1.3333 }
+";
+    let (program, _) = parse_degree_auto(text).expect("parses");
+    let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    assert_eq!(
+        (m.laid_out_credits, m.free_elective_credits),
+        (4.0, Some(0.0))
+    );
+}

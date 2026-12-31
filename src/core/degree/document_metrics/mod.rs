@@ -134,9 +134,11 @@ impl DocumentMetrics {
         let degree = degree_credits(stated_credits, whole.total());
         // The classes as given, so that they add up to the total as given.
         let (shown, shown_major) = (whole.rounded(), major.rounded());
-        let is_complete = stated_credits.is_some_and(|stated| f64::from(stated) <= whole.total());
+        let is_complete =
+            stated_credits.is_some_and(|stated| f64::from(stated) <= rounded(whole.total()));
         let free_electives = (!free.is_empty() || is_complete)
-            .then(|| free.iter().map(|part| part.credits.open).sum::<f64>());
+            // Folded from 0, as the sum of no numbers is -0.
+            .then(|| free.iter().fold(0.0, |sum, part| sum + part.credits.open));
         Self {
             elective_share: share(whole.elective(), degree),
             major_elective_share: share(major.elective(), major.total()),

@@ -25,3 +25,10 @@ pub mod mcp;
 pub mod cip;
 #[cfg(feature = "database")]
 pub mod db;
+
+/// `text` with every control character but the line break replaced. A degree or a database
+/// row can hold any text, and a control character in it could move the cursor or recolour the
+/// terminal. JSON escapes only some of them.
+pub fn printable(text: &str) -> String {
+    text.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}")
+}
