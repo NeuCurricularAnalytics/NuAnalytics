@@ -198,7 +198,10 @@ impl NuAnalyticsMcpServer {
     fn audit_degree(&self, Parameters(req): Parameters<AuditDegreeRequest>) -> String {
         let chain_threshold = req.chain_threshold;
         let include_missing_intermediate = req.include_missing_intermediate_prereqs.unwrap_or(true);
-        let limits = req.prerequisite_share_limits();
+        let limits = match req.prerequisite_share_limits().checked() {
+            Ok(limits) => limits,
+            Err(why) => return shared::bad_arguments(why),
+        };
         self.run_yaml_tool("audit_degree", req.source, move |yaml, _| {
             audit::execute_json(yaml, chain_threshold, include_missing_intermediate, limits)
         })
@@ -492,7 +495,7 @@ impl NuAnalyticsMcpServer {
 
     /// Compare degrees side by side
     #[tool(
-        description = "Compare degrees side by side: each source is {label?, degree | content | path}. By default a stored program's metrics are its newest stored run of variant and any other source's are enumerated afresh; each entry's metrics_from says which. metrics=\"fresh\" enumerates every degree afresh, \"stored\" reads stored runs only, \"none\" gives neither. Every entry has document_metrics from its requirements: credit_composition, elective_share, effective_choice_bits, ….",
+        description = "Compare degrees side by side: each source is {label?, degree | content | path}. By default a stored program's metrics are its newest stored run of variant and any other source's are enumerated afresh, as metrics_from says. metrics=\"fresh\" enumerates every degree, \"stored\" reads stored runs only, \"none\" gives neither. Every entry has document_metrics from its requirements (elective_share, effective_choice_bits, …). warnings names degrees with too few prerequisites recorded to compare.",
         annotations(read_only_hint = true)
     )]
     fn compare_degrees(&self, Parameters(req): Parameters<CompareDegreesRequest>) -> String {

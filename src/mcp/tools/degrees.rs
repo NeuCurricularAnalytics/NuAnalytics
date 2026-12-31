@@ -13,6 +13,7 @@ use serde::Deserialize;
 use crate::core::degree::audit::{prerequisite_remark, PrerequisiteShareLimits, RemarkLevel};
 use crate::core::degree::document_metrics::{DocumentMetrics, RecordedPrerequisites};
 use crate::core::degree::parse_degree_auto;
+use crate::core::DegreeProgram;
 use crate::mcp::tools::shared::DegreeSourceArgs;
 
 /// Where a comparison's metrics come from. Omitted, each entry follows its source: a
@@ -185,11 +186,13 @@ pub fn compare_json(
     elective_min_options: usize,
     stored: &dyn Fn(&str) -> Result<serde_json::Value, String>,
 ) -> String {
-    let warnings: Vec<String> = degrees.iter().filter_map(warning).collect();
+    let mut warnings: Vec<String> = Vec::new();
     let entries: Vec<serde_json::Value> = degrees
         .into_iter()
         .map(|d| {
-            let mut entry = identity(&d, elective_min_options);
+            let program = parse_degree_auto(&d.text).ok().map(|(program, _)| program);
+            warnings.extend(program.as_ref().and_then(|program| warning(&d, program)));
+            let mut entry = identity(&d, program.as_ref(), elective_min_options);
             let this = mode.unwrap_or_else(|| {
                 if d.program_key.is_some() {
                     CompareMetrics::Stored
@@ -233,19 +236,25 @@ fn stored_metrics(
 }
 
 /// What makes comparing a degree with others misleading: too few prerequisites recorded.
-fn warning(d: &LoadedDegree) -> Option<String> {
-    let (program, _) = parse_degree_auto(&d.text).ok()?;
+fn warning(d: &LoadedDegree, program: &DegreeProgram) -> Option<String> {
     let recorded = RecordedPrerequisites::of(&program.courses);
     let remark = prerequisite_remark(recorded, PrerequisiteShareLimits::default())?;
-    let name = d.label.clone().unwrap_or(program.degree.name);
-    (remark.level == RemarkLevel::Warning).then(|| format!("{name}: {}", remark.message))
+    let degree = &program.degree;
+    let name = d.label.as_ref().unwrap_or(&degree.name);
+    // Many schools have a degree of the same name.
+    let of = degree.institution.as_ref();
+    let of = of.map_or_else(String::new, |institution| format!(" ({institution})"));
+    (remark.level == RemarkLevel::Warning).then(|| format!("{name}{of}: {}", remark.message))
 }
 
 /// Who a degree is, and what its document says whichever run its metrics come from: label,
 /// source, facts and `document_metrics`.
-fn identity(d: &LoadedDegree, elective_min_options: usize) -> serde_json::Value {
-    let parsed = parse_degree_auto(&d.text).ok().map(|(p, _)| p);
-    let degree = parsed.as_ref().map(|p| &p.degree);
+fn identity(
+    d: &LoadedDegree,
+    program: Option<&DegreeProgram>,
+    elective_min_options: usize,
+) -> serde_json::Value {
+    let degree = program.map(|p| &p.degree);
     serde_json::json!({
         "label": d.label.clone().or_else(|| degree.map(|g| g.name.clone())),
         "source": d.source,
@@ -253,8 +262,8 @@ fn identity(d: &LoadedDegree, elective_min_options: usize) -> serde_json::Value 
         "name": degree.map(|g| g.name.clone()),
         "institution": degree.and_then(|g| g.institution.clone()),
         "total_credits": degree.and_then(|g| g.total_credits),
-        "course_count": parsed.as_ref().map(|p| p.courses.len()),
-        "document_metrics": parsed.as_ref().map(|p| DocumentMetrics::figures_of(p, elective_min_options)),
+        "course_count": program.map(|p| p.courses.len()),
+        "document_metrics": program.map(|p| DocumentMetrics::figures_of(p, elective_min_options)),
     })
 }
 
@@ -473,6 +482,14 @@ courses:
         assert_eq!(warnings.as_array().map(Vec::len), Some(1), "{warnings}");
         let warning = warnings[0].as_str().expect("text");
         assert!(warning.contains("0 of 2 courses (0.0%)"), "{warning}");
+        // Two schools can have a degree of the same name.
+        let named = none.replace("name: T }", "name: T, institution: 'Example State' }");
+        let warning = &compare([&half, &named])["warnings"][0];
+        let warning = warning.as_str().expect("text");
+        assert!(
+            warning.starts_with("T (Example State): 0 of 2"),
+            "{warning}"
+        );
         assert!(compare([&half, &half]).get("warnings").is_none());
     }
 

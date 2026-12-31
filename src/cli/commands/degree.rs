@@ -533,6 +533,10 @@ pub fn run_print_graph(files: &[PathBuf], verbose: bool) {
 
 /// Run `degree audit` over one or more files.
 pub fn run_audit(files: &[PathBuf], config: &Config, verbose: bool) {
+    if let Err(why) = config.audit.prerequisite_share_limits().checked() {
+        eprintln!("Error: in the configuration, {why}");
+        process::exit(1);
+    }
     run_batch(files, |path| audit_degree(path, config, verbose));
 }
 

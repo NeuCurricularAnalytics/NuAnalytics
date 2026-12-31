@@ -23,6 +23,26 @@ pub struct PrerequisiteShareLimits {
     pub note: f64,
 }
 
+impl PrerequisiteShareLimits {
+    /// These, when each is a part.
+    ///
+    /// # Errors
+    /// Says which one is not, as when 15% is given as 15.
+    pub fn checked(self) -> Result<Self, String> {
+        for (name, limit) in [
+            ("prerequisite_share_warning", self.warning),
+            ("prerequisite_share_note", self.note),
+        ] {
+            if !(0.0..=1.0).contains(&limit) {
+                return Err(format!(
+                    "{name} is {limit}. Give a part from 0 to 1, such as 0.15 for 15%"
+                ));
+            }
+        }
+        Ok(self)
+    }
+}
+
 impl Default for PrerequisiteShareLimits {
     fn default() -> Self {
         Self {
@@ -415,6 +435,21 @@ pub fn find_missing_intermediate_prereqs(
 mod tests {
     use super::*;
     use crate::core::degree::parse_degree_yaml;
+
+    #[test]
+    fn a_limit_that_is_no_part_is_refused() {
+        let limits = |warning, note| PrerequisiteShareLimits { warning, note };
+        assert!(PrerequisiteShareLimits::default().checked().is_ok());
+        assert!(limits(0.0, 1.0).checked().is_ok());
+        let why = limits(15.0, 0.25).checked().expect_err("15%");
+        assert!(
+            why.starts_with("prerequisite_share_warning is 15."),
+            "{why}"
+        );
+        let why = limits(0.15, -0.1).checked().expect_err("negative");
+        assert!(why.starts_with("prerequisite_share_note is -0.1."), "{why}");
+        assert!(limits(f64::NAN, 0.25).checked().is_err());
+    }
 
     #[test]
     fn test_extract_course_level_four_digit() {
