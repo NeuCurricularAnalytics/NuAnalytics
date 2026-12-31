@@ -237,7 +237,7 @@ fn identity(d: &LoadedDegree, elective_min_options: usize) -> serde_json::Value 
         "institution": degree.and_then(|g| g.institution.clone()),
         "total_credits": degree.and_then(|g| g.total_credits),
         "course_count": parsed.as_ref().map(|p| p.courses.len()),
-        "document_metrics": parsed.as_ref().map(|p| DocumentMetrics::of(p, elective_min_options)),
+        "document_metrics": parsed.as_ref().map(|p| DocumentMetrics::figures_of(p, elective_min_options)),
     })
 }
 
@@ -442,8 +442,12 @@ courses:
         let (program, _) = parse_degree_auto(yaml).expect("the sample parses");
         let run = |_: &str| Ok(serde_json::json!({}));
         for elective_min_options in [DEFAULT_ELECTIVE_MIN_OPTIONS, 2] {
-            let expected =
-                serde_json::to_value(DocumentMetrics::of(&program, elective_min_options)).unwrap();
+            // The figures alone: what is said of each requirement would fill a comparison.
+            let figures = DocumentMetrics::figures_of(&program, elective_min_options);
+            let expected = serde_json::to_value(figures).unwrap();
+            assert!(expected.get("effective_choice_bits").is_some());
+            assert!(expected.get("usable_options").is_none());
+            assert!(expected.get("nominal_choice_by_requirement").is_none());
             for mode in [CompareMetrics::None, CompareMetrics::Stored] {
                 let out: serde_json::Value = serde_json::from_str(&compare_json(
                     vec![loaded(yaml, Some("prog:1"))],

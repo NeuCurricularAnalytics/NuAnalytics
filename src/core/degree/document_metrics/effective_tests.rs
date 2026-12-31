@@ -4,7 +4,9 @@ use std::collections::BTreeSet;
 
 use fastrand::Rng;
 
-use super::{ChoiceMethod, DocumentMetrics, Works, DEFAULT_ELECTIVE_MIN_OPTIONS};
+use super::{
+    ChoiceByRequirement, ChoiceMethod, DocumentMetrics, Works, DEFAULT_ELECTIVE_MIN_OPTIONS,
+};
 use crate::core::degree::parse_degree_auto;
 use crate::test_util::assert_empty;
 
@@ -28,6 +30,11 @@ fn read(text: &str) -> DocumentMetrics {
     DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS)
 }
 
+/// What is said of each requirement.
+fn by_requirement(metrics: &DocumentMetrics) -> &ChoiceByRequirement {
+    metrics.by_requirement.as_ref().expect("asked for")
+}
+
 /// A pool of the major.
 fn pool(id: &str, count: usize, courses: &str) -> String {
     format!("  {id}: {{ type: select, category: major, count: {count}, from: {{ courses: [{courses}] }} }}\n")
@@ -35,7 +42,7 @@ fn pool(id: &str, count: usize, courses: &str) -> String {
 
 /// Each requirement's options that work with every, some and no other choice.
 fn usable(metrics: &DocumentMetrics) -> Vec<(&str, usize, usize, usize)> {
-    let rows = metrics.usable_options.iter();
+    let rows = by_requirement(metrics).usable_options.iter();
     rows.map(|row| (row.id.as_str(), row.every, row.some, row.no))
         .collect()
 }
@@ -77,7 +84,7 @@ fn choices_that_depend_on_each_other_are_34_ways_of_60() {
     assert!((share - 34.0 / 60.0).abs() < 1e-12, "{share}");
     assert_empty(&m.needs_set_aside);
     assert_eq!(usable(&m), [("a", 3, 0, 0), ("b", 2, 2, 0), ("c", 4, 1, 0)]);
-    let limited = &m.usable_options[2].limited[0];
+    let limited = &by_requirement(&m).usable_options[2].limited[0];
     assert_eq!(
         (limited.option.as_str(), limited.works),
         ("C5", Works::Some)
@@ -104,7 +111,7 @@ fn a_pick_can_meet_the_need_of_another_from_the_same_pool() {
         (Some(6.0), Some(2.0))
     );
     assert_eq!(usable(&m), [("d", 2, 1, 1)]);
-    let limited: Vec<_> = m.usable_options[0]
+    let limited: Vec<_> = by_requirement(&m).usable_options[0]
         .limited
         .iter()
         .map(|l| (l.option.as_str(), l.outside_degree))
@@ -114,7 +121,7 @@ fn a_pick_can_meet_the_need_of_another_from_the_same_pool() {
     // With one pick, D2 competes with what it needs, which is in the degree.
     let one = metrics(&pool("d", 1, "D1, D2, D3, D4"), &courses);
     assert_eq!(one.effective_choice_ways, Some(2.0));
-    let d2 = &one.usable_options[0].limited[0];
+    let d2 = &by_requirement(&one).usable_options[0].limited[0];
     assert_eq!(
         (d2.option.as_str(), d2.works, d2.outside_degree),
         ("D2", Works::No, false)
@@ -212,7 +219,10 @@ courses:
     ] {
         let m = read(&text(field));
         assert_eq!(m.effective_choice_ways, Some(1.0), "{field}");
-        assert!(m.usable_options[0].limited[0].outside_degree, "{field}");
+        assert!(
+            by_requirement(&m).usable_options[0].limited[0].outside_degree,
+            "{field}"
+        );
     }
     assert_eq!(
         read(&text("prerequisites: A2")).effective_choice_ways,
@@ -300,7 +310,7 @@ fn a_major_without_a_choice_has_one_way_and_a_degree_without_a_major_none() {
         (Some(1.0), Some(0.0))
     );
     assert_eq!(fixed.usable_choice_share, Some(1.0));
-    assert_empty(&fixed.usable_options);
+    assert_empty(&by_requirement(&fixed).usable_options);
     let none = metrics(
         "  r: { type: all, category: gen_ed, courses: [R1] }\n",
         &[("R1", "")],
@@ -333,7 +343,7 @@ fn an_option_that_works_only_with_some_choices_says_what_it_needs() {
         &courses,
     );
     assert_eq!(usable(&m)[1], ("p", 1, 3, 1));
-    let said: Vec<_> = m.usable_options[1]
+    let said: Vec<_> = by_requirement(&m).usable_options[1]
         .limited
         .iter()
         .map(|l| {

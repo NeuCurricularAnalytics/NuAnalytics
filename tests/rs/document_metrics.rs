@@ -4,7 +4,7 @@
 //! read back from this one.
 
 use nu_analytics::core::degree::document_metrics::{
-    ways_in_words, DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS,
+    ways_in_words, ChoiceByRequirement, DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS,
 };
 use nu_analytics::core::degree::parse_degree_json;
 
@@ -17,6 +17,11 @@ fn metrics_of(name: &str) -> DocumentMetrics {
         .unwrap_or_else(|| panic!("no fixture {name}"));
     let program = parse_degree_json(body).unwrap_or_else(|e| panic!("{name}: {e}"));
     DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS)
+}
+
+/// What is said of each requirement.
+fn by_requirement(metrics: &DocumentMetrics) -> &ChoiceByRequirement {
+    metrics.by_requirement.as_ref().expect("asked for")
 }
 
 #[track_caller]
@@ -191,7 +196,7 @@ fn nominal_choice_matches_the_values_worked_out_separately() {
         let counted = metrics.nominal_choice_bits.expect(name);
         assert_close(counted, bits, name);
         assert_eq!(ways_in_words(counted), words, "{name}");
-        let rows = &metrics.nominal_choice_by_requirement;
+        let rows = &by_requirement(&metrics).nominal_choice_by_requirement;
         assert_close(rows.iter().map(|row| row.bits).sum(), bits, name);
         assert!(metrics.short_pools.is_empty(), "{name}");
     }

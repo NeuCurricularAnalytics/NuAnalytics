@@ -2926,7 +2926,6 @@ courses:
             elective_min_options: 5,
             nominal_choice_ways: Some(263_424.0),
             nominal_choice_bits: Some(263_424_f64.log2()),
-            nominal_choice_by_requirement: Vec::new(),
             major_open_credits: 0.0,
             short_pools: Vec::new(),
             effective_choice_ways: Some(32_760.0),
@@ -2935,7 +2934,7 @@ courses:
             effective_choice_error_bits: None,
             usable_choice_share: Some(32_760.0 / 263_424.0),
             needs_set_aside: Vec::new(),
-            usable_options: Vec::new(),
+            by_requirement: None,
         }
     }
 

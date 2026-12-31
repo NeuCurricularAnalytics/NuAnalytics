@@ -115,9 +115,16 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `elective_min_options` | the fewest options that made a pool, 5 unless you change it |
 | `nominal_choice_ways` | the number of ways to fill the major, 1 when it leaves nothing to choose ([how it is counted](#how-many-ways-to-fill-the-major)). Null when no requirement is tagged for the major, or the number is too large to write |
 | `nominal_choice_bits` | the same on a base-2 logarithm: each bit doubles the ways |
-| `nominal_choice_by_requirement` | the major's requirements that leave a choice, the widest first, each with its `id`, `name`, `ways` and `bits` |
+| `nominal_choice_by_requirement` | the major's requirements that leave a choice, the widest first, each with its `id`, `name`, `ways` and `bits`. Not in `compare_degrees` |
 | `major_open_credits` | credits of the major any course can fill. Their choice cannot be counted, so the ways leave it out |
 | `short_pools` | ids of the major's requirements whose list has fewer options than it asks for: the document leaves options out, or one course is taken more than once, such as a seminar taken six times |
+| `effective_choice_ways` | the ways to fill the major in which every course has its prerequisites, so that no course has to be added ([how it is counted](#how-many-of-them-need-no-extra-course)). Null when they could not be counted |
+| `effective_choice_bits` | the same on a base-2 logarithm |
+| `effective_choice_method` | `exact`, or `sampled` for a major too large to count |
+| `effective_choice_error_bits` | the 95% margin of a sampled value, in bits. Left out of an exact one |
+| `usable_choice_share` | `effective_choice_ways` over `nominal_choice_ways` |
+| `needs_set_aside` | what every student needs and no choice gives them, [below](#how-many-of-them-need-no-extra-course) |
+| `usable_options` | for each requirement of the major that leaves a choice, which of its options can be used, [below](#which-options-can-be-used). Not in `compare_degrees` |
 
 An either/or is a choice, but one that rarely lets a student shape the degree, so it is
 counted apart from the electives. `--elective-min-options` moves the line between them.
@@ -133,7 +140,9 @@ Which one to look at:
   requirements.
 - **How many different majors can a student make of it?** `nominal_choice_ways` for one
   degree, and `nominal_choice_bits` to compare several. The shares say how many credits are
-  chosen, this how much there is to choose from.
+  chosen, this how much there is to choose from. `effective_choice_ways` is what is left when
+  the prerequisites have to fit in the major too.
+- **Which electives look available and are not?** `usable_options`.
 - **How do two degrees differ at a glance?** `credit_composition`.
 
 Compare schools by the shares and not the credits, since a quarter credit is smaller than a
@@ -184,13 +193,66 @@ The number is an estimate, and can be off in both directions:
 
 - Too high: a course in two lists counts in both, `constraints` such as a minimum of
   upper-division credits are not applied, and nothing checks that a chosen course's
-  prerequisites are in the plan.
+  prerequisites are in the plan, which is what `effective_choice_ways` does.
 - Too low: credits in `major_open_credits` are left out, a list in `short_pools` counts as one
   way, and a `select` by credits takes one number of courses even where its options differ in
   size.
 
 It is not the number of plans `analyze` reports. Those vary the free electives too, keep the
 supporting requirements fixed, and look at a limited number of selections from one list.
+
+#### How many of them need no extra course
+
+A list of electives often names courses whose prerequisites the program does not include, or
+that only some of the earlier choices lead to. Say a student picks one course from each of A
+(3 courses), B (4) and C (5), and one course in B needs A1, another needs A2, and one in C
+needs A3. Of the 60 ways, 34 have every prerequisite in them: 12 with A1, 12 with A2 and 10
+with A3. The other 26 cost an extra course. So `nominal_choice_ways` is 60,
+`effective_choice_ways` 34 and `usable_choice_share` 0.57.
+
+A way to fill the major is counted when each course in it, and each course every student
+takes, has its prerequisites and corequisites among:
+
+- the courses of that way, another pick from the same list included;
+- the courses every student takes: those of the `all` requirements, and of a general-education
+  list with nothing to choose;
+- the options of the other requirements, such as general education, as many as a student can
+  take together. Free electives are not used, since that would spend a free choice.
+
+A course that is interchangeable with a prerequisite (`{MATH156, MATH160}` anywhere in the
+requirements) meets it. A prerequisite that no requirement offers is outside the degree,
+whether the document defines the course or not.
+
+**What every student pays for is set aside.** If a required course needs one from outside the
+degree, or every option of a requirement does, every student takes an extra course whatever
+they choose. That need is left out of the count and listed in `needs_set_aside`, with the
+course or the requirement it belongs to (`of`), what it `needs`, and `outside_degree`. When
+that is false the degree does offer what is needed, but never together with the rest: a
+required course whose two corequisites are the two options of one pick, for example. This is
+worth a look, since it is often a mistake in the document.
+
+The count is exact for nearly every degree. For the largest majors it is `sampled`, from random
+ways with a fixed seed, so a degree always gives the same value. Its margin is in
+`effective_choice_error_bits`: 0.1 bits is 7% of the ways. A few majors are too large for that
+as well, and are null.
+
+#### Which options can be used
+
+For each requirement that leaves a choice, `usable_options` counts the options by how they
+work with what else a student can choose:
+
+| Field | Options |
+|---|---|
+| `every` | whose needs are met whatever else is chosen |
+| `some` | that need the right choices elsewhere |
+| `no` | that no way to fill the major without an extra course has |
+
+`limited` lists each option of the last two with what it `needs` that not every student takes,
+such as `MATH256 | MATH261` (either will do; `&` is both). An option that works with `no` other
+choice either needs a course from outside the degree (`outside_degree`), or competes with what
+it needs: a pick of one course from a list cannot be CS456 if CS456 needs CS356 from the same
+list. For a `one_of`, the options are its paths, and `needs` is left out for a path that has
+choices of its own.
 
 #### How credits are counted
 
@@ -339,6 +401,8 @@ Degree Requirements:
     As stated, since fills_to_total is not set: free_electives
   Composition: 41.2% major required, 25.4% major elective, 22.5% other elective, 2.5% other required, 8.3% not modeled
   Choice in the major: about 640 billion ways, 39.2 bits, not counting 13.5 open credits
+    Without an extra course: about 22 billion ways, 34.3 bits, 3.4% of them
+    Not met by any choice, and not counted: math_calculus needs MATH124 & MATH126 | MATH127; MATH120 | MATH124; MATH126, from outside the degree
 ```
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle

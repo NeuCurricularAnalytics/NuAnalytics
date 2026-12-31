@@ -58,6 +58,19 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
     out. A requirement in `short_pools` lists fewer courses than it asks for and counts as one
     way. Look at it before you say why: options may be missing, or one course is taken
     several times.
+  - *How much of that can a student use?* `effective_choice_ways` and
+    `effective_choice_bits`: the ways in which every prerequisite is already in the major.
+    `usable_choice_share` is their part of the ways on paper, "9.5% of them". Say "about" and
+    give `effective_choice_error_bits` when `effective_choice_method` is `sampled`. Null means
+    the major is too large to count, not that nothing works.
+  - *Which electives look available and are not?* `usable_options`: for each requirement how
+    many options work with `every`, `some` or `no` other choices, and in `limited` what each of
+    the last two `needs`. With `outside_degree` that is a course the program does not offer.
+    Without it, an option that works with `no` other choice competes with what it needs for the
+    same pick.
+  - *What does every student pay for?* `needs_set_aside`: requisites that no choice meets, such
+    as a required course that needs one from outside the program. The counts are without them.
+    Where `outside_degree` is false, look at the document first: it is often a mistake there.
   - *How do two degrees differ?* `credit_composition`: `major_required`, `major_elective`,
     `other_elective`, `other_required` and `not_modeled`, which add up to 1. More than a
     credit or two of `not_modeled` means the document leaves something out, often some of the

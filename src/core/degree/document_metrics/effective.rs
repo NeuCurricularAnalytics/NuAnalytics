@@ -381,13 +381,14 @@ impl Source {
 }
 
 /// Count the ways to fill the major that have every requisite in them, of the ways that
-/// `nominal_bits` stand for.
+/// `nominal_bits` stand for, and with `with_options`, say which options can be used.
 pub(super) fn of(
     reader: &PoolReader<'_>,
     requisites: &Requisites<'_>,
     all: &[Part<'_>],
     is_major: impl Fn(&Requirement) -> bool,
     nominal_bits: Option<f64>,
+    with_options: bool,
 ) -> EffectiveChoice {
     let (parts, others): (Vec<&Part>, Vec<&Part>) = all.iter().partition(|part| is_major(part.req));
     let mut found = EffectiveChoice::default();
@@ -414,8 +415,10 @@ pub(super) fn of(
         found.error_bits = Some(margin);
     }
     found.set_aside = major.set_aside(&kept);
-    major.counter.steps = MOST_STEPS;
-    found.options = major.options(reader, &kept);
+    if with_options {
+        major.counter.steps = MOST_STEPS;
+        found.options = major.options(reader, &kept);
+    }
     found
 }
 

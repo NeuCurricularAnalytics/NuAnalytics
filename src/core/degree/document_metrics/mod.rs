@@ -107,9 +107,6 @@ pub struct DocumentMetrics {
     pub nominal_choice_ways: Option<f64>,
     /// The base-2 logarithm of that, which compares better: each bit doubles the ways.
     pub nominal_choice_bits: Option<f64>,
-    /// The requirements of the major that leave a choice, the widest first. Their bits add up
-    /// to `nominal_choice_bits`.
-    pub nominal_choice_by_requirement: Vec<RequirementChoice>,
     /// Credits of the major any course can fill. Their choice cannot be counted, so it is not
     /// in `nominal_choice_ways`.
     pub major_open_credits: f64,
@@ -133,7 +130,19 @@ pub struct DocumentMetrics {
     /// Needs that no way to fill the major meets. The count is without them, as every student
     /// pays for them.
     pub needs_set_aside: Vec<SetAside>,
-    /// For each requirement that leaves a choice, which of its options can be used.
+    /// The choice of each requirement, for a look at one degree. `None` in
+    /// [`Self::figures_of`].
+    #[serde(flatten)]
+    pub by_requirement: Option<ChoiceByRequirement>,
+}
+
+/// Where the choice of a major is, requirement by requirement.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ChoiceByRequirement {
+    /// The requirements of the major that leave a choice, the widest first. Their bits add up
+    /// to `nominal_choice_bits`.
+    pub nominal_choice_by_requirement: Vec<RequirementChoice>,
+    /// For each of them, which options can be used.
     pub usable_options: Vec<UsableOptions>,
 }
 
@@ -173,6 +182,17 @@ impl DocumentMetrics {
     /// is not elective; [`DEFAULT_ELECTIVE_MIN_OPTIONS`] is the usual value.
     #[must_use]
     pub fn of(program: &DegreeProgram, elective_min_options: usize) -> Self {
+        Self::read(program, elective_min_options, true)
+    }
+
+    /// [`Self::of`] without what is said of each requirement, which is long, to compare
+    /// degrees by.
+    #[must_use]
+    pub fn figures_of(program: &DegreeProgram, elective_min_options: usize) -> Self {
+        Self::read(program, elective_min_options, false)
+    }
+
+    fn read(program: &DegreeProgram, elective_min_options: usize, by_requirement: bool) -> Self {
         let stated_credits = program.degree.total_credits;
         let reader = PoolReader::new(&program.courses, &program.requirements);
         let parts = credits::laid_out(
@@ -211,7 +231,8 @@ impl DocumentMetrics {
             Requisites::new(courses, requirements, &reader, &parts, is_major)
         });
         let effective = requisites.map_or_default(|requisites| {
-            effective::of(&reader, &requisites, &parts, is_major, bits)
+            let requisites = &requisites;
+            effective::of(&reader, requisites, &parts, is_major, bits, by_requirement)
         });
         let effective_bits = effective.bits.map(|(bits, _)| bits);
         Self {
@@ -236,7 +257,6 @@ impl DocumentMetrics {
             elective_min_options,
             nominal_choice_ways: bits.and_then(choice::count_of),
             nominal_choice_bits: bits,
-            nominal_choice_by_requirement: choice::by_requirement(&choices),
             major_open_credits: shown_major.open,
             short_pools: choices
                 .iter()
@@ -251,7 +271,10 @@ impl DocumentMetrics {
                 .zip(bits)
                 .map(|(effective, nominal)| (effective - nominal).exp2()),
             needs_set_aside: effective.set_aside,
-            usable_options: effective.options,
+            by_requirement: by_requirement.then(|| ChoiceByRequirement {
+                nominal_choice_by_requirement: choice::by_requirement(&choices),
+                usable_options: effective.options,
+            }),
         }
     }
 

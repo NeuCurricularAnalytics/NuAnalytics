@@ -1,6 +1,6 @@
 //! Each rule for a requirement's credits, on degrees small enough to work out by hand.
 
-use super::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
+use super::{ChoiceByRequirement, DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::parse_degree_auto;
 use crate::test_util::assert_empty;
 
@@ -25,6 +25,11 @@ fn metrics_with(total: &str, requirements: &str, elective_min: usize) -> Documen
     );
     let (program, _) = parse_degree_auto(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     DocumentMetrics::of(&program, elective_min)
+}
+
+/// What is said of each requirement.
+fn by_requirement(metrics: &DocumentMetrics) -> &ChoiceByRequirement {
+    metrics.by_requirement.as_ref().expect("asked for")
 }
 
 /// `X{from}` to `X{to}`, as a YAML list.
@@ -1065,8 +1070,9 @@ fn two_requirements_multiply_to_90_ways() {
     assert_eq!(ways, 90.0);
     assert!((bits - 6.491_853).abs() < 1e-6, "{bits}");
     assert_empty(&short);
-    let rows = metrics(TOTAL_120, &text).nominal_choice_by_requirement;
-    let rows: Vec<_> = rows
+    let m = metrics(TOTAL_120, &text);
+    let rows: Vec<_> = by_requirement(&m)
+        .nominal_choice_by_requirement
         .iter()
         .map(|row| (row.id.as_str(), row.name.as_deref(), row.ways))
         .collect();
@@ -1269,7 +1275,7 @@ fn only_the_major_is_counted_and_its_open_credits_are_given_apart() {
         (none.nominal_choice_ways, none.nominal_choice_bits),
         (None, None)
     );
-    assert_empty(&none.nominal_choice_by_requirement);
+    assert_empty(&by_requirement(&none).nominal_choice_by_requirement);
     let fixed = metrics(
         TOTAL_120,
         "  r: { type: all, category: major, courses: [X1] }\n",
@@ -1280,7 +1286,7 @@ fn only_the_major_is_counted_and_its_open_credits_are_given_apart() {
         (Some(1.0), 0),
         "0 and not -0"
     );
-    assert_empty(&fixed.nominal_choice_by_requirement);
+    assert_empty(&by_requirement(&fixed).nominal_choice_by_requirement);
 }
 
 #[test]
@@ -1298,7 +1304,7 @@ fn a_number_of_ways_too_large_to_write_still_has_its_bits() {
         "{bits}"
     );
     assert_eq!(
-        m.nominal_choice_by_requirement[0].ways,
+        by_requirement(&m).nominal_choice_by_requirement[0].ways,
         Some(137_846_528_820.0)
     );
 }
@@ -1360,11 +1366,8 @@ fn more_groups_than_can_be_counted_give_no_number() {
         ),
     );
     assert_eq!((m.nominal_choice_ways, m.nominal_choice_bits), (None, None));
-    let rows: Vec<&str> = m
-        .nominal_choice_by_requirement
-        .iter()
-        .map(|r| r.id.as_str())
-        .collect();
+    let rows = by_requirement(&m).nominal_choice_by_requirement.iter();
+    let rows: Vec<&str> = rows.map(|row| row.id.as_str()).collect();
     assert_eq!(rows, ["s"]);
     assert_empty(&m.short_pools);
 }
