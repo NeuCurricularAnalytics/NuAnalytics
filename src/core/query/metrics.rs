@@ -217,20 +217,39 @@ pub async fn run_summaries(
     let value = client
         .select(tables::ANALYSIS_RUNS, SUMMARY_COLS, &filters, Some(200))
         .await?;
+    Ok(newest_of_each_variant(&value).map(in_brief).collect())
+}
+
+/// The variants of `program_key` that have a run, the one analyzed last first.
+///
+/// # Errors
+/// When the backend fails.
+pub async fn run_variants(
+    client: &DbClient,
+    program_key: &str,
+) -> Result<Vec<String>, crate::core::database::DatabaseError> {
+    let filters = QueryFilters::new()
+        .eq("program_key", Some(program_key))
+        .order_desc("created_at");
+    let value = client
+        .select(tables::ANALYSIS_RUNS, "variant", &filters, Some(200))
+        .await?;
+    let variants = newest_of_each_variant(&value).filter_map(|run| {
+        let variant = run.get("variant")?.as_str()?;
+        Some(variant.to_string())
+    });
+    Ok(variants.collect())
+}
+
+/// The first of `rows` for each variant, which is its newest run where the rows come newest
+/// first.
+fn newest_of_each_variant(rows: &serde_json::Value) -> impl Iterator<Item = serde_json::Value> {
     let mut seen = std::collections::HashSet::new();
-    Ok(value
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|r| {
-            let variant = r
-                .get("variant")
-                .and_then(serde_json::Value::as_str)
-                .unwrap_or("");
-            seen.insert(variant.to_string())
-        })
-        .cloned()
-        .collect())
+    let newest = rows.as_array().into_iter().flatten().filter(|run| {
+        let variant = run.get("variant").and_then(serde_json::Value::as_str);
+        seen.insert(variant.unwrap_or_default().to_string())
+    });
+    newest.cloned().collect::<Vec<_>>().into_iter()
 }
 
 /// The newest `variant` run for `program_key`, in brief, or `None` when it has none.
@@ -253,21 +272,19 @@ pub async fn latest_run_summary(
     Ok(newest.cloned().map(in_brief))
 }
 
-/// A run in brief: identity, provenance, headline means and, from `degree_metrics`, how much
-/// each varies.
+/// A run in brief: identity, provenance, headline means and, of `degree_metrics`, only what
+/// says how much each varies.
 const SUMMARY_COLS: &str = "run_key,variant,created_at,analyzer_version,variations_run,\
-complexity_mean,delay_mean,credits_mean,degree_metrics";
+complexity_mean,delay_mean,credits_mean,complexity:degree_metrics->complexity,\
+delay:degree_metrics->delay,credits:degree_metrics->credits";
 
-/// A row of [`SUMMARY_COLS`] with the coefficients of variation in place of the full metrics.
+/// A row of [`SUMMARY_COLS`] with the coefficients of variation in place of the metrics.
 fn in_brief(mut row: serde_json::Value) -> serde_json::Value {
     let plans = row["variations_run"].as_u64().unwrap_or(0);
     if let Some(row) = row.as_object_mut() {
-        let metrics = row.remove("degree_metrics").unwrap_or_default();
         for metric in VARIED_METRICS {
-            row.insert(
-                format!("{metric}_cv"),
-                stored_cv(&metrics[metric], plans).into(),
-            );
+            let stats = row.remove(metric).unwrap_or_default();
+            row.insert(format!("{metric}_cv"), stored_cv(&stats, plans).into());
         }
     }
     row
@@ -403,7 +420,8 @@ mod tests {
 
         let row = |plans: serde_json::Value, metrics: &serde_json::Value| {
             in_brief(serde_json::json!({"run_key": "r", "complexity_mean": 200.0,
-                "variations_run": plans, "degree_metrics": metrics}))
+                "variations_run": plans, "complexity": metrics["complexity"],
+                "delay": metrics["delay"], "credits": metrics["credits"]}))
         };
         let brief = row(50.into(), &metrics);
         assert_eq!(
@@ -412,11 +430,39 @@ mod tests {
         );
         assert!(brief["credits_cv"].is_null());
         assert_eq!(brief["complexity_mean"], 200.0);
-        assert!(brief.get("degree_metrics").is_none(), "{brief}");
+        assert!(brief.get("complexity").is_none(), "{brief}");
         // One plan cannot vary, and neither can a run that says nothing of itself.
         assert!(row(1.into(), &metrics)["complexity_cv"].is_null());
         let empty = row(serde_json::Value::Null, &serde_json::Value::Null);
         assert!(empty["complexity_cv"].is_null());
+    }
+
+    /// Everything a run stores about a degree is a hundred times what a list of runs needs.
+    #[test]
+    fn a_run_in_brief_asks_for_no_more_than_it_gives() {
+        for column in SUMMARY_COLS.split(',') {
+            let whole = column == "degree_metrics" || column.ends_with(":degree_metrics");
+            assert!(!whole, "{column}");
+        }
+        for metric in VARIED_METRICS {
+            let column = format!("{metric}:degree_metrics->{metric}");
+            assert!(SUMMARY_COLS.split(',').any(|c| c == column), "{column}");
+        }
+    }
+
+    #[test]
+    fn the_newest_run_of_each_variant_is_the_first_one_that_comes() {
+        let run =
+            |key: &str, variant: &str| serde_json::json!({"run_key": key, "variant": variant});
+        let rows = serde_json::json!([
+            run("c", "full"),
+            run("b", "trimmed"),
+            run("a", "full"),
+            run("z", "trimmed")
+        ]);
+        let keys = newest_of_each_variant(&rows).map(|run| run["run_key"].clone());
+        assert_eq!(keys.collect::<Vec<_>>(), ["c", "b"]);
+        assert_eq!(newest_of_each_variant(&serde_json::Value::Null).count(), 0);
     }
 
     fn run(variant: &str, created: &str, complexity: f64) -> RunRow {

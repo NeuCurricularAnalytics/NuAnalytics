@@ -3346,13 +3346,9 @@ async fn report_candidates(
 
 /// Variants that actually have a stored run for `program_key`, newest first.
 async fn stored_variants(client: &Arc<DbClient>, program_key: &str) -> Result<Vec<String>, String> {
-    let runs = nu_analytics::core::query::metrics::run_summaries(client, program_key)
+    nu_analytics::core::query::metrics::run_variants(client, program_key)
         .await
-        .map_err(|e| format!("reading the analysis runs of {program_key}: {e}"))?;
-    Ok(runs
-        .iter()
-        .filter_map(|run| run.get("variant")?.as_str().map(str::to_string))
-        .collect())
+        .map_err(|e| format!("reading the analysis runs of {program_key}: {e}"))
 }
 
 /// Resolve `-o` to the file to write.

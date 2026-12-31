@@ -3021,6 +3021,28 @@ courses:
     }
 
     #[test]
+    fn test_statistics_line_says_how_much_a_metric_varies() {
+        let stats = nu_analytics::core::statistics::aggregator::MetricStats {
+            min: 100.0,
+            max: 120.0,
+            mean: 110.0,
+            std_dev: 8.165,
+            median: 110.0,
+            q1: 105.0,
+            q3: 115.0,
+        };
+        assert_eq!(
+            statistics_line("Complexity", &stats, 3),
+            "  Complexity: median 110.0, range 100.0-120.0, coefficient of variation 7.4%"
+        );
+        // One plan cannot vary.
+        assert_eq!(
+            statistics_line("Complexity", &stats, 1),
+            "  Complexity: median 110.0, range 100.0-120.0"
+        );
+    }
+
+    #[test]
     fn test_document_summary_gives_the_classes_and_the_shares() {
         use nu_analytics::core::degree::document_metrics::DocumentMetrics;
         let document = document_metrics();

@@ -52,10 +52,12 @@ project uses semantic versioning.
   that need a course no choice gives them. The lists by requirement are in `analyze_degree` and
   the report JSON, and not in `compare_degrees`.
 - **Coefficient of variation** of complexity, delay and credits over a degree's plans: how
-  much a student's choices change each. As `cv` in `analyze_degree`, `compare_degrees`, `db
-  query metrics` and the report JSON, and in what `degree analyze` prints. It is worked out
-  from the mean and the standard deviation when a run is read, so stored runs have it too.
-  Null for fewer than two plans.
+  much a student's choices change each. As `cv` in `analyze_degree`, `get_stored_analysis`,
+  `db query metrics`, the report JSON and the school report, as `complexity_cv`, `delay_cv` and
+  `credits_cv` for stored runs in `compare_degrees` and `get_degree`, and in what `degree
+  analyze` prints. It is
+  worked out from the mean and the standard deviation when a run is read, so stored runs have
+  it too. Null for fewer than two plans.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

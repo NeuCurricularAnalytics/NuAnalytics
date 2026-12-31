@@ -450,7 +450,9 @@ complex leave it near 0%, which is what
 [nominal choice](#how-many-ways-to-fill-the-major) is for. Choices among `supporting` courses,
 such as two calculus sequences, do not count, since
 [plans do not vary them](#which-plans). It is left out for a single plan. The report JSON has
-it as `cv`, a part of 1, under `complexity`, `delay` and `credits`.
+it as `cv`, a part of 1, under `complexity`, `delay` and `credits`, and so has the school
+report of `--school`. Compare only degrees analyzed with the same `--sampling-strategy`: the
+first 1,000 plans of a large degree (`sequential`) are more alike than 1,000 drawn from all.
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle
 it had to break, plan generation, the selected plans and a check of the shortest plan:
