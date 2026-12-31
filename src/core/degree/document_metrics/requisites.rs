@@ -5,7 +5,7 @@
 //! student takes anyway is met. Of the rest, a need that no requirement offers a course for
 //! can only be met from outside the degree.
 
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::{BitAnd, BitOr};
 
 use super::credits::Part;
@@ -43,14 +43,19 @@ impl Needs {
         Self(std::array::from_fn(|i| self.0[i] & !others.0[i]))
     }
 
+    const fn has(self, need: usize) -> bool {
+        self.0[need / 64] >> (need % 64) & 1 == 1
+    }
+
     /// Each of the needs on its own.
     pub(super) fn each(self) -> impl Iterator<Item = Self> {
-        let is_in = move |need: &usize| self.0[need / 64] >> (need % 64) & 1 == 1;
-        (0..MOST_NEEDS).filter(is_in).map(|need| {
-            let mut one = Self::default();
-            one.add(need);
-            one
-        })
+        (0..MOST_NEEDS)
+            .filter(move |&need| self.has(need))
+            .map(|need| {
+                let mut one = Self::default();
+                one.add(need);
+                one
+            })
     }
 
     pub(super) fn are_none(self) -> bool {
@@ -101,6 +106,10 @@ pub(super) struct Requisites<'a> {
     meets: HashMap<String, Needs>,
     /// The courses every student takes that a choice has to meet a need of, in name order.
     needs_of_everyone: Vec<(String, Needs)>,
+    /// The courses that meet each need, by its number.
+    numbered: Vec<BTreeSet<String>>,
+    /// The needs that only courses meet which need something from outside the degree.
+    blocked: Needs,
 }
 
 impl<'a> Requisites<'a> {
@@ -121,6 +130,8 @@ impl<'a> Requisites<'a> {
             needs: HashMap::new(),
             meets: HashMap::new(),
             needs_of_everyone: Vec::new(),
+            numbered: Vec::new(),
+            blocked: Needs::NONE,
         };
         for part in parts {
             offered(reader, part.req, &mut read.offered);
@@ -129,6 +140,7 @@ impl<'a> Requisites<'a> {
             }
         }
         read.number_needs()?;
+        read.blocked = read.blocked_needs();
         Some(read)
     }
 
@@ -161,10 +173,12 @@ impl<'a> Requisites<'a> {
                 self.needs_of_everyone.push((course.clone(), needs.open));
             }
         }
+        self.numbered = vec![BTreeSet::new(); numbers.len()];
         for (need, number) in numbers {
-            for course in need {
-                self.meets.entry(course).or_default().add(number);
+            for course in &need {
+                self.meets.entry(course.clone()).or_default().add(number);
             }
+            self.numbered[number] = need;
         }
         Some(())
     }
@@ -325,6 +339,64 @@ impl<'a> Requisites<'a> {
                     left.retain(|part| self.can_be_met(part));
                 }
                 (!left.is_empty()).then(|| joined(left, PrereqExpr::Any))
+            }
+        }
+    }
+
+    /// Whether some need of `courses`, taken together, can only be met from outside the
+    /// degree: one of their own, or one of a course they cannot do without.
+    fn are_blocked(&self, courses: &[&str]) -> bool {
+        let met = courses
+            .iter()
+            .fold(Needs::NONE, |met, course| met | self.meets(course));
+        courses.iter().any(|course| {
+            let needs = self.needs(course);
+            needs.outside || !(needs.open & self.blocked).without(met).are_none()
+        })
+    }
+
+    /// What `taken`, of which a student takes one, needs from outside the degree, itself or by
+    /// way of a course it needs. Nothing when one of them can do without.
+    pub(super) fn outside(&self, taken: &[Vec<&str>]) -> Vec<String> {
+        let mut found: Vec<String> = Vec::new();
+        if taken.is_empty() || !taken.iter().all(|courses| self.are_blocked(courses)) {
+            return found;
+        }
+        let mut seen: HashSet<&str> = taken.iter().flatten().copied().collect();
+        let mut waiting: VecDeque<&str> = taken.iter().flatten().copied().collect();
+        while let Some(course) = waiting.pop_front() {
+            for need in self.what_is_needed(&[course]) {
+                let text = need.to_expression_string();
+                if !self.can_be_met(&need) && !found.contains(&text) {
+                    found.push(text);
+                }
+            }
+            for (number, need) in self.numbered.iter().enumerate() {
+                let is_blocked = (self.needs(course).open & self.blocked).has(number);
+                if is_blocked {
+                    waiting.extend(need.iter().map(String::as_str).filter(|c| seen.insert(c)));
+                }
+            }
+        }
+        found
+    }
+
+    /// The needs that every course that meets them has a blocked need of its own.
+    fn blocked_needs(&self) -> Needs {
+        let mut blocked = Needs::NONE;
+        loop {
+            let before = blocked;
+            for (number, need) in self.numbered.iter().enumerate() {
+                let is_blocked = |course: &String| {
+                    let needs = self.needs(course);
+                    needs.outside || !(needs.open & blocked).are_none()
+                };
+                if !blocked.has(number) && need.iter().all(is_blocked) {
+                    blocked.add(number);
+                }
+            }
+            if blocked == before {
+                return blocked;
             }
         }
     }

@@ -77,6 +77,22 @@ pub(super) struct Major<'a> {
 }
 
 impl<'a> Major<'a> {
+    pub(super) fn new(
+        reader: &PoolReader<'_>,
+        requisites: &'a Requisites<'a>,
+        all: &'a [Part<'a>],
+        is_major: impl Fn(&Requirement) -> bool,
+    ) -> Self {
+        let (parts, others) = all.iter().partition(|part| is_major(part.req));
+        Self {
+            counter: Counter::new(reader, requisites, all),
+            parts,
+            others,
+            ways: HashMap::new(),
+            by_others: HashMap::new(),
+        }
+    }
+
     /// The ways to fill requirement `place`, worked out the first time.
     pub(super) fn ways(&mut self, place: usize, keep: Keep, look: Look) -> Result<&Ways, TooMany> {
         let part = self.parts[place];
@@ -230,7 +246,7 @@ impl<'a> Major<'a> {
     /// The needs to count, which are all of them where some path is complete. Else needs are
     /// set aside, as few as possible: those of each course every student takes and of each
     /// requirement are counted again in turn, as far as that leaves a complete path.
-    fn what_to_keep(&mut self) -> Result<Kept<'a>, TooMany> {
+    pub(super) fn what_to_keep(&mut self) -> Result<Kept<'a>, TooMany> {
         // Where every way to fill a requirement needs something from outside the degree, or
         // that nothing else can meet, there is no path with all its needs.
         let mut most = Kept {
@@ -277,7 +293,7 @@ impl<'a> Major<'a> {
     /// Estimate the complete paths from random ones: their base-2 logarithm and its 95%
     /// margin. Each requirement is filled in one of the ways that something in the degree can
     /// complete, so that enough of them are.
-    fn estimate(&mut self, kept: &Kept<'_>) -> Result<Option<(f64, f64)>, TooMany> {
+    pub(super) fn estimate(&mut self, kept: &Kept<'_>) -> Result<Option<(f64, f64)>, TooMany> {
         let mut bits = 0.0;
         let mut sources = Vec::new();
         for (place, &keep) in kept.requirements.iter().enumerate() {
@@ -390,18 +406,11 @@ pub(super) fn of(
     nominal_bits: Option<f64>,
     with_options: bool,
 ) -> EffectiveChoice {
-    let (parts, others): (Vec<&Part>, Vec<&Part>) = all.iter().partition(|part| is_major(part.req));
     let mut found = EffectiveChoice::default();
-    if parts.is_empty() {
+    let mut major = Major::new(reader, requisites, all, is_major);
+    if major.parts.is_empty() {
         return found;
     }
-    let mut major = Major {
-        counter: Counter::new(reader, requisites, all),
-        parts,
-        others,
-        ways: HashMap::new(),
-        by_others: HashMap::new(),
-    };
     let Ok(kept) = major.what_to_keep() else {
         return found;
     };

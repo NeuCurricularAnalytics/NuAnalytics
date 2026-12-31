@@ -248,10 +248,16 @@ work with what else a student can choose:
 | `no` | that no way to fill the major without an extra course has |
 
 `limited` lists each option of the last two with what it `needs` that not every student takes,
-such as `MATH256 | MATH261` (either will do; `&` is both). An option that works with `no` other
-choice either needs a course from outside the degree (`outside_degree`), or competes with what
-it needs: a pick of one course from a list cannot be CS456 if CS456 needs CS356 from the same
-list. For a `one_of`, the options are its paths, and `needs` is left out for a path that has
+such as `MATH256 | MATH261` (either will do; `&` is both). There are two reasons why an option
+works with `no` other choice:
+
+- It needs a course that no requirement offers, itself or by way of a course it needs. That
+  course is in `outside`: STAT342 needs STAT341, which is in the same list and needs STAT158,
+  which is nowhere in the degree.
+- It has no `outside`, and competes with what it needs: with one pick from a list, CS456 cannot
+  be taken if it needs CS356 from the same list.
+
+For a `one_of`, the options are its paths, and `needs` is left out for a path that has
 choices of its own.
 
 #### How credits are counted

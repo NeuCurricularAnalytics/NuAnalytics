@@ -65,9 +65,9 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
     the major is too large to count, not that nothing works.
   - *Which electives look available and are not?* `usable_options`: for each requirement how
     many options work with `every`, `some` or `no` other choices, and in `limited` what each of
-    the last two `needs`. With `outside_degree` that is a course the program does not offer.
-    Without it, an option that works with `no` other choice competes with what it needs for the
-    same pick.
+    the last two `needs`. `outside` names what the program offers nowhere, needed by the option
+    itself or by a course it needs. Without it, an option that works with `no` other choice
+    competes with what it needs for the same pick.
   - *What does every student pay for?* `needs_set_aside`: requisites that no choice meets, such
     as a required course that needs one from outside the program. The counts are without them.
     Where `outside_degree` is false, look at the document first: it is often a mistake there.

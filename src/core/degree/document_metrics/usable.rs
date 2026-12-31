@@ -56,10 +56,11 @@ pub struct LimitedOption {
     /// path with choices of its own.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<String>,
-    /// Whether some of that is not offered anywhere in the degree. An option that works with
-    /// no other choice and needs nothing from outside competes with what it needs for the
-    /// same pick.
-    pub outside_degree: bool,
+    /// What it cannot do without that is offered nowhere in the degree, itself or by way of a
+    /// course it needs. An option that works with no other choice and has none competes with
+    /// what it needs for the same pick.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<String>,
 }
 
 /// Needs that no way to fill the major meets, so that every student pays for them. They are
@@ -328,15 +329,9 @@ impl Major<'_> {
     fn limited(&self, choice: &Choice<'_>, works: Works) -> LimitedOption {
         let requisites = self.counter.requisites;
         // Of alternatives a student takes one, so what each needs is an alternative too.
-        let each: Vec<Vec<PrereqExpr>> = choice
-            .taken
-            .iter()
-            .map(|courses| requisites.what_is_needed(courses))
-            .collect();
-        let is_outside = |needs: &Vec<PrereqExpr>| !needs.iter().all(|n| requisites.can_be_met(n));
-        let outside_degree = !each.is_empty() && each.iter().all(is_outside);
+        let each = choice.taken.iter();
         let needs: Vec<PrereqExpr> = each
-            .into_iter()
+            .map(|courses| requisites.what_is_needed(courses))
             .filter(|needs| !needs.is_empty())
             .map(|needs| joined(needs, PrereqExpr::All))
             .collect();
@@ -345,7 +340,7 @@ impl Major<'_> {
             works,
             needs: (!needs.is_empty())
                 .then(|| joined(needs, PrereqExpr::Any).to_expression_string()),
-            outside_degree,
+            outside: requisites.outside(&choice.taken),
         }
     }
 }

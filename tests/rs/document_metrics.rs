@@ -4,7 +4,8 @@
 //! read back from this one.
 
 use nu_analytics::core::degree::document_metrics::{
-    ways_in_words, ChoiceByRequirement, DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS,
+    ways_in_words, ChoiceByRequirement, ChoiceMethod, DocumentMetrics, Works,
+    DEFAULT_ELECTIVE_MIN_OPTIONS,
 };
 use nu_analytics::core::degree::parse_degree_json;
 
@@ -202,4 +203,82 @@ fn nominal_choice_matches_the_values_worked_out_separately() {
     }
     let software = metrics_of("software engineering").nominal_choice_ways;
     assert_eq!(software, Some(263_424.0));
+}
+
+/// The ways to fill each major without an extra course.
+const EFFECTIVE_CHOICE: [(&str, f64); 8] = [
+    ("computer science", 831_508_713_720.0),
+    ("artificial intelligence", 6_063_552.0),
+    ("computing for creatives", 19_848_240.0),
+    ("computer science education", 3_445_200.0),
+    ("human-centered computing", 184_514_760.0),
+    ("networks and security", 66_313_080.0),
+    ("software engineering", 32_760.0),
+    ("computing systems", 310_107_364.0),
+];
+
+#[test]
+fn effective_choice_matches_the_values_worked_out_separately() {
+    for (name, ways) in EFFECTIVE_CHOICE {
+        let metrics = metrics_of(name);
+        assert_eq!(metrics.effective_choice_ways, Some(ways), "{name}");
+        assert_eq!(metrics.effective_choice_method, Some(ChoiceMethod::Exact));
+        let share = metrics.usable_choice_share.expect(name);
+        assert_close(share, ways / metrics.nominal_choice_ways.expect(name), name);
+        assert!(metrics.needs_set_aside.is_empty(), "{name}");
+    }
+}
+
+#[test]
+fn the_usable_options_of_the_ai_concentration_match_the_values_worked_out_separately() {
+    // Issues 26 and 43.
+    let metrics = metrics_of("artificial intelligence");
+    let options = &by_requirement(&metrics).usable_options;
+    let of = |name: &str| {
+        let found = options.iter().find(|row| {
+            row.name
+                .as_deref()
+                .is_some_and(|full| full.starts_with(name))
+        });
+        found.unwrap_or_else(|| panic!("no requirement {name}"))
+    };
+    for (name, every, some, no) in [
+        ("CS course numbered 300", 20, 3, 1),
+        ("Technical Electives", 3, 6, 3),
+        ("Additional Computer Science", 9, 1, 0),
+        ("Systems Elective", 2, 1, 0),
+        ("Capstone Courses", 3, 0, 0),
+    ] {
+        let row = of(name);
+        assert_eq!((row.every, row.some, row.no), (every, some, no), "{name}");
+        assert_eq!(row.limited.len(), some + no, "{name}");
+    }
+    let limited = |name: &str, option: &str| {
+        let found = of(name).limited.iter().find(|one| one.option == option);
+        let one = found.unwrap_or_else(|| panic!("{option} works"));
+        (
+            one.works,
+            one.needs.as_deref().unwrap_or_default(),
+            one.outside.join(", "),
+        )
+    };
+    let electives = "Technical Electives";
+    assert_eq!(
+        limited(electives, "MATH450"),
+        (Works::Some, "MATH256 | MATH261", String::new())
+    );
+    assert_eq!(
+        limited(electives, "MATH430"),
+        (Works::No, "MATH340", "MATH340".to_string())
+    );
+    // Its prerequisite is in the same pool, and needs one that is not in the degree.
+    assert_eq!(
+        limited(electives, "STAT342"),
+        (Works::No, "STAT341", "STAT158".to_string())
+    );
+    // This one is offered in the same pool, for the same pick.
+    assert_eq!(
+        limited("CS course numbered 300", "CS456"),
+        (Works::No, "CS356", String::new())
+    );
 }

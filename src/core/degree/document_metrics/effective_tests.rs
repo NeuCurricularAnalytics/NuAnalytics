@@ -4,10 +4,15 @@ use std::collections::BTreeSet;
 
 use fastrand::Rng;
 
+use super::credits::laid_out;
+use super::effective::Major;
+use super::pool::PoolReader;
+use super::requisites::Requisites;
 use super::{
     ChoiceByRequirement, ChoiceMethod, DocumentMetrics, Works, DEFAULT_ELECTIVE_MIN_OPTIONS,
 };
 use crate::core::degree::parse_degree_auto;
+use crate::core::models::degree::Requirement;
 use crate::test_util::assert_empty;
 
 /// The metrics of a degree with these `requirements` over 3-credit `courses`, each with its
@@ -90,8 +95,8 @@ fn choices_that_depend_on_each_other_are_34_ways_of_60() {
         ("C5", Works::Some)
     );
     assert_eq!(
-        (limited.needs.as_deref(), limited.outside_degree),
-        (Some("A3"), false)
+        (limited.needs.as_deref(), limited.outside.as_slice()),
+        (Some("A3"), [].as_slice())
     );
 }
 
@@ -114,17 +119,17 @@ fn a_pick_can_meet_the_need_of_another_from_the_same_pool() {
     let limited: Vec<_> = by_requirement(&m).usable_options[0]
         .limited
         .iter()
-        .map(|l| (l.option.as_str(), l.outside_degree))
+        .map(|l| (l.option.as_str(), l.outside.join(", ")))
         .collect();
-    assert_eq!(limited, [("D2", false), ("D3", true)]);
+    assert_eq!(limited, [("D2", String::new()), ("D3", "X9".to_string())]);
 
     // With one pick, D2 competes with what it needs, which is in the degree.
     let one = metrics(&pool("d", 1, "D1, D2, D3, D4"), &courses);
     assert_eq!(one.effective_choice_ways, Some(2.0));
     let d2 = &by_requirement(&one).usable_options[0].limited[0];
     assert_eq!(
-        (d2.option.as_str(), d2.works, d2.outside_degree),
-        ("D2", Works::No, false)
+        (d2.option.as_str(), d2.works, d2.outside.len()),
+        ("D2", Works::No, 0)
     );
 }
 
@@ -220,7 +225,10 @@ courses:
         let m = read(&text(field));
         assert_eq!(m.effective_choice_ways, Some(1.0), "{field}");
         assert!(
-            by_requirement(&m).usable_options[0].limited[0].outside_degree,
+            by_requirement(&m).usable_options[0].limited[0]
+                .outside
+                .len()
+                == 1,
             "{field}"
         );
     }
@@ -480,5 +488,96 @@ fn the_count_is_that_of_every_path_checked_one_by_one() {
     assert!(
         some > 1_000 && none > 100,
         "{some} with a complete path, {none} without"
+    );
+}
+
+/// A degree whose count is known, estimated as if it were too large to count.
+fn estimated(text: &str) -> (f64, f64) {
+    let (program, _) = parse_degree_auto(text).expect("parses");
+    let reader = PoolReader::new(&program.courses, &program.requirements);
+    let parts = laid_out(&reader, &program.requirements, None, 5);
+    let is_major = |req: &Requirement| {
+        req.category.as_deref() != Some("gen_ed") && req.category.as_deref() != Some("elective")
+    };
+    let requisites = Requisites::new(
+        &program.courses,
+        &program.requirements,
+        &reader,
+        &parts,
+        is_major,
+    );
+    let requisites = requisites.expect("few enough needs");
+    let mut major = Major::new(&reader, &requisites, &parts, is_major);
+    let kept = major.what_to_keep().expect("not too many");
+    major
+        .estimate(&kept)
+        .expect("not too many")
+        .expect("enough hits")
+}
+
+#[test]
+fn an_estimate_is_within_its_margin_of_the_count_and_the_same_every_time() {
+    let of = |name: &str| {
+        let file = format!(
+            "tests/assets/degrees/colorado-state-university-{name}-calc-ready.unified.json"
+        );
+        std::fs::read_to_string(file).expect("the fixture")
+    };
+    for (name, ways) in [
+        ("artificial-intelligence-machine-learning", 6_063_552.0_f64),
+        ("computer-science", 831_508_713_720.0),
+        ("human-centered-computing", 184_514_760.0),
+        ("software-engineering", 32_760.0),
+    ] {
+        let text = of(name);
+        let (bits, margin) = estimated(&text);
+        // Twice the 95% margin, which a right one passes 9,999 times of 10,000.
+        assert!(
+            (bits - ways.log2()).abs() < 2.0 * margin,
+            "{name}: {bits} ± {margin}, not {}",
+            ways.log2()
+        );
+        assert!(margin > 0.0 && margin < 0.1, "{name}: {margin}");
+        assert_eq!(estimated(&text), (bits, margin), "{name}");
+    }
+}
+
+#[test]
+fn an_option_says_what_the_courses_it_needs_need_from_outside_the_degree() {
+    let courses = [
+        ("A1", ""),
+        ("A2", "A3"),
+        ("A3", "X1 & A1"),
+        ("A4", "A3 | A1"),
+        ("A5", "A6 & X2"),
+        ("A6", "A5"),
+        ("A7", "A3 | A5"),
+        ("X1", ""),
+        ("X2", ""),
+    ];
+    let m = metrics(
+        &pool("a", 2, "A1, A2, A3, A4, A5, A6, A7, '[A2, A3]'"),
+        &courses,
+    );
+    let row = &by_requirement(&m).usable_options[0];
+    assert_eq!((row.every, row.some, row.no), (1, 1, 6));
+    let said = row
+        .limited
+        .iter()
+        .map(|l| (l.option.as_str(), l.outside.join("; ")));
+    let said: Vec<_> = said.collect();
+    let expected = [
+        ("A2", "X1"),
+        ("A3", "X1"),
+        ("A4", ""),
+        // Each needs the other, and one of them X2.
+        ("A5", "X2"),
+        ("A6", "X2"),
+        ("A7", "X1; X2"),
+        ("[A2, A3]", "X1"),
+    ];
+    assert_eq!(
+        said,
+        expected.map(|(option, outside)| (option, outside.to_string()))
     );
 }
