@@ -12,7 +12,7 @@ pub const LABELS: f64 = 230.0;
 pub const ENDS: f64 = 120.0;
 
 /// The size of text, and the space for a line of it.
-pub const TEXT: f64 = 12.0;
+pub const TEXT: f64 = 13.0;
 pub const LINE: f64 = 18.0;
 
 const INK: &str = "#333333";
@@ -28,12 +28,14 @@ pub fn at(value: f64) -> String {
     )
 }
 
-/// An amount as text: `22`, `8.5`, `1,204`.
+/// An amount as text: `22`, `8.5`, `31.25`, `1,204`. Credits are given to two decimals, so what
+/// is written adds up.
 #[must_use]
 pub fn amount(value: f64) -> String {
-    let rounded = (value * 10.0).round() / 10.0;
-    let text = format!("{:.1}", rounded.abs());
-    let (whole, tenths) = text.split_once('.').unwrap_or((&text, "0"));
+    let rounded = (value * 100.0).round() / 100.0;
+    let text = format!("{:.2}", rounded.abs());
+    let (whole, decimals) = text.split_once('.').unwrap_or((&text, ""));
+    let decimals = decimals.trim_end_matches('0');
     let mut grouped = String::new();
     for (place, digit) in whole.chars().enumerate() {
         if place > 0 && (whole.len() - place) % 3 == 0 {
@@ -42,11 +44,20 @@ pub fn amount(value: f64) -> String {
         grouped.push(digit);
     }
     let sign = if rounded < 0.0 { "-" } else { "" };
-    if tenths == "0" {
+    if decimals.is_empty() {
         format!("{sign}{grouped}")
     } else {
-        format!("{sign}{grouped}.{tenths}")
+        format!("{sign}{grouped}.{decimals}")
     }
+}
+
+/// A share of 1 as text: `36.7%`. One too small for that is said to be there.
+#[must_use]
+pub fn percent(share: f64) -> String {
+    if share > 0.0 && share < 0.0005 {
+        return "under 0.1%".to_string();
+    }
+    format!("{:.1}%", share * 100.0)
 }
 
 /// About how wide `text` is: a little more than a sans-serif font takes.
@@ -280,10 +291,23 @@ mod tests {
 
     #[test]
     fn amounts_have_no_more_digits_than_they_need() {
-        let said = [22.0, 8.5, 1204.0, 0.0, -0.04, -3.25, 1_234_567.89, 99.96].map(amount);
+        let said = [22.0, 8.5, 1204.0, 0.0, -0.004, -3.25, 1_234_567.891, 99.996];
         assert_eq!(
-            said,
-            ["22", "8.5", "1,204", "0", "0", "-3.3", "1,234,567.9", "100"]
+            said.map(amount),
+            [
+                "22",
+                "8.5",
+                "1,204",
+                "0",
+                "0",
+                "-3.25",
+                "1,234,567.89",
+                "100"
+            ]
+        );
+        assert_eq!(
+            [0.0, 0.0004, 0.0005, 0.367, 1.0].map(percent),
+            ["0.0%", "under 0.1%", "0.1%", "36.7%", "100.0%"]
         );
     }
 

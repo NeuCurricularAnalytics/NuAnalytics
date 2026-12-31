@@ -75,6 +75,11 @@ project uses semantic versioning.
   `score` adds up the squared severities and `worst_severity` is the highest. An audit no longer
   passes with a finding of severity 3. `degree audit` with several files ends with a list of
   them, those to look at first at the top.
+- **Charts in the HTML report**, in a new section "Choice and Credits". Each states its result,
+  shows its figures when you point at it, and has them in a table. They are read from the degree
+  document, so the report of a stored program (`db report`, `render_stored_report`) has them too.
+  The first shows how the whole degree divides: what the major requires, what it leaves to
+  choose, and the same for the rest.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with
