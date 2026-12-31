@@ -2314,11 +2314,51 @@ fn document_summary(
         lines.push(composition_line(parts));
     }
     lines.extend(choice_line(document));
+    lines.extend(usable_choice_lines(document));
     if !document.short_pools.is_empty() {
         lines.push(format!(
             "  Counted as one way, since they list fewer options than they ask for: {}",
             super::one_line(&document.short_pools.join(", "))
         ));
+    }
+    lines
+}
+
+/// How many of the ways to fill the major need no other course, and what every student needs
+/// beyond them. Nothing when there is nothing to choose.
+fn usable_choice_lines(
+    document: &nu_analytics::core::degree::document_metrics::DocumentMetrics,
+) -> Vec<String> {
+    let mut lines = Vec::new();
+    if document.nominal_choice_bits.is_some_and(|bits| bits > 0.0) {
+        let found = document
+            .effective_choice_bits
+            .zip(document.usable_choice_share);
+        lines.push(found.map_or_else(
+            || "  Without an extra course: too many to count".to_string(),
+            |(bits, share)| {
+                let ways = nu_analytics::core::degree::document_metrics::ways_in_words(bits);
+                let margin = document
+                    .effective_choice_error_bits
+                    .map_or_else(String::new, |margin| format!(" (estimated, ±{margin:.2})"));
+                let share = share * 100.0;
+                format!(
+                    "  Without an extra course: {ways} ways, {bits:.1} bits{margin}, {share:.1}% of them"
+                )
+            },
+        ));
+    }
+    for set_aside in &document.needs_set_aside {
+        let from = if set_aside.outside_degree {
+            ", from outside the degree"
+        } else {
+            ""
+        };
+        lines.push(super::one_line(&format!(
+            "  Not met by any choice, and not counted: {} needs {}{from}",
+            set_aside.of,
+            set_aside.needs.join("; ")
+        )));
     }
     lines
 }
@@ -2857,10 +2897,12 @@ courses:
         );
     }
 
-    #[test]
-    fn test_document_summary_gives_the_classes_and_the_shares() {
-        use nu_analytics::core::degree::document_metrics::{CreditComposition, DocumentMetrics};
-        let document = DocumentMetrics {
+    /// What the Software Engineering concentration could look like, with half a credit missing.
+    fn document_metrics() -> nu_analytics::core::degree::document_metrics::DocumentMetrics {
+        use nu_analytics::core::degree::document_metrics::{
+            ChoiceMethod, CreditComposition, DocumentMetrics,
+        };
+        DocumentMetrics {
             elective_share: Some(73.0 / 120.0),
             major_elective_share: Some(33.0 / 77.0),
             major_elective_credits: 33.0,
@@ -2887,7 +2929,20 @@ courses:
             nominal_choice_by_requirement: Vec::new(),
             major_open_credits: 0.0,
             short_pools: Vec::new(),
-        };
+            effective_choice_ways: Some(32_760.0),
+            effective_choice_bits: Some(32_760_f64.log2()),
+            effective_choice_method: Some(ChoiceMethod::Exact),
+            effective_choice_error_bits: None,
+            usable_choice_share: Some(32_760.0 / 263_424.0),
+            needs_set_aside: Vec::new(),
+            usable_options: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn test_document_summary_gives_the_classes_and_the_shares() {
+        use nu_analytics::core::degree::document_metrics::DocumentMetrics;
+        let document = document_metrics();
         assert_eq!(
             document_summary(&document),
             [
@@ -2897,6 +2952,7 @@ courses:
                 "Composition: 36.7% major required, 27.5% major elective, 33.3% other elective, \
                  2.1% other required, 0.4% not modeled",
                 "Choice in the major: about 263,000 ways, 18.0 bits",
+                "  Without an extra course: about 33,000 ways, 15.0 bits, 12.4% of them",
             ]
         );
         let with = |change: fn(&mut DocumentMetrics)| {
@@ -2932,6 +2988,42 @@ courses:
             with(|d| d.elective_share = None),
             ["No credits are laid out"]
         );
+    }
+
+    #[test]
+    fn test_document_summary_says_how_many_ways_there_are_to_fill_the_major() {
+        use nu_analytics::core::degree::document_metrics::{DocumentMetrics, SetAside};
+        let document = document_metrics();
+        let with = |change: fn(&mut DocumentMetrics)| {
+            let mut changed = document.clone();
+            change(&mut changed);
+            document_summary(&changed).split_off(4)
+        };
+        let estimated = with(|d| d.effective_choice_error_bits = Some(0.284));
+        assert_eq!(
+            estimated[1],
+            "  Without an extra course: about 33,000 ways, 15.0 bits (estimated, ±0.28), 12.4% of them"
+        );
+        let unknown = with(|d| (d.effective_choice_bits, d.usable_choice_share) = (None, None));
+        assert_eq!(unknown[1], "  Without an extra course: too many to count");
+        let set_aside = with(|d| {
+            let needs = |of: &str, needs: &[&str], outside_degree| SetAside {
+                of: of.into(),
+                needs: needs.iter().map(ToString::to_string).collect(),
+                outside_degree,
+            };
+            d.needs_set_aside = vec![
+                needs("R1", &["X1", "X2 | X3"], true),
+                needs("a\nb", &["A1"], false),
+            ];
+        });
+        assert_eq!(
+            set_aside[2..],
+            [
+                "  Not met by any choice, and not counted: R1 needs X1; X2 | X3, from outside the degree",
+                "  Not met by any choice, and not counted: a\u{fffd}b needs A1",
+            ]
+        );
         let choice = |bits: Option<f64>, open: f64| {
             let mut changed = document.clone();
             (changed.nominal_choice_bits, changed.major_open_credits) = (bits, open);
@@ -2948,7 +3040,7 @@ courses:
         assert_eq!(choice(None, 0.0), None);
         let short = with(|d| d.short_pools = vec!["seminar".into(), "a\u{1b}[31m".into()]);
         assert_eq!(
-            short[5],
+            short[2],
             "  Counted as one way, since they list fewer options than they ask for: seminar, \
              a\u{fffd}[31m"
         );

@@ -35,7 +35,7 @@ impl Needs {
     pub(super) const NONE: Self = Self([0; MOST_NEEDS / 64]);
     pub(super) const ALL: Self = Self([u64::MAX; MOST_NEEDS / 64]);
 
-    fn add(&mut self, need: usize) {
+    const fn add(&mut self, need: usize) {
         self.0[need / 64] |= 1 << (need % 64);
     }
 
@@ -99,6 +99,8 @@ pub(super) struct Requisites<'a> {
     needs: HashMap<String, CourseNeeds>,
     /// The needs each course meets.
     meets: HashMap<String, Needs>,
+    /// The courses every student takes that a choice has to meet a need of, in name order.
+    needs_of_everyone: Vec<(String, Needs)>,
 }
 
 impl<'a> Requisites<'a> {
@@ -118,6 +120,7 @@ impl<'a> Requisites<'a> {
             offered: HashSet::new(),
             needs: HashMap::new(),
             meets: HashMap::new(),
+            needs_of_everyone: Vec::new(),
         };
         for part in parts {
             offered(reader, part.req, &mut read.offered);
@@ -154,6 +157,9 @@ impl<'a> Requisites<'a> {
                 needs.open.add(number);
             }
             self.needs.insert(course.clone(), needs);
+            if self.everyone.contains(course) && !needs.open.are_none() {
+                self.needs_of_everyone.push((course.clone(), needs.open));
+            }
         }
         for (need, number) in numbers {
             for course in need {
@@ -231,6 +237,12 @@ impl<'a> Requisites<'a> {
         }
     }
 
+    /// Whether no course needs anything that a choice would have to meet.
+    pub(super) fn are_none(&self) -> bool {
+        let mut needs = self.needs.values();
+        needs.all(|needs| needs.open.are_none() && !needs.outside)
+    }
+
     /// What a course needs beyond what every student takes.
     pub(super) fn needs(&self, course: &str) -> CourseNeeds {
         self.needs.get(course).copied().unwrap_or_default()
@@ -249,6 +261,11 @@ impl<'a> Requisites<'a> {
     /// The courses every student takes, in name order.
     pub(super) fn everyones(&self) -> BTreeSet<&str> {
         self.everyone.iter().map(String::as_str).collect()
+    }
+
+    /// The courses every student takes that a choice has to meet a need of, in name order.
+    pub(super) fn needs_of_everyone(&self) -> &[(String, Needs)] {
+        &self.needs_of_everyone
     }
 
     /// What `courses`, taken together, need beyond what every student takes: everything that
@@ -282,8 +299,10 @@ impl<'a> Requisites<'a> {
     ) -> Option<PrereqExpr> {
         match expression {
             PrereqExpr::Course(course) => {
-                let is_met =
-                    |by: &str| by != dependent && (self.is_everyones(by) || taken.contains(&by));
+                let is_met = |by: &str| {
+                    let is_there = self.is_everyones(by) || taken.contains(&by);
+                    is_there && by != dependent
+                };
                 let equivalents = self.equivalents.get(course).into_iter().flatten();
                 let met = course == dependent
                     || is_met(course)

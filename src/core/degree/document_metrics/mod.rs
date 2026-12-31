@@ -33,8 +33,11 @@
 mod choice;
 mod credits;
 mod effective;
+mod effects;
+mod filling;
 mod pool;
 mod requisites;
+mod usable;
 
 use serde::Serialize;
 
@@ -43,9 +46,10 @@ use crate::core::models::DegreeProgram;
 use choice::Ways;
 pub use choice::{ways_in_words, RequirementChoice};
 use credits::{Credits, Part};
-pub use effective::{ChoiceMethod, LimitedOption, SetAside, UsableOptions, Works};
+pub use effective::ChoiceMethod;
 use pool::{is_open, PoolReader};
 use requisites::Requisites;
+pub use usable::{LimitedOption, SetAside, UsableOptions, Works};
 
 /// How many options a pool needs for its credits to count as elective. A choice from fewer
 /// is an either/or, which rarely lets a student shape the degree.
@@ -121,6 +125,7 @@ pub struct DocumentMetrics {
     /// Whether they were counted or estimated.
     pub effective_choice_method: Option<ChoiceMethod>,
     /// The 95% margin of an estimate, in bits. `None` for an exact count.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub effective_choice_error_bits: Option<f64>,
     /// The part of the ways that can be used: `effective_choice_ways` over
     /// `nominal_choice_ways`.
@@ -200,16 +205,14 @@ impl DocumentMetrics {
         let bits = choices.iter().fold(0.0, |sum, (_, ways)| sum + ways.bits);
         let bits = Some(bits).filter(|bits| !choices.is_empty() && bits.is_finite());
         let is_major = |req: &Requirement| in_category(req, &MAJOR);
-        let requisites = Requisites::new(
-            &program.courses,
-            &program.requirements,
-            &reader,
-            &parts,
-            is_major,
-        );
-        let effective = requisites
-            .map(|requisites| effective::of(&reader, &requisites, &parts, is_major))
-            .unwrap_or_default();
+        // Where the ways are too many to count, so are those that can be used.
+        let requisites = bits.and_then(|_| {
+            let (courses, requirements) = (&program.courses, &program.requirements);
+            Requisites::new(courses, requirements, &reader, &parts, is_major)
+        });
+        let effective = requisites.map_or_default(|requisites| {
+            effective::of(&reader, &requisites, &parts, is_major, bits)
+        });
         let effective_bits = effective.bits.map(|(bits, _)| bits);
         Self {
             elective_share: share(whole.elective(), degree),
@@ -289,3 +292,6 @@ fn share(part: f64, whole: f64) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod effective_tests;
