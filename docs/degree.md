@@ -101,9 +101,9 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `major_elective_share` | the same within the major: `major_elective_credits` over `major_credits`. Null when the major has no credits, as when no requirement is tagged for it |
 | `major_elective_credits` | credits of the major chosen from a pool or an open slot |
 | `major_credits` | credits of the requirements whose `category` is `major` or `supporting` |
-| `free_elective_share` | the part of the degree any course at all can fill, which is the room for a minor, a second major or transfer credit: `free_elective_credits` over the same total as `elective_share` |
-| `free_elective_credits` | credits of the open slots whose `category` is `elective`, so without general education. Null when there is no such slot and the requirements fall short of the stated total: the document leaves something out, and it may be this |
-| `undecided_elective_blocks` | ids of the free-elective slots with no [`fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total). Their credits count as stated, which may be more than the degree needs. Set it to true or false to settle them |
+| `free_elective_share` | the part of the degree any course can fill, outside general education and the major. It is the room for a minor, a second major or transfer credit: `free_elective_credits` over the same total as `elective_share` |
+| `free_elective_credits` | credits of the open slots whose `category` is `elective`. One inside a `one_of` is not counted, as only some students have it. Null when there is no such slot and the requirements fall short of the stated total, or none is stated: the document leaves something out, and it may be this |
+| `undecided_elective_blocks` | ids of the free-elective slots that do not say whether they fill the total. Their credits count as stated, which may be more than the degree needs. [Set `fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total) on each |
 | `fixed_credits` | credits with nothing to choose |
 | `either_or_credits` | credits of a small choice: a `select` from fewer than `elective_min_options` options, such as "MATH 156 or MATH 160", a `{A, B}` in an `all`, and everything the options of a `one_of` fix |
 | `pool_credits` | credits chosen from a list of at least `elective_min_options` options |
@@ -115,7 +115,7 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 An either/or is a choice, but one that rarely lets a student shape the degree, so it is
 counted apart from the electives. `--elective-min-options` moves the line between them.
 
-Read the two shares together. General education and free electives are often the same for
+Read `elective_share` and `major_elective_share` together. General education and free electives are often the same for
 every program at a school, so the whole-degree share can hide how its programs differ, and
 `major_elective_share` shows it. That one relies on the categories: a technical-elective
 requirement tagged `elective` counts outside the major.
@@ -579,8 +579,10 @@ when the block is:
   unrestricted electives
 
 **Correcting it.** Set `true` or `false` yourself and conversion never changes it. Leave it
-out and conversion decides. Use `false` for a block that only looks like free electives, such
-as "Electives (14 hours, advisor-approved)".
+out and conversion decides; a block it does not recognise stays undecided and counts as
+stated ([`undecided_elective_blocks`](#what-the-requirements-leave-open) lists them). To
+settle one, set `true` if it is there only to reach the total, and `false` if it must be
+taken in full, such as "Electives (14 hours, advisor-approved)".
 
 The flag changes only how that block is sized. The same plans are analyzed with or without
 it.

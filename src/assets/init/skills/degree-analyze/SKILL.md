@@ -44,8 +44,9 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   or one of a few paths, and `fixed_credits`, no choice at all. `major_elective_share` is
   the same within the requirements tagged `major` or `supporting`; give both, since general
   education is often alike across a school's programs. `free_elective_share` is the part any
-  course can fill, the room for a minor; null means the document does not say, not that
-  there is none. Slots in `undecided_elective_blocks` count as stated and may be too large.
+  course can fill outside general education and the major, the room for a minor; null means
+  the document does not say, not that there is none. Slots in `undecided_elective_blocks`
+  count as stated and may be too large.
   The values depend on how the degree was written down, so compare degrees that were written
   the same way.
 - **Placeholders:** `FE01`, `ELEC001` and similar courses stand in for electives no

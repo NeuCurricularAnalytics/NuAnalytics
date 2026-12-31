@@ -2,6 +2,7 @@
 
 use super::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::parse_degree_auto;
+use crate::test_util::assert_empty;
 
 /// Metrics of a degree with the given `total_credits` line and requirements, over a catalog
 /// of forty 3-credit courses `X1` to `X40`, four 4-credit ones `L1` to `L4`, a 1-credit lab
@@ -530,7 +531,11 @@ fn free_elective_blocks_share_what_the_rest_leaves_in_order() {
         )
     };
     // 108 credits are required, so 12 are left.
-    assert_eq!(metrics(TOTAL_120, &degree(10, 10)).open_credits, 12.0);
+    let shared = metrics(TOTAL_120, &degree(10, 10));
+    assert_eq!(
+        (shared.open_credits, shared.free_elective_credits),
+        (12.0, Some(12.0))
+    );
     assert_eq!(
         metrics(TOTAL_120, &degree(3, 5)).open_credits,
         8.0,
@@ -552,23 +557,6 @@ fn a_requirement_that_states_zero_credits_is_worth_none() {
             &format!("  r: {{ type: select, category: gen_ed, {slot} }}\n"),
         );
         assert_eq!(m.laid_out_credits, 0.0, "{slot}");
-    }
-}
-
-#[test]
-fn a_block_that_does_not_say_it_fills_the_total_keeps_its_credits() {
-    for flag in ["", ", fills_to_total: false"] {
-        let m = metrics(
-            "  total_credits: 30\n",
-            &format!(
-                "  core: {{ type: all, category: major, courses: {} }}
-  free: {{ type: select, category: elective, credits: 20, from: {{ include: ['*:*'] }}{flag} }}\n",
-                courses(1, 8)
-            ),
-        );
-        assert_eq!((m.open_credits, m.laid_out_credits), (20.0, 44.0), "{flag}");
-        // Laid out past the stated total: the share is of what is laid out.
-        assert_eq!(m.elective_share, Some(20.0 / 44.0));
     }
 }
 
@@ -670,7 +658,7 @@ fn free_electives_are_counted_apart_from_the_other_open_slots() {
                 "  core: {{ type: all, category: major, courses: {} }}
   gen_ed: {{ type: select, category: gen_ed, credits: {gen_ed}, from: {{ include: ['*:*'] }} }}
   major: {{ type: select, category: major, count: {picks}, from: {{ courses: {} }} }}
-  open_major: {{ type: select, category: major, credits: 0, from: {{ include: ['*:*'] }} }}
+  open_major: {{ type: select, category: major, credits: 3, from: {{ include: ['*:*'] }} }}
   free: {{ type: select, category: elective, credits: {free}, from: {{ include: ['*:*'] }}, fills_to_total: true }}
 ",
                 courses(1, 24),
@@ -678,7 +666,7 @@ fn free_electives_are_counted_apart_from_the_other_open_slots() {
             ),
         )
     };
-    for (gen_ed, picks, free, share) in [(30, 5, 3, 0.025), (15, 3, 24, 0.2)] {
+    for (gen_ed, picks, free, share) in [(30, 4, 3, 0.025), (15, 2, 24, 0.2)] {
         let m = degree(gen_ed, picks, free);
         assert_eq!(m.elective_share, Some(0.4));
         assert_eq!(m.free_elective_credits, Some(f64::from(free)));
@@ -702,7 +690,12 @@ fn a_block_that_says_it_does_not_fill_the_total_is_still_free_and_not_undecided(
     let decided = degree(", fills_to_total: false");
     assert_eq!(decided.free_elective_credits, Some(20.0));
     assert_eq!(decided.free_elective_share, Some(20.0 / 44.0));
-    assert_eq!(decided.undecided_elective_blocks, [""; 0]);
+    assert_eq!(
+        (decided.open_credits, decided.laid_out_credits),
+        (20.0, 44.0)
+    );
+    assert_eq!(decided.elective_share, Some(20.0 / 44.0));
+    assert_empty(&decided.undecided_elective_blocks);
     let undecided = degree("");
     assert_eq!(
         undecided.free_elective_credits,
@@ -712,7 +705,7 @@ fn a_block_that_says_it_does_not_fill_the_total_is_still_free_and_not_undecided(
     assert_eq!(undecided.undecided_elective_blocks, ["second_field"]);
     let fills = degree(", fills_to_total: true");
     assert_eq!(fills.free_elective_credits, Some(6.0));
-    assert_eq!(fills.undecided_elective_blocks, [""; 0]);
+    assert_empty(&fills.undecided_elective_blocks);
 }
 
 #[test]
@@ -733,6 +726,8 @@ fn free_electives_nobody_wrote_down_are_unknown_and_not_zero() {
         (full.free_elective_credits, full.free_elective_share),
         (Some(0.0), Some(0.0))
     );
+    // No stated total, so nothing says the degree is complete.
+    assert_eq!(metrics("", &core(40)).free_elective_credits, None);
     // An open slot of general education, or a pool, does not say what is free.
     let other = metrics(
         TOTAL_120,
@@ -740,4 +735,40 @@ fn free_electives_nobody_wrote_down_are_unknown_and_not_zero() {
   picks: {{ type: select, category: elective, count: 1, from: {{ courses: {} }} }}\n", core(20), courses(21, 30)),
     );
     assert_eq!(other.free_elective_credits, None);
+}
+
+#[test]
+fn fractions_of_a_credit_that_add_up_to_the_total_reach_it() {
+    let courses: Vec<String> = (1..=20)
+        .map(|n| format!("  A{n}: {{ name: A, prefix: A, number: '{n}', credit_hours: 3.3 }}"))
+        .collect();
+    let names: Vec<String> = (1..=20).map(|n| format!("A{n}")).collect();
+    let text = format!(
+        "degree: {{ name: T, degree_type: BS, system_type: semester, total_credits: 66 }}
+requirements:
+  core: {{ type: all, category: major, courses: [{}] }}
+courses:
+{}",
+        names.join(", "),
+        courses.join("\n")
+    );
+    let (program, _) = parse_degree_auto(&text).expect("parses");
+    let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    assert_eq!(
+        (m.laid_out_credits, m.free_elective_credits),
+        (66.0, Some(0.0))
+    );
+}
+
+#[test]
+fn a_free_slot_only_some_students_have_is_not_the_degrees_own() {
+    let m = metrics(
+        "  total_credits: 9\n",
+        "  r:
+    type: one_of
+    category: elective
+    options:
+      - { id: a, name: A, requirements: [{ type: select, category: elective, credits: 9, from: { include: ['*:*'] } }] }\n",
+    );
+    assert_eq!((m.open_credits, m.free_elective_credits), (9.0, Some(0.0)));
 }

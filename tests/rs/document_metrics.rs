@@ -123,6 +123,6 @@ fn free_electives_match_the_values_worked_out_separately() {
         assert_close(metrics.free_elective_credits.expect(name), free, name);
         let share = metrics.free_elective_share.expect(name);
         assert_close(share, free / 120.0, name);
-        assert_eq!(metrics.undecided_elective_blocks, [""; 0], "{name}");
+        assert!(metrics.undecided_elective_blocks.is_empty(), "{name}");
     }
 }

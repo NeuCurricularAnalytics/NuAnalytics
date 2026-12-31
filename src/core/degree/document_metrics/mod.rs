@@ -45,12 +45,14 @@ pub struct DocumentMetrics {
     pub major_elective_credits: f64,
     /// Credits of the requirements whose category is `major` or `supporting`.
     pub major_credits: f64,
-    /// The part of the degree any course at all can fill: `free_elective_credits` over the
+    /// The part of the degree any course can fill, outside general education and the major:
+    /// `free_elective_credits` over the
     /// same total as `elective_share`. `None` with them.
     pub free_elective_share: Option<f64>,
-    /// Credits of the open slots in the `elective` category, so without general education.
-    /// `None` when the degree has no such slot and its requirements fall short of its stated
-    /// total: something is missing, and it may be this.
+    /// Credits of the degree's own open slots in the `elective` category, so without general
+    /// education or the major. One inside a `one_of` is not counted, as only some students
+    /// have it. `None` when the degree has no such slot and does not say it is complete, its
+    /// requirements falling short of the stated total or no total being stated.
     pub free_elective_credits: Option<f64>,
     /// Ids of the free-elective slots that do not say whether they are there only to reach the
     /// total (`fills_to_total`). Their credits are taken as stated, which may be too many.
@@ -101,8 +103,8 @@ impl DocumentMetrics {
         let degree = degree_credits(stated_credits, whole.total());
         // The classes as given, so that they add up to the total as given.
         let (shown, shown_major) = (whole.rounded(), major.rounded());
-        let falls_short = whole.total() < degree;
-        let free_electives = (!free.is_empty() || !falls_short)
+        let is_complete = stated_credits.is_some_and(|stated| f64::from(stated) <= whole.total());
+        let free_electives = (!free.is_empty() || is_complete)
             .then(|| free.iter().map(|part| part.credits.open).sum::<f64>());
         Self {
             elective_share: share(whole.elective(), degree),

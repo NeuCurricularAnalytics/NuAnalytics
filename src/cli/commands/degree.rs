@@ -2303,8 +2303,7 @@ fn document_summary(
             (Some(credits), Some(share)) => {
                 format!("Free electives: {credits} credits, {:.1}%", share * 100.0)
             }
-            _ => "Free electives: not stated, and the requirements fall short of the total"
-                .to_string(),
+            _ => "Free electives: unknown, the document does not say".to_string(),
         },
     );
     if !document.undecided_elective_blocks.is_empty() {
@@ -2837,7 +2836,7 @@ courses:
         );
         let unknown = with(|d| (d.free_elective_share, d.free_elective_credits) = (None, None));
         assert!(
-            unknown[2].starts_with("Free electives: not stated"),
+            unknown[2].starts_with("Free electives: unknown"),
             "{unknown:?}"
         );
         assert_eq!(
