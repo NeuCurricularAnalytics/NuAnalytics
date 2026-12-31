@@ -7,12 +7,13 @@
 //! multiple degree analyses.
 
 use crate::core::degree::placeholder::ELECTIVE_PREFIX;
+use crate::core::degree::plan_dag::build_plan_dag;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
-use crate::core::models::{Course, Degree, Plan, School};
+use crate::core::models::{Course, CourseGraph, Degree, Plan, School, DAG};
 use crate::core::planner::csv_format::{field, quoted};
-use crate::core::prerequisite_parser::parse_to_dnf;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::statistics::aggregator::{AggregatedDegreeStats, MetricStats};
+use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::{self, File};
 use std::io::Write;
@@ -52,6 +53,7 @@ pub fn export_selected_plans(
     school: &School,
     degree: &Degree,
     selected: &SelectedPlans,
+    graph: PlanGraphSource<'_>,
     config: &PlanExportConfig,
 ) -> Result<Vec<String>, Box<dyn Error>> {
     let degree_dir = format!(
@@ -77,7 +79,7 @@ pub fn export_selected_plans(
         };
 
         let path = format!("{degree_dir}/{filename}");
-        export_plan_csv(school, degree, plan, &category, &path)?;
+        export_plan_csv(school, degree, plan, graph, &category, &path)?;
         exported_files.push(path);
     }
 
@@ -90,6 +92,7 @@ pub fn export_selected_plans(
 /// * `school` - School containing course catalog
 /// * `degree` - Degree being analyzed
 /// * `plan` - Scored plan to export
+/// * `graph` - What its prerequisites are read from
 /// * `category` - Plan category for metadata
 /// * `output_path` - Path to write CSV file
 ///
@@ -99,6 +102,7 @@ pub fn export_plan_csv(
     school: &School,
     degree: &Degree,
     plan: &ScoredPlan,
+    graph: PlanGraphSource<'_>,
     category: &PlanCategory,
     output_path: &str,
 ) -> Result<(), Box<dyn Error>> {
@@ -154,6 +158,7 @@ pub fn export_plan_csv(
     let plan_courses: std::collections::HashSet<&str> =
         plan.variant.courses.iter().map(String::as_str).collect();
 
+    let plan_dag = graph.of(plan);
     for (idx, course_key) in courses.iter().enumerate() {
         let course = school.get_course(course_key);
         let metrics = plan.course_metrics.get(*course_key);
@@ -165,9 +170,8 @@ pub fn export_plan_csv(
             .and_then(|c| c.canonical_name.as_deref())
             .unwrap_or("");
 
-        // Filter prerequisites to only include courses that are in this plan
-        // and convert to row IDs for CSV output
-        let prereqs = filter_prerequisites_for_plan_as_ids(course, &plan_courses, &course_to_row);
+        // The rows of what it needs in this plan
+        let prereqs = prerequisite_rows(course_key, &plan_dag, &course_to_row);
         let coreqs = filter_coreqs_for_plan_as_ids(course, &plan_courses, &course_to_row);
         let strict_coreqs =
             filter_strict_coreqs_for_plan_as_ids(course, &plan_courses, &course_to_row);
@@ -202,78 +206,40 @@ pub fn export_plan_csv(
     Ok(())
 }
 
-/// Filter prerequisites to only include courses that are in the plan
-/// and convert to row IDs for CSV output.
-///
-/// This uses DNF (Disjunctive Normal Form) parsing to properly handle OR prerequisites.
-/// For OR groups, only ONE satisfying option is included (the first one found in the plan).
-/// For AND groups, all prerequisites are included.
-///
-/// This ensures the CSV shows the actual prerequisites used in this specific plan,
-/// not all possible prerequisite options from the YAML.
-fn filter_prerequisites_for_plan_as_ids(
-    course: Option<&Course>,
-    plan_courses: &std::collections::HashSet<&str>,
-    course_to_row: &std::collections::HashMap<&str, usize>,
-) -> String {
-    let Some(c) = course else {
-        return String::new();
-    };
+/// What says which prerequisites a plan's courses have in that plan, as its metrics took them.
+#[derive(Debug, Clone, Copy)]
+pub struct PlanGraphSource<'a> {
+    /// The degree's course graph, cycles broken.
+    pub graph: &'a CourseGraph,
+    /// Every course's equivalents.
+    pub equivalences: &'a HashMap<String, HashSet<String>>,
+    /// Courses the run took into every plan.
+    pub include_courses: &'a [String],
+}
 
-    let raw = match &c.prerequisites_raw {
-        Some(r) if !r.is_empty() => r.clone(),
-        _ if !c.prerequisites.is_empty() => c.prerequisites.join(" & "),
-        _ => return String::new(),
-    };
-
-    // Parse to DNF form: Vec<Vec<String>> where outer is OR, inner is AND
-    let dnf_paths = parse_to_dnf(&raw);
-
-    if dnf_paths.is_empty() {
-        return String::new();
+impl PlanGraphSource<'_> {
+    /// The graph of one plan: where a course has alternatives, the one its metrics used.
+    fn of(&self, plan: &ScoredPlan) -> DAG {
+        let include: HashSet<String> = self.include_courses.iter().cloned().collect();
+        build_plan_dag(
+            &plan.variant.courses,
+            self.graph,
+            self.equivalences,
+            &include,
+        )
     }
+}
 
-    // Find the first path (AND group) where ALL courses are in the plan
-    // This gives us the actual prerequisites used
-    let mut selected_prereqs: Vec<&str> = Vec::new();
-
-    for path in &dnf_paths {
-        let all_in_plan = path
-            .iter()
-            .all(|prereq| plan_courses.contains(prereq.as_str()));
-        if all_in_plan {
-            selected_prereqs = path.iter().map(String::as_str).collect();
-            break;
-        }
-    }
-
-    // If no complete path found, find the path with the most courses in the plan
-    // and use only the courses that ARE in the plan from that path
-    if selected_prereqs.is_empty() {
-        let mut best_path: Vec<&str> = Vec::new();
-        let mut best_count = 0;
-
-        for path in &dnf_paths {
-            let in_plan: Vec<&str> = path
-                .iter()
-                .map(String::as_str)
-                .filter(|prereq| plan_courses.contains(*prereq))
-                .collect();
-            if in_plan.len() > best_count {
-                best_count = in_plan.len();
-                best_path = in_plan;
-            }
-        }
-        selected_prereqs = best_path;
-    }
-
-    // Convert to row IDs
-    let filtered: Vec<String> = selected_prereqs
-        .into_iter()
-        .filter_map(|prereq| course_to_row.get(prereq).map(usize::to_string))
+/// The rows of a course's prerequisites in the plan.
+fn prerequisite_rows(course: &str, plan_dag: &DAG, rows: &HashMap<&str, usize>) -> String {
+    let prerequisites = plan_dag.dependencies.get(course).into_iter().flatten();
+    let mut rows: Vec<usize> = prerequisites
+        .filter_map(|prerequisite| rows.get(prerequisite.as_str()).copied())
         .collect();
-
-    filtered.join(";")
+    rows.sort_unstable();
+    rows.dedup();
+    let rows: Vec<String> = rows.iter().map(usize::to_string).collect();
+    rows.join(";")
 }
 
 /// Filter corequisites to only include courses that are in the plan
@@ -878,6 +844,23 @@ mod tests {
         )
     }
 
+    /// A degree whose courses need nothing.
+    #[derive(Default)]
+    struct NoGraph {
+        graph: CourseGraph,
+        equivalences: HashMap<String, HashSet<String>>,
+    }
+
+    impl NoGraph {
+        const fn source(&self) -> PlanGraphSource<'_> {
+            PlanGraphSource {
+                graph: &self.graph,
+                equivalences: &self.equivalences,
+                include_courses: &[],
+            }
+        }
+    }
+
     fn create_test_plan() -> ScoredPlan {
         let mut metrics = HashMap::new();
         metrics.insert(
@@ -930,6 +913,7 @@ mod tests {
 
     #[test]
     fn test_export_plan_csv() {
+        let no_graph = NoGraph::default();
         let tmp = TempDir::new().unwrap();
         let path = tmp.path().join("test.csv");
 
@@ -941,6 +925,7 @@ mod tests {
             &school,
             &degree,
             &plan,
+            no_graph.source(),
             &PlanCategory::Shortest,
             path.to_str().unwrap(),
         );
@@ -954,6 +939,7 @@ mod tests {
 
     #[test]
     fn test_export_selected_plans() {
+        let no_graph = NoGraph::default();
         let tmp = TempDir::new().unwrap();
         let config = PlanExportConfig {
             base_dir: tmp.path().to_str().unwrap().to_string(),
@@ -964,7 +950,7 @@ mod tests {
         let degree = create_test_degree();
         let selected = create_test_selected();
 
-        let result = export_selected_plans(&school, &degree, &selected, &config);
+        let result = export_selected_plans(&school, &degree, &selected, no_graph.source(), &config);
         assert!(result.is_ok());
 
         let files = result.unwrap();
@@ -1035,6 +1021,7 @@ mod tests {
     /// after it, and an institution with one lost what followed.
     #[test]
     fn test_an_exported_plan_reads_back_with_commas_and_quotes_in_its_names() {
+        let no_graph = NoGraph::default();
         let mut school = School::new("University of California, Berkeley".to_string());
         let mut course = Course::new(
             "Creativity, Innovation, and \"Value\" Creation".to_string(),
@@ -1053,6 +1040,7 @@ mod tests {
             &school,
             &degree,
             &create_test_plan(),
+            no_graph.source(),
             &PlanCategory::Shortest,
             path.to_str().unwrap(),
         )

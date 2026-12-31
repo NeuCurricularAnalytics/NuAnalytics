@@ -22,7 +22,7 @@ use std::path::PathBuf;
 use crate::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
 use crate::core::report::plan_export::{
     export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
-    PlanExportConfig,
+    PlanExportConfig, PlanGraphSource,
 };
 use crate::mcp::tools::shared::{
     deliver_output, write_output, DegreeSourceArgs, FileKind, WriteRefusal,
@@ -441,7 +441,14 @@ fn write_artifacts_to_disk(
             base_dir: plans_dir.to_string_lossy().into_owned(),
             create_dirs: true,
         };
-        let csvs = export_selected_plans(view.school, &view.program.degree, view.selected, &cfg)
+        let fresh = view.fresh_run();
+        let graph = PlanGraphSource {
+            graph: view.graph,
+            equivalences: view.equivalences,
+            include_courses: fresh.map_or(&[], |run| &run.gen_config.include_courses),
+        };
+        let degree = &view.program.degree;
+        let csvs = export_selected_plans(view.school, degree, view.selected, graph, &cfg)
             .map_err(failed)?;
         out.plan_csvs = csvs;
     }

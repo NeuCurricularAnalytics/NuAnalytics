@@ -16,7 +16,7 @@ use nu_analytics::core::models::{CourseGraph, School};
 use nu_analytics::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
 use nu_analytics::core::report::plan_export::{
     export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
-    PlanExportConfig,
+    PlanExportConfig, PlanGraphSource,
 };
 use nu_analytics::core::statistics::aggregator::MetricsAggregator;
 use nu_analytics::core::{validate_degree_program, validate_degree_program_with_options};
@@ -2213,8 +2213,19 @@ fn export_csv_files(
         eprintln!("Exporting CSV files to: {}", export_config.base_dir);
     }
 
-    export_selected_plans(ctx.school, &ctx.program.degree, selected, &export_config)
-        .map_err(|e| format!("Failed to export CSV files: {e}"))
+    let graph = PlanGraphSource {
+        graph: ctx.graph,
+        equivalences: ctx.equivalences,
+        include_courses: &ctx.gen_config.include_courses,
+    };
+    export_selected_plans(
+        ctx.school,
+        &ctx.program.degree,
+        selected,
+        graph,
+        &export_config,
+    )
+    .map_err(|e| format!("Failed to export CSV files: {e}"))
 }
 
 /// Print final analysis summary

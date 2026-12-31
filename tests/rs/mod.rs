@@ -21,6 +21,8 @@ pub mod metrics_comparison;
 /// The MCP and the CLI configuration give identical results; needs `mcp` for the tool.
 #[cfg(feature = "mcp")]
 pub mod one_pipeline;
+/// An exported plan's prerequisites give the metrics it states.
+pub mod plan_csv_prerequisites;
 pub mod plan_generation;
 pub mod planner;
 #[cfg(feature = "mcp")]

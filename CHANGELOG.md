@@ -70,6 +70,11 @@ project uses semantic versioning.
 - Tables (`--format table`) name the parts of an answer they leave out, such as `cross_tab`,
   and no longer pass control characters from the database on to the terminal.
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
+- **An exported plan CSV names the prerequisites its metrics used.** Where a course has
+  alternatives the file named the first one in the plan, and the metrics took the one more of
+  the plan refers to, so the file did not add up to its own complexity column, and
+  `planner` read another complexity from it. Interchangeable courses count now too. No
+  metric changes.
 - **A bundle in a prerequisite is all of its courses.** `[CHEM111, CHEM111L]` was taken for a
   minimum grade and removed, so the course had no prerequisite and `validate` said nothing.
   Four courses of three corpus degrees are written so. Import a program with one again.
