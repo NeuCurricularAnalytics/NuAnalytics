@@ -360,6 +360,24 @@ courses:
 "#;
 
     #[test]
+    fn what_a_trimmed_degree_leaves_out_or_does_not_define_is_in_the_notes() {
+        let text = "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+         requirements:\n  core: {type: all, category: major, courses: [CS2]}\ncourses:\n  \
+         CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+         CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+        let include = ["CS1".to_string(), "NOPE1".to_string()];
+        let output = TrimOutput {
+            path: None,
+            overwrite: false,
+            source_path: None,
+        };
+        let notes = execute(text, &[], &include, &output).notes;
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].starts_with("1 minimum grade"), "{notes:?}");
+        assert!(notes[1].contains("in the document: NOPE1."), "{notes:?}");
+    }
+
+    #[test]
     fn trim_happy_path_returns_yaml_report_and_cache_id() {
         let response = execute(SAMPLE_YAML, &[], &[], &TrimOutput::default());
         assert!(

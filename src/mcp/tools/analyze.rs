@@ -919,6 +919,24 @@ courses:
 "#;
 
     #[test]
+    fn an_included_course_that_is_not_defined_is_in_the_notes() {
+        let text = "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+         requirements:\n  core: {type: all, category: major, courses: [CS2]}\ncourses:\n  \
+         CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+         CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+        let notes = |course: &str| {
+            let include = [course.to_string()];
+            let opts = AnalyzeOptions {
+                include_courses: Some(&include),
+                ..AnalyzeOptions::default()
+            };
+            execute(text, &opts).notes.join(" ")
+        };
+        assert!(notes("NOPE1").contains("in the document: NOPE1."));
+        assert!(!notes("CS1").contains("not defined"));
+    }
+
+    #[test]
     fn test_analyze_valid_degree() {
         let response = execute(
             TEST_YAML,
