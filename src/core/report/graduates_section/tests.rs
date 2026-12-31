@@ -321,3 +321,107 @@ fn other_groups_can_be_the_pooled_ones() {
         "How each group is represented, compared with the school (2025)"
     );
 }
+
+/// A year in which these parts of women and men chose the field.
+fn chose(year: i32, women: f64, men: f64, ratio: Option<f64>) -> GraduateYear {
+    let mut of = self::year(year, 44, 232, 0);
+    of.groups[0].uptake = Some(women);
+    of.groups[1].uptake = Some(men);
+    of.uptake_ratio_men_women = ratio;
+    of
+}
+
+#[test]
+fn women_and_men_are_two_lines_with_their_names_at_the_ends() {
+    let graduates = graduates(vec![
+        chose(2024, 1.86, 7.31, Some(3.93)),
+        chose(2025, 1.43, 9.57, Some(6.68)),
+    ]);
+    let chart = uptake::chart(&graduates);
+    assert_eq!(
+        chart.title,
+        "1.4% of women and 9.6% of men graduates earned a degree in this field in 2025"
+    );
+    let html = chart.render();
+    assert_eq!(html.matches("<polyline ").count(), 2);
+    assert!(
+        html.contains(">0%</text>")
+            && html.contains(">Women</text>")
+            && html.contains(">Men</text>")
+    );
+    assert!(html.contains("<title>Men, 2025: 9.6%</title>"));
+    assert!(html.contains("stroke=\"#6a4ce2\"") && html.contains("stroke=\"#00b894\""));
+    assert!(html.contains("In 2025 men chose it 6.7 times as often as women."));
+    assert!(html.contains("<td>2024</td><td>1.86%</td><td>7.31%</td><td>3.9</td>"));
+    assert!(html.contains("Women</li>") && !html.contains("Fewer than"));
+    // The values of the upper line are above it, whichever that is.
+    let above = |html: &str, value: &str| {
+        let text = html
+            .split(&format!(">{value}</text>"))
+            .next()
+            .expect("before it");
+        let y = text.rsplit_once(" y=\"").expect("a place").1;
+        y.split_once('"')
+            .expect("a number")
+            .0
+            .parse::<f64>()
+            .expect("a number")
+    };
+    assert!(above(&html, "9.6%") < above(&html, "1.4%"));
+    let mut other = graduates;
+    other.years = vec![
+        chose(2024, 5.0, 4.0, Some(0.8)),
+        chose(2025, 5.0, 4.0, Some(0.02)),
+    ];
+    // 60 of 3,069 women, and 1 of 2,423 men.
+    other.years[1].groups[0].count = 60;
+    other.years[1].groups[1].count = 1;
+    let html = uptake::chart(&other).render();
+    assert!(html.contains("In 2025 women chose it 47.4 times as often as men."));
+    // The axis ends at 6%, 26 from the top and 220 high, and a label is 14 above its point.
+    assert!(
+        (above(&html, "5.0%") - 48.7).abs() < 0.1,
+        "{}",
+        above(&html, "5.0%")
+    );
+}
+
+#[test]
+fn a_year_without_women_has_no_ratio_and_one_year_is_two_points() {
+    let one = graduates(vec![chose(2025, 0.0, 4.0, None)]);
+    let html = uptake::chart(&one).render();
+    assert!(html.contains("0.0% of women and 4.0% of men"));
+    assert!(html.contains("In 2025 no woman graduated in it."));
+    assert!(html.contains("<td>2025</td><td>0.00%</td><td>4.00%</td><td>no women graduates</td>"));
+    assert!(!html.contains("<polyline ") && html.contains("<title>Women, 2025: 0.0%</title>"));
+    let one = graduates(vec![chose(2025, 4.0, 0.0, Some(0.0))]);
+    assert!(uptake::chart(&one)
+        .render()
+        .contains("In 2025 no man graduated in it."));
+}
+
+#[test]
+fn small_years_changes_and_gaps_are_as_in_the_chart_of_women() {
+    let mut few = chose(2024, 1.0, 1.0, Some(1.0));
+    few.total = 8;
+    let mut none = chose(2025, 1.0, 1.0, Some(1.0));
+    (none.total, none.groups) = (0, Vec::new());
+    none.uptake_ratio_men_women = None;
+    let mut graduates = graduates(vec![chose(2023, 1.0, 2.0, Some(2.0)), few, none]);
+    graduates.cip_changes = vec![CipChange {
+        from_year: 2024,
+        from: "11.0701".to_string(),
+        to: "11.0103".to_string(),
+    }];
+    let html = uptake::chart(&graduates).render();
+    // Both of 2024 are hollow, and nothing is joined across the change.
+    assert_eq!(html.matches("fill=\"#ffffff\" stroke=\"#").count(), 2);
+    assert!(html.contains("Fewer than 10 graduates expected") && !html.contains("<polyline "));
+    assert!(
+        html.contains("in this field in 2024</h3>")
+            && html.contains("in 2024 from 11.0701 to 11.0103")
+    );
+    assert!(html.contains("<td>2025</td><td>no graduates</td><td>no graduates</td><td></td>"));
+    graduates.years.clear();
+    assert!(uptake::chart(&graduates).render().contains("Not available"));
+}
