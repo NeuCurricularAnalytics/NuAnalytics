@@ -512,7 +512,9 @@ One page that needs no network, to open or to print. It has, in this order:
 - **Choice and Credits**: charts of [what the requirements leave
   open](#what-the-requirements-leave-open). That is read from the degree itself, so the report of
   a stored program has them too. Gray is what is required, and a color is a choice.
-- **Metric Distributions**: a box plot for each metric.
+- **Metric Distributions**: a box plot for each metric, and one chart of complexity, longest delay
+  and credits by their difference from the mean. That shows which of them a student's choices
+  change most, as their [coefficient of variation](#output) does.
 - **Per-Course Statistics**: a table to sort.
 - **Plans**: each selected plan's schedule and curriculum graph.
 

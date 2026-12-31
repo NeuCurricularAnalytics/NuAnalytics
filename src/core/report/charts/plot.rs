@@ -168,6 +168,23 @@ impl Axis {
         }
     }
 
+    /// As far below 0 as above it, and at least to `far`, with round steps on both sides.
+    #[must_use]
+    pub fn around_zero(far: f64, write: impl Fn(f64) -> String) -> Self {
+        let far = if far > 0.0 { far } else { 1.0 };
+        let step = round_step(far / 2.0);
+        let count = (far / step - 1e-9).ceil();
+        // There are no more than two on a side.
+        let numbers = (0..5).map(|number| f64::from(number) - count);
+        let values = numbers.take_while(|number| *number < count + 0.5);
+        let values = values.map(|number| number * step);
+        Self {
+            low: -count * step,
+            high: count * step,
+            ticks: values.map(|value| (value, write(value))).collect(),
+        }
+    }
+
     /// From 0 to `whole` exactly, with no steps: for bars that are parts of a whole.
     #[must_use]
     pub const fn whole(whole: f64) -> Self {
@@ -288,6 +305,11 @@ impl Reference {
     }
 }
 
+/// The color of text that says a name or a value, for the drawings.
+pub const fn ink() -> &'static str {
+    INK
+}
+
 /// The color of text that explains, for the drawings.
 pub const fn muted() -> &'static str {
     MUTED
@@ -338,6 +360,19 @@ mod tests {
         assert_eq!(
             steps(&Axis::between(-38.0, 38.0, amount)),
             [-40.0, -20.0, 0.0, 20.0, 40.0]
+        );
+        // One side is a mirror of the other.
+        assert_eq!(
+            steps(&Axis::around_zero(38.0, amount)),
+            [-40.0, -20.0, 0.0, 20.0, 40.0]
+        );
+        assert_eq!(
+            steps(&Axis::around_zero(12.0, amount)),
+            [-20.0, -10.0, 0.0, 10.0, 20.0]
+        );
+        assert_eq!(
+            steps(&Axis::around_zero(0.0, amount)),
+            [-1.0, -0.5, 0.0, 0.5, 1.0]
         );
         // Nothing to show is an axis all the same.
         assert_eq!(steps(&Axis::from_zero(0.0, amount)), [0.0, 0.5, 1.0]);
