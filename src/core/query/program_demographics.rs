@@ -166,13 +166,20 @@ fn refuse_arguments(req: &CompletionDemographicsRequest) -> Result<(&str, i32), 
     Ok((degree_id, unitid))
 }
 
-/// The kind of the program: a minor when it is stored or registered as one.
+/// The kind of the program. Its degree type says whether it is a minor before the stored kind
+/// does, which is made from the name: a "Bachelor of Science with Minor" is a degree.
 fn kind_of(rows: &[ProgramCip], stored: &[StoredProgram]) -> Option<String> {
-    let mut types = rows.iter().map(|row| row.degree_type.as_deref());
-    if types.any(program_kinds::is_minor) {
+    let types = rows.iter().map(|row| row.degree_type.as_deref());
+    let mut types = types.chain(stored.iter().map(|p| p.degree_type.as_deref()));
+    if types.clone().any(program_kinds::is_minor) {
         return Some(program_kinds::MINOR.to_string());
     }
-    stored.iter().find_map(|p| p.program_kind.clone())
+    let kind = stored.iter().find_map(|p| p.program_kind.clone());
+    let is_degree = types.any(|t| t.and_then(cips::default_award_level).is_some());
+    if program_kinds::is_minor(kind.as_deref()) && is_degree {
+        return Some(program_kinds::MAJOR.to_string());
+    }
+    kind
 }
 
 /// Whether programs of this `kind` are counted under the major they belong to.
@@ -518,11 +525,11 @@ async fn shared_with(
 /// Whether a program of this `kind` or `degree_type` can be counted at `award_level`. Of one
 /// whose level is not known it is only known that a certificate is no degree.
 fn can_be_at(kind: Option<&str>, degree_type: Option<&str>, award_level: i32) -> bool {
-    if program_kinds::is_minor(kind) || program_kinds::is_minor(degree_type) {
-        return false;
-    }
     if let Some(level) = degree_type.and_then(cips::default_award_level) {
         return level == award_level;
+    }
+    if program_kinds::is_minor(kind) || program_kinds::is_minor(degree_type) {
+        return false;
     }
     let is = |name: &str| {
         let of = |text: Option<&str>| text.is_some_and(|t| t.trim().eq_ignore_ascii_case(name));
@@ -831,6 +838,20 @@ mod tests {
         track.program_kind = Some("track".into());
         let kind = kind_of(&[registered(None, "11.0701")], &[track]);
         assert_eq!(kind.as_deref(), Some("track"));
+        // By its type, whatever kind its name made of it.
+        for (degree_type, kind, want) in [
+            ("minor", "major", "minor"),
+            ("BS", "minor", "major"),
+            ("MIN", "minor", "minor"),
+        ] {
+            let mut of = stored("2024-2025", "11.0701");
+            (of.degree_type, of.program_kind) = (Some(degree_type.into()), Some(kind.into()));
+            assert_eq!(
+                kind_of(&[], &[of]).as_deref(),
+                Some(want),
+                "{degree_type}, {kind}"
+            );
+        }
         assert!(is_part_of_a_major("track") && !is_part_of_a_major("major"));
     }
 

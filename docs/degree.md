@@ -538,10 +538,11 @@ have a table that opens below them, and on paper every table is open.
 
 ##### Graduates
 
-`--include-demographics` adds a section on who completes the program, compared with the whole
-school. The numbers are the IPEDS completions in the [database](database/ipeds-data.md): first
-majors, in the field and in the school. Without the option a report needs no database, and the same
-degree always gives the same report.
+`--include-demographics` adds a section on who completes the program, compared with the school's
+graduates of the same award level in every field. The numbers are the IPEDS completions in the
+[database](database/ipeds-data.md). They are first majors: how many students took the field as a
+second major is said, and not counted. Without the option a report needs no database, and the
+same degree always gives the same report.
 
 ```bash
 nuanalytics degree analyze degree.yaml --include-demographics          # the degree's own school
@@ -553,25 +554,28 @@ nuanalytics db report --school 126818 --include-demographics           # a store
   or to look at another school. It needs the `=` sign: after a space it would be read as a file.
   With several files it is for all of them. `nuanalytics db query schools --name "colorado state"`
   finds a code.
-- **The program** is looked up by its id at that school, and counted under the CIP code it had in
-  each year. A degree that is not in the database is counted under the CIP code and award level of
-  its file.
+- **The CIP code** is the one confirmed for the program in each year, where there is one: the
+  program is looked up by its id at that school. Otherwise it is the one the degree's file states.
 - **IPEDS counts by CIP code and award level**, not by concentration, so the section names the
-  school's other programs in the same numbers.
+  other programs of the school that the database has under the same code. A concentration has the
+  numbers of its major.
+- **A small program** has no result in its charts' titles. With fewer than ten graduates, one more
+  or less changes every share.
 - **Without numbers** the report is written all the same, and the section says why: a minor, a
-  school outside the United States, or no graduates under the CIP code. That code is often a guess,
-  so the section names the codes of the same field that do have graduates there. Record the right
-  one with [`db cip set`](design/CLI.md).
+  school outside the United States, a degree type of no single award level (record it with
+  `db cip set --award-level`), or no graduates under the CIP code.
+- **That code is often a guess.** When it has no graduates, or none in the newest year, the section
+  names the codes of the same field that do have some there. Record the right one with
+  [`db cip set`](design/CLI.md). The program can also be too new to have graduates.
 
 | Chart | Shows |
 |---|---|
 | The field and the school | A dot for each group's share of the field and one for its share of the school, in the newest year. The table below it has the counts of every year on file |
-| Women's representation by year | The [normalized percentage of women](design/CLI.md#db-query): 50% where women are as common in the field as in the school. A year in which fewer than 10 women would be expected at the school's rate has a hollow point, since one more or less changes it a lot. Where the program's CIP code changed, the line ends and starts again |
+| Women's representation by year | The [normalized percentage of women](design/CLI.md#db-query): 50% where women are as common in the field as in the school. It is an index and not a share, so it can pass 100%. A year in which fewer than 10 women would be expected at the school's rate has a hollow point, since one more or less changes it a lot. Where the program is counted under another CIP code, the line ends and starts again |
 | Representation by group | Each racial and ethnic group's share of the field over its share of the school, in the newest year: 1.0 is as in the school. The underrepresented groups together (URM) come first, and the groups they add up below. A hollow dot is a group with fewer than 10 graduates expected, where a 0 is no finding. A ratio above 2 is an arrow at the edge |
-| Uptake by year | The part of all women graduates of the school who earned a degree in this field, and the same for men. Unlike a share it shows growth when both groups grow. Small years and a change of CIP code are drawn as in the chart of women |
+| Uptake by year | Of all women who earned one of the school's degrees of this level, the part that earned it in this field, and the same for men. Unlike a share it shows growth when both groups grow. Small years and a change of CIP code are drawn as in the chart of women |
 
-Asked over MCP it is
-`include_demographics=true` on `render_degree_report` and `render_stored_report`, with
+Over MCP it is `include_demographics=true` on `render_degree_report` and `render_stored_report`, with
 `demographics_unitid` for the school.
 
 #### Row names

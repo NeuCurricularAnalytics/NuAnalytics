@@ -255,6 +255,16 @@
             border: 1px solid var(--border-color);
             border-radius: 6px;
             padding: 1rem 1.25rem;
+        }
+
+        /* On paper the numbers of a chart may go on to the next page. Its title, drawing and
+           legend stay together. */
+        .chart figcaption {
+            break-inside: avoid;
+            break-after: avoid;
+        }
+
+        .chart-drawing > svg {
             break-inside: avoid;
         }
 
@@ -263,13 +273,12 @@
             overflow-x: auto;
         }
 
-        /* As for a drawing, but one with many rows may go on to the next page. */
-        .chart-long {
-            break-inside: auto;
-        }
-
         .chart-numbers tr {
             break-inside: avoid;
+        }
+
+        .chart-numbers summary {
+            break-after: avoid;
         }
 
         .chart svg {
@@ -357,6 +366,8 @@
             margin-top: 0.5rem;
             font-size: 0.8rem;
             color: #333;
+            break-before: avoid;
+            break-inside: avoid;
         }
 
         .chart-legend .swatch {

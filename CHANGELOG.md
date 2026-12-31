@@ -90,9 +90,10 @@ project uses semantic versioning.
   `db report`, and `include_demographics` on `render_degree_report` and `render_stored_report`: who
   completes the program, compared with the whole school, from the IPEDS completions in the
   database, how the representation of women changed over the years, how each racial and ethnic
-  group is represented, and how often women and men choose the field. It needs the degree's
-  `unitid`, or a school's code. Off by default, and a report without it needs no database, as
-  before.
+  group is represented, and how often women and men choose the field. It says what is left out,
+  such as second majors, and names other CIP codes when the program's has no graduates. It needs
+  the degree's `unitid`, or a school's code. Off by default, and a report without it needs no
+  database, as before.
 - **A script that downloads the yearly IPEDS files**, `scripts/ipeds_download.py`: the newest year
   or the ones you name, checked before they are saved. It ends with the command that imports them.
 - **Normalized percentage of women** (and men) in completion demographics:
@@ -117,6 +118,11 @@ project uses semantic versioning.
   `major_num` does over MCP.
 
 ### Fixed
+- The programs that `get_completion_demographics` lists as inside the same numbers
+  (`shared_cip`) no longer include certificates beside a bachelor's degree: they are counted at
+  another award level. A program is a minor when its degree type is one, whatever its name says.
+- The IPEDS award level is known for more degree types, such as `BCS`, `ScB`, `BSBA`, `BTech` and
+  `PhD`. Demographics for a program with one of them needed `award_level` before.
 - **`index.csv` stays whole when several processes write it.** Two rows could join into one
   broken line, `scripts/analyze-batch.sh` could write the header more than once, and a
   second batch started in the same folder could damage a row of the first.

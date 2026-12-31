@@ -154,6 +154,13 @@ fn the_titles_of_a_small_program_state_no_result() {
     assert!(html.contains("The field had 1 graduate, so one more or less"));
     assert!(html.contains("This field (1 graduate)</li>"));
     assert!(html.contains("<title>1 graduate, 0.1 expected") && !html.contains("1 graduates"));
+    // Nine are few, and ten are not.
+    for (men, few) in [(8, true), (9, false)] {
+        let of = self::graduates(vec![year(2025, 1, men, 0)]);
+        let chart = field_and_school::chart(&of).expect("a chart");
+        assert_eq!(chart.title.starts_with("Who graduated"), few, "{men} men");
+        assert_eq!(chart.notes.len(), if few { 2 } else { 1 });
+    }
 }
 
 #[test]
