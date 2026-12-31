@@ -20,7 +20,9 @@
 use std::path::PathBuf;
 
 use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
+use crate::core::query::graduates::{Asked, AtSchool};
 use crate::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
+use crate::core::report::graduates_section::GraduatesAnswer;
 use crate::core::report::plan_export::{
     export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
     PlanExportConfig, PlanGraphSource,
@@ -65,6 +67,10 @@ pub struct RenderDegreeReportRequest {
         description = "Comma-separated course codes that every generated plan must include (e.g. \"CS150B,MATH156,CS414\")."
     )]
     pub include_courses: Option<String>,
+
+    /// Whether to add the graduates, and of which school.
+    #[serde(flatten)]
+    pub demographics: DemographicsArgs,
 
     /// Output directory for the HTML report and optional companion files.
     /// When omitted, no files are written — the HTML is returned inline.
@@ -158,6 +164,10 @@ pub struct RenderDegreeReportResponse {
     pub jsonl_summary_path: Option<String>,
     /// Path to the index.csv file when written.
     pub index_csv_path: Option<String>,
+
+    /// That the graduates in the report are those of another school than the degree's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub demographics_warning: Option<String>,
 }
 
 // ============================================================================
@@ -202,6 +212,8 @@ pub struct ReportOutput<'a> {
     pub return_html_inline: Option<bool>,
     /// Replace an existing report.
     pub overwrite: bool,
+    /// The graduates, for a section about them.
+    pub graduates: Option<&'a Asked>,
 }
 
 /// Render the report for an analysis, fresh or stored, and deliver it as `out` asks.
@@ -209,7 +221,8 @@ pub(crate) fn present(
     view: &AnalysisView<'_>,
     out: &ReportOutput<'_>,
 ) -> RenderDegreeReportResponse {
-    let html = match render_html(view) {
+    let graduates = out.graduates.map(|asked| &asked.answer);
+    let html = match render_html(view, graduates) {
         Ok(s) => s,
         Err(e) => return error_response(&format!("Failed to render report: {e}")),
     };
@@ -262,6 +275,7 @@ pub(crate) fn present(
         plan_csv_paths: paths.plan_csvs,
         jsonl_summary_path: paths.jsonl_summary,
         index_csv_path: paths.index_csv,
+        demographics_warning: out.graduates.and_then(|asked| asked.warning.clone()),
     }
 }
 
@@ -285,6 +299,41 @@ pub fn execute_json(
 // Stored report
 // ============================================================================
 
+/// Whether a report has a section about the graduates.
+#[derive(Debug, Default, Deserialize, schemars::JsonSchema)]
+pub struct DemographicsArgs {
+    /// Add who graduates from the program, compared with the whole school.
+    #[schemars(
+        description = "Add a section about who graduates from the program compared with the whole school, from the IPEDS completions in the database (default false)"
+    )]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
+    pub include_demographics: Option<bool>,
+
+    /// The IPEDS code of the school, for a degree that names none or to look at another.
+    #[schemars(
+        description = "With include_demographics: the school's IPEDS unitid. Default: the degree's own. search_institutions finds one."
+    )]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_i32")]
+    pub demographics_unitid: Option<i32>,
+}
+
+impl DemographicsArgs {
+    /// `None` for a report without the section, else the school asked for.
+    ///
+    /// # Errors
+    /// The payload for a school without the section it is for.
+    pub fn wanted(&self) -> Result<Option<AtSchool>, String> {
+        match (self.include_demographics, self.demographics_unitid) {
+            (Some(true), school) => Ok(Some(school.map_or(AtSchool::Own, AtSchool::Code))),
+            (_, None) => Ok(None),
+            (_, Some(_)) => Err(crate::core::json::bad_arguments(
+                "demographics_unitid is the school of the section about graduates; pass \
+                 include_demographics=true to have it",
+            )),
+        }
+    }
+}
+
 /// Request parameters for `render_stored_report`.
 #[derive(Debug, Deserialize, schemars::JsonSchema)]
 pub struct RenderStoredReportRequest {
@@ -299,6 +348,10 @@ pub struct RenderStoredReportRequest {
         description = "Variant to report on: \"full\" or \"trimmed\". Omit for the newest run of any variant."
     )]
     pub variant: Option<String>,
+
+    /// Whether to add the graduates, and of which school.
+    #[serde(flatten)]
+    pub demographics: DemographicsArgs,
 
     /// File to write the HTML to. When omitted the HTML is returned inline.
     #[schemars(
@@ -331,9 +384,12 @@ pub fn stored_report_json(
             "variant": run.variant,
             "created_at": run.created_at,
             "analyzer_version": run.analyzer_version,
-            "variations_run": run.variations_run,
+                        "variations_run": run.variations_run,
         },
     });
+    if let Some(warning) = &rendered.demographics_warning {
+        body["demographics_warning"] = warning.as_str().into();
+    }
     let delivered = deliver_output(
         rendered.html.clone(),
         output_path,
@@ -363,7 +419,10 @@ struct WrittenPaths {
 
 /// The report page. For a stored run this is the page `db report` renders with its usual
 /// settings: the same template, fed the same school and equivalences (`build_report_inputs`).
-fn render_html(view: &AnalysisView<'_>) -> Result<String, Box<dyn std::error::Error>> {
+fn render_html(
+    view: &AnalysisView<'_>,
+    graduates: Option<&GraduatesAnswer>,
+) -> Result<String, Box<dyn std::error::Error>> {
     let document = DocumentMetrics::of(view.program, DEFAULT_ELECTIVE_MIN_OPTIONS);
     let mut ctx = DegreeReportContext::new(
         view.school,
@@ -372,7 +431,8 @@ fn render_html(view: &AnalysisView<'_>) -> Result<String, Box<dyn std::error::Er
         view.stats,
         view.selected,
         view.equivalences,
-    );
+    )
+    .with_graduates(graduates);
     if let Run::Stored { run, .. } = view.run {
         ctx = ctx.of_stored_run(run.analyzer_version.as_deref());
     }
@@ -505,6 +565,7 @@ fn error_response(error: &str) -> RenderDegreeReportResponse {
         plan_csv_paths: Vec::new(),
         jsonl_summary_path: None,
         index_csv_path: None,
+        demographics_warning: None,
     }
 }
 
@@ -875,6 +936,7 @@ courses:
                 random_seed: Some("42".into()),
             },
             html: "<!DOCTYPE html><p>ʻāina</p>".into(),
+            demographics_warning: None,
         }
     }
 

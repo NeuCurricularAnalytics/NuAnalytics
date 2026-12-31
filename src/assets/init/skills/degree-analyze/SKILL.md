@@ -18,7 +18,9 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   lands in, in each selected plan. Use it to explain why a metric is high.
 - `render_degree_report(path=…, output_dir="reports/")` writes the HTML report. Its charts show
   what the requirements leave to choose and which electives need a course from elsewhere, so it
-  is the file to give someone who reviews the program.
+  is the file to give someone who reviews the program. `include_demographics=true` adds who
+  graduates from it, when the database is there; pass `demographics_unitid` for a degree without
+  a `unitid`.
   `render_plan_graph(path=…, plan_category="shortest", output_path="reports/graphs/…")`
   writes one plan's graph, to an `.html` file. Both refuse to replace a file unless
   `overwrite=true`.

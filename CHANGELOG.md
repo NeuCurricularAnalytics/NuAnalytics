@@ -86,6 +86,11 @@ project uses semantic versioning.
   Another chart, under "Metric Distributions", has complexity, longest delay and credits on one
   axis, to see which of them a student's choices change most. One more splits each selected
   plan's complexity into delay and blocking, for a fresh run.
+- **Graduates in the HTML report**, with `--include-demographics` on `degree analyze` and
+  `db report`, and `include_demographics` on `render_degree_report` and `render_stored_report`: who
+  completes the program, compared with the whole school, from the IPEDS completions in the
+  database. It needs the degree's `unitid`, or a school's code. Off by default, and a report without
+  it needs no database, as before.
 - **A script that downloads the yearly IPEDS files**, `scripts/ipeds_download.py`: the newest year
   or the ones you name, checked before they are saved. It ends with the command that imports them.
 - **Normalized percentage of women** (and men) in completion demographics:

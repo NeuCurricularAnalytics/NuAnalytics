@@ -64,8 +64,10 @@ pub fn percent(share: f64) -> String {
 /// About how wide `text` is: a little more than a sans-serif font takes.
 pub fn width_of(text: &str) -> f64 {
     let ems = text.chars().map(|letter| match letter {
-        'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | '.' | ',' | ' ' | '|' | '(' | ')' | '\'' => 0.38,
-        'm' | 'w' | 'M' | 'W' | '%' | '@' => 0.95,
+        'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | '.' | ',' | ' ' | '|' | '(' | ')' | '\''
+        | '/' | '-' => 0.36,
+        'w' => 0.76,
+        'm' | 'M' | 'W' | '%' | '@' => 0.95,
         'A'..='Z' | '&' => 0.72,
         letter if letter.is_ascii() => 0.58,
         _ => 1.0,

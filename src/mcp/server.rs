@@ -242,7 +242,7 @@ impl NuAnalyticsMcpServer {
             req.source,
             &req.run,
             &generation,
-            |view| analyze::view_json(view, &options),
+            |view, _| analyze::view_json(view, &options),
             |yaml, _| analyze::execute_json(yaml, &options),
         )
     }
@@ -273,7 +273,7 @@ impl NuAnalyticsMcpServer {
             req.source,
             &req.run,
             &[("max_plans", max_plans.is_some())],
-            |view| course_detail::present_json(&stored_course, view),
+            |view, _| course_detail::present_json(&stored_course, view),
             move |yaml, _| course_detail::execute_json(yaml, &course_id, true, max_plans),
         )
     }
@@ -305,13 +305,32 @@ impl NuAnalyticsMcpServer {
 
     /// Generate the full HTML degree report (plus optional CSV / JSONL / index artifacts)
     #[tool(
-        description = "Render the full HTML degree report — the report `degree analyze` writes. A stored program's comes from its stored run, the page render_stored_report renders, unless fresh=true; any other source is computed afresh. output_dir writes it, with plan CSVs, a JSONL summary and index.csv, and refuses to replace an existing report unless overwrite=true; without it the HTML (a few hundred KB) is returned inline.",
+        description = "Render the full HTML degree report — the report `degree analyze` writes. A stored program's comes from its stored run, the page render_stored_report renders, unless fresh=true; any other source is computed afresh. output_dir writes it, with plan CSVs, a JSONL summary and index.csv, and refuses to replace an existing report unless overwrite=true; without it the HTML (a few hundred KB) is returned inline. include_demographics adds who graduates.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn render_degree_report(
         &self,
         Parameters(req): Parameters<RenderDegreeReportRequest>,
     ) -> String {
+        // A report that cannot have what was asked for is not analyzed first.
+        let demographics = match req.demographics.wanted() {
+            Ok(Some(school)) => match self.get_db("render_degree_report") {
+                Ok(db) => Some((db, school)),
+                Err(e) => return e,
+            },
+            Ok(None) => None,
+            Err(refusal) => return refusal,
+        };
+        let graduates = |degree: &crate::core::models::Degree, origin: &SourceInfo| {
+            let Some((db, school)) = &demographics else {
+                return Ok(None);
+            };
+            let asked = block_on(|| {
+                let key = origin.program_key.as_deref();
+                crate::core::query::graduates::for_degree(db, degree, *school, key)
+            });
+            asked.map(Some).map_err(|error| error.to_json())
+        };
         let max_plans = req.max_plans;
         let include_courses = req
             .include_courses
@@ -333,14 +352,35 @@ impl NuAnalyticsMcpServer {
             write_index_csv,
             return_html_inline,
             overwrite,
+            graduates: None,
         };
         self.run_analysis_tool(
             "render_degree_report",
             req.source,
             &req.run,
             &generation,
-            |view| report::present_json(view, &out),
-            |yaml, _| report::execute_json(yaml, max_plans, include_courses.as_deref(), &out),
+            |view, origin| match graduates(&view.program.degree, origin) {
+                Ok(asked) => {
+                    let graduates = asked.as_ref();
+                    report::present_json(view, &report::ReportOutput { graduates, ..out })
+                }
+                Err(payload) => payload,
+            },
+            |yaml, origin| {
+                // One that does not parse is refused by the analysis, with the reason.
+                let asked = match crate::core::degree::parse_degree_auto(yaml) {
+                    Ok((program, _)) => graduates(&program.degree, origin),
+                    Err(_) => Ok(None),
+                };
+                match asked {
+                    Ok(asked) => {
+                        let graduates = asked.as_ref();
+                        let out = report::ReportOutput { graduates, ..out };
+                        report::execute_json(yaml, max_plans, include_courses.as_deref(), &out)
+                    }
+                    Err(payload) => payload,
+                }
+            },
         )
     }
 
@@ -412,7 +452,7 @@ impl NuAnalyticsMcpServer {
             req.source,
             &req.run,
             &generation,
-            |view| plan_graph::present_json(view, &opts, output),
+            |view, _| plan_graph::present_json(view, &opts, output),
             |yaml, _| plan_graph::execute_json(yaml, &opts, output),
         )
     }
@@ -541,18 +581,23 @@ impl NuAnalyticsMcpServer {
 
     /// Render the HTML report for a stored analysis run
     #[tool(
-        description = "Render the HTML report for a stored program's newest analysis run, or one variant's — the page `db report` writes, from the stored run rather than a fresh enumeration, so it is reproducible. output_path writes it, refusing to replace a file unless overwrite=true; without it the HTML (a few hundred KB) is returned inline.",
+        description = "Render the HTML report for a stored program's newest analysis run, or one variant's — the page `db report` writes, from the stored run rather than a fresh enumeration, so it is reproducible. output_path writes it, refusing to replace a file unless overwrite=true; without it the HTML (a few hundred KB) is returned inline. include_demographics adds who graduates.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn render_stored_report(
         &self,
         Parameters(req): Parameters<report::RenderStoredReportRequest>,
     ) -> String {
+        let demographics = match req.demographics.wanted() {
+            Ok(demographics) => demographics,
+            Err(refusal) => return refusal,
+        };
         self.call_db("render_stored_report", |db| async move {
             let rendered = match crate::core::query::report_source::render_reference(
                 &db,
                 &req.degree,
                 req.variant.as_deref(),
+                demographics,
             )
             .await
             {
@@ -662,12 +707,12 @@ impl NuAnalyticsMcpServer {
         source: shared::DegreeSourceArgs,
         run: &shared::StoredRunArgs,
         generation: &[(&str, bool)],
-        present: impl FnOnce(&AnalysisView<'_>) -> String,
+        present: impl FnOnce(&AnalysisView<'_>, &SourceInfo) -> String,
         fresh: impl FnOnce(&str, &SourceInfo) -> String,
     ) -> String {
         match self.stored_analysis(tool, &source, run, generation) {
             Ok(Some((stored, origin))) => {
-                let raw = guard_panics(tool, || present(&stored.view()));
+                let raw = guard_panics(tool, || present(&stored.view(), &origin));
                 inject_source(&raw, &origin)
             }
             Ok(None) => self.run_yaml_tool(tool, source, fresh),
@@ -1527,6 +1572,35 @@ mod tests {
         // swallowed by the injection.
         let raw = r#"["just", "an", "array"]"#;
         assert_eq!(inject_source(raw, &SourceInfo::of("file")), raw);
+    }
+
+    #[test]
+    fn graduates_need_the_database_and_are_asked_for_by_name() {
+        let server = NuAnalyticsMcpServer::new();
+        let render = |more: serde_json::Value| {
+            let mut args = serde_json::json!({ "degree": "sample:csu", "max_plans": 2 });
+            for (key, value) in more.as_object().expect("arguments") {
+                args[key] = value.clone();
+            }
+            let answer =
+                server.render_degree_report(Parameters(serde_json::from_value(args).unwrap()));
+            serde_json::from_str::<serde_json::Value>(&answer).unwrap()
+        };
+        let refused = render(serde_json::json!({ "include_demographics": true }));
+        assert_eq!(refused["code"], "db_unavailable", "{refused}");
+        assert!(refused["html_content"].is_null());
+        let refused = render(serde_json::json!({ "demographics_unitid": 5 }));
+        assert_eq!(refused["code"], "bad_arguments", "{refused}");
+        for without in [
+            serde_json::json!({}),
+            serde_json::json!({ "include_demographics": false }),
+        ] {
+            let page = render(without)["html_content"]
+                .as_str()
+                .expect("a page")
+                .to_string();
+            assert!(!page.contains("<h2>Graduates</h2>"));
+        }
     }
 
     #[test]

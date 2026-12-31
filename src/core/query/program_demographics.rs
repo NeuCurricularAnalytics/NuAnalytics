@@ -52,13 +52,15 @@ impl StoredProgram {
 }
 
 /// Where a year's CIP came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CipSource {
     /// A `program_cips` row covers that year.
     Confirmed,
     /// No row does; the stored program's own CIP, usually a guess.
     Guessed,
+    /// The program is not in the database; the CIP its document states.
+    Document,
 }
 
 /// One IPEDS year's CIP for the program.
@@ -339,6 +341,60 @@ async fn answer(client: &DbClient, req: &CompletionDemographicsRequest) -> Resul
         "cip_changes": cip_changes(&years),
         "shared_cip": shared,
         "notes": notes,
+    })))
+}
+
+/// The answer for one stored program with `major_num` majors, in the field and the school.
+pub(super) async fn first_majors(
+    client: &DbClient,
+    unitid: i32,
+    degree_id: &str,
+    major_num: i32,
+) -> Result<String, String> {
+    let req = CompletionDemographicsRequest {
+        degree_id: Some(degree_id.to_string()),
+        unitid: Some(unitid),
+        major_num: Some(major_num),
+        ..CompletionDemographicsRequest::default()
+    };
+    answer(client, &req).await
+}
+
+/// The same for a program that is not in the database: every year on file under the one `cip`
+/// its document states.
+pub(super) async fn first_majors_of_cip(
+    client: &DbClient,
+    unitid: i32,
+    cip: &str,
+    award_level: i32,
+    major_num: i32,
+) -> Result<String, String> {
+    let survey_years = ipeds_years(client, unitid)
+        .await
+        .map_err(|e| e.to_json("reading the IPEDS years on file"))?;
+    let years: Vec<YearCip> = survey_years
+        .into_iter()
+        .map(|year| YearCip {
+            year,
+            academic_year: cips::format_academic_year(cips::ipeds_academic_year(year)),
+            cip_code: cip.to_string(),
+            cip_source: CipSource::Document,
+        })
+        .collect();
+    let req = CompletionDemographicsRequest {
+        major_num: Some(major_num),
+        ..CompletionDemographicsRequest::default()
+    };
+    let answers = yearly_answers(client, &req, unitid, award_level, &years).await?;
+    // No program of the database has an empty id, so none is left out as this one.
+    let shared = shared_with(client, unitid, "", &BTreeSet::from([cip]), award_level)
+        .await
+        .map_err(|e| e.to_json("reading the school's other programs"))?;
+    Ok(to_json_pretty(&serde_json::json!({
+        "unitid": unitid,
+        "award_level": award_level,
+        "years": answers,
+        "shared_cip": shared,
     })))
 }
 

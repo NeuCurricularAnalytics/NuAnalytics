@@ -1,6 +1,8 @@
 //! CLI argument definitions for `NuAnalytics`
 
 use clap::{builder::BoolishValueParser, Parser, Subcommand, ValueEnum};
+#[cfg(feature = "database")]
+use nu_analytics::core::query::graduates::AtSchool;
 use std::path::PathBuf;
 
 use nu_analytics::config::ConfigOverrides;
@@ -282,6 +284,27 @@ pub enum DegreeSubcommand {
         /// Skip HTML report generation
         #[arg(long)]
         no_report: bool,
+
+        /// Add a section to the HTML report about who graduates from the program, compared with
+        /// the whole school. The numbers are the IPEDS completions in the database, so this
+        /// needs a database.
+        ///
+        /// The school is the degree's own (`unitid`). Give its IPEDS code for a degree that does
+        /// not name one, or to look at another school: with the `=` sign, or the code would be
+        /// read as a file. The code is for every file given.
+        ///
+        /// Example: --include-demographics=126818
+        #[cfg(feature = "database")]
+        #[arg(
+            long,
+            value_name = "UNITID",
+                        num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "own",
+            value_parser = school_code,
+            conflicts_with_all = ["no_report", "target_course"]
+        )]
+        include_demographics: Option<AtSchool>,
 
         /// Courses every plan must contain (comma-separated).
         ///
@@ -792,6 +815,21 @@ pub enum DbSubcommand {
         /// `<degree-id>-analysis.html`. Defaults to the current directory.
         #[arg(short = 'o', long, value_name = "PATH")]
         output: Option<std::path::PathBuf>,
+
+        /// Add a section about who graduates from the program, compared with the whole school,
+        /// from the IPEDS completions in the database.
+        ///
+        /// The school is the one the program is stored for, or the one with the IPEDS code
+        /// given after an `=` sign. When something else has to be asked, this is asked too.
+        #[arg(
+            long,
+            value_name = "UNITID",
+            num_args = 0..=1,
+            require_equals = true,
+            default_missing_value = "own",
+            value_parser = school_code
+        )]
+        include_demographics: Option<AtSchool>,
     },
     /// Import IPEDS data from locally downloaded CSV or ZIP files into Supabase.
     ///
@@ -1384,6 +1422,20 @@ impl Cli {
     }
 }
 
+/// The value of `--include-demographics`: an IPEDS code, or the word it has without one.
+#[cfg(feature = "database")]
+fn school_code(text: &str) -> Result<AtSchool, String> {
+    if text == "own" {
+        return Ok(AtSchool::Own);
+    }
+    let code = text.parse().map_err(|_| {
+        "a school's IPEDS code is a number, such as 126818. Find it with: nuanalytics db query \
+         schools --name \"part of the name\""
+            .to_string()
+    })?;
+    Ok(AtSchool::Code(code))
+}
+
 #[cfg(test)]
 mod tests {
     #[cfg(feature = "database")]
@@ -1403,6 +1455,67 @@ mod tests {
                 .get_name()
                 .to_string();
             assert_eq!(g.as_str(), accepted, "{g:?} names a value clap rejects");
+        }
+    }
+
+    #[cfg(feature = "database")]
+    use nu_analytics::core::query::graduates::AtSchool;
+
+    /// What `--include-demographics` is read as in these arguments, and the files beside it.
+    #[cfg(feature = "database")]
+    fn demographics(args: &[&str]) -> Result<(Option<AtSchool>, Vec<String>), String> {
+        use super::{Cli, Command, DegreeSubcommand};
+        use clap::Parser as _;
+
+        let args = ["nuanalytics", "degree", "analyze"].iter().chain(args);
+        let cli = Cli::try_parse_from(args).map_err(|e| e.to_string())?;
+        match cli.command {
+            Command::Degree {
+                subcommand:
+                    DegreeSubcommand::Analyze {
+                        files,
+                        include_demographics,
+                        ..
+                    },
+            } => {
+                let files = files.iter().map(|file| file.display().to_string());
+                Ok((include_demographics, files.collect()))
+            }
+            _ => panic!("not an analysis"),
+        }
+    }
+
+    #[test]
+    #[cfg(feature = "database")]
+    fn a_school_code_needs_the_equals_sign_and_a_file_is_never_read_as_one() {
+        let file = || vec!["a.yaml".to_string()];
+        assert_eq!(demographics(&["a.yaml"]), Ok((None, file())));
+        for (args, school) in [
+            (["a.yaml", "--include-demographics"], AtSchool::Own),
+            (["--include-demographics", "a.yaml"], AtSchool::Own),
+            (
+                ["a.yaml", "--include-demographics=126818"],
+                AtSchool::Code(126_818),
+            ),
+            (
+                ["--include-demographics=126818", "a.yaml"],
+                AtSchool::Code(126_818),
+            ),
+        ] {
+            assert_eq!(demographics(&args), Ok((Some(school), file())), "{args:?}");
+        }
+        let (school, files) =
+            demographics(&["a.yaml", "--include-demographics", "126818"]).unwrap();
+        assert_eq!(
+            (school, files.len()),
+            (Some(AtSchool::Own), 2),
+            "a code after a space is a file"
+        );
+        assert!(demographics(&["a.yaml", "--include-demographics=colorado"]).is_err());
+        // There has to be a report to put it in.
+        for other in ["--no-report", "--target-course=CS1"] {
+            let refused = demographics(&["a.yaml", "--include-demographics", other]).unwrap_err();
+            assert!(refused.contains("cannot be used with"), "{refused}");
         }
     }
 

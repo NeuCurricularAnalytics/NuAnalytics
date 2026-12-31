@@ -79,6 +79,9 @@ Some tools can write a file. They refuse to replace one unless passed `overwrite
 the file's extension must be the tool's own: `.html` for a report or a graph, for example.
 For `render_degree_report`, `overwrite=true` also covers the plan CSVs and the summary it
 writes beside the report. [What the report has](degree.md#the-html-report) is the same as from the command line.
+`include_demographics=true`, here and on `render_stored_report`, adds [who graduates from the
+program](degree.md#graduates), at the school with the IPEDS code `demographics_unitid` when the
+degree names none.
 
 ## How the tools work
 

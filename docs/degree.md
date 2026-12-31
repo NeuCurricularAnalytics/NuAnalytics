@@ -332,6 +332,7 @@ These figures depend on how the degree was written down:
 | `--target-course <COURSE>` | Report where one course lands across the plans, as JSON on stdout | none |
 | `--metrics-out <PATH>` | With `--target-course`, also write the report JSON here | none |
 | `--no-report` | Skip the HTML report | off |
+| `--include-demographics[=UNITID]` | Add [who graduates from the program](#graduates) to the HTML report. Needs the database | off |
 | `--no-csv` | Skip the CSV files: plan CSVs and the `index.csv` row. The report JSON and summary are still written | off |
 | `--no-metrics` | Write no metrics files: no report JSON, summary, CSVs or `--school` report. Add `--no-report` to write no files at all (several files at once still record failures in `failures.log`) | off |
 | `--report-dir <DIR>`, `--metrics-dir <DIR>` | Output directories | from config |
@@ -517,6 +518,7 @@ One page that needs no network, to open or to print. It has, in this order:
   open](#what-the-requirements-leave-open). They are made from the degree itself, so the report of
   a stored program has them too.
 - **Metric Distributions**: charts about the plans.
+- **Graduates**, when asked for: [who completes the program](#graduates).
 - **Per-Course Statistics**: a table to sort.
 - **Plans**: each selected plan's schedule and curriculum graph.
 
@@ -533,6 +535,40 @@ have a table that opens below them, and on paper every table is open.
 | Usable choice | [How many of those ways need no extra course](#how-many-of-them-need-no-extra-course), and for each requirement how many of its options always work, sometimes work and never do. Open the list below it for each option that does not always work and what it needs, which helps in advising and in a review of the catalog. Where every way needs an extra course, it names them. The metric is effective choice |
 | Which figure changes most | Complexity, longest delay and credits, each by the difference of the plans from its mean, as box plots on their side. The [coefficient of variation](#output) is after each. Of credits only the range and the mean are kept, so they have no box |
 | Delay and blocking | The complexity of each selected plan in its two parts, with the blocking share. A stored run does not keep them for its plans, so its report says so in place of the chart |
+
+##### Graduates
+
+`--include-demographics` adds a section on who completes the program, compared with the whole
+school. The numbers are the IPEDS completions in the [database](database/ipeds-data.md): first
+majors, in the field and in the school. Without the option a report needs no database, and the same
+degree always gives the same report.
+
+```bash
+nuanalytics degree analyze degree.yaml --include-demographics          # the degree's own school
+nuanalytics degree analyze degree.yaml --include-demographics=126818   # the school with this code
+nuanalytics db report --school 126818 --include-demographics           # a stored program
+```
+
+- **The school** is the degree's `unitid`, its IPEDS code. Give the code for a degree that has none,
+  or to look at another school. It needs the `=` sign: after a space it would be read as a file.
+  With several files it is for all of them. `nuanalytics db query schools --name "colorado state"`
+  finds a code.
+- **The program** is looked up by its id at that school, and counted under the CIP code it had in
+  each year. A degree that is not in the database is counted under the CIP code and award level of
+  its file.
+- **IPEDS counts by CIP code and award level**, not by concentration, so the section names the
+  school's other programs in the same numbers.
+- **Without numbers** the report is written all the same, and the section says why: a minor, a
+  school outside the United States, or no graduates under the CIP code. That code is often a guess,
+  so the section names the codes of the same field that do have graduates there. Record the right
+  one with [`db cip set`](design/CLI.md).
+
+The first chart has a dot for each group's share of the field and one for its share of the school. The
+table below it has the counts of every year on file. Asked over MCP it is
+`include_demographics=true` on `render_degree_report` and `render_stored_report`, with
+`demographics_unitid` for the school.
+
+#### Row names
 
 A row is named after its requirement. Where that name only points at a list ("Select one of the
 following") or is there twice, the row is named after the options: "CS250 or CS270", or "2 of CS441

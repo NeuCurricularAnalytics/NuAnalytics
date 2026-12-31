@@ -6,6 +6,7 @@
 //! - `ipeds-import` — IPEDS CSV ingestion
 //! - `import` — degree report → normalized program tables
 
+use nu_analytics::core::query::graduates::AtSchool;
 use std::fmt::Write as _;
 use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -47,12 +48,14 @@ pub fn run(subcommand: DbSubcommand, config: &Config, sources: &ConfigSources) {
             degree,
             variant,
             output,
+            include_demographics,
         } => run_report(
             config,
             school.as_deref(),
             degree.as_deref(),
             variant.as_deref(),
             output.as_deref(),
+            include_demographics,
         ),
         DbSubcommand::Query {
             subcommand,
@@ -2350,6 +2353,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn only_a_yes_is_a_yes_and_a_school_without_a_code_is_not_asked_about() {
+        for (answer, yes) in [
+            ("y\n", true),
+            (" YES ", true),
+            ("\n", false),
+            ("", false),
+            ("n", false),
+            ("yep", false),
+        ] {
+            assert_eq!(is_yes(answer), yes, "{answer:?}");
+        }
+        assert!(!wants_demographics(None), "without reading an answer");
+    }
+
+    #[test]
     fn test_institution_label_prefers_the_intl_ref_over_a_unitid() {
         for (name, unitid, reference, want) in [
             (
@@ -3386,12 +3404,14 @@ fn run_report(
     degree: Option<&str>,
     variant: Option<&str>,
     output: Option<&std::path::Path>,
+    include_demographics: Option<AtSchool>,
 ) {
     let Some(rt) = make_runtime() else {
         std::process::exit(1)
     };
     let client = Arc::new(connect_or_exit(&rt, config));
 
+    let was_asked_for_school = school.is_none();
     let school = school.map_or_else(
         || match prompt_line("Which school? (IPEDS unitid, or part of the name): ") {
             Ok(s) => s,
@@ -3409,15 +3429,23 @@ fn run_report(
         Err(e) => fail(&e),
     };
 
+    let mut has_asked = was_asked_for_school || candidates.len() > 1;
     let chosen = match choose("Which degree?", candidates, ReportCandidate::label) {
         Ok(c) => c,
         Err(e) => fail(&e),
     };
 
     let variant = variant.map_or_else(
-        || choose_variant(&rt, &client, &chosen.program_key),
+        || {
+            let (variant, was_asked) = choose_variant(&rt, &client, &chosen.program_key);
+            has_asked |= was_asked;
+            variant
+        },
         ToString::to_string,
     );
+    // A command that had all it needed runs without a question, as in a script.
+    let school = include_demographics
+        .or_else(|| (has_asked && wants_demographics(chosen.unitid)).then_some(AtSchool::Own));
 
     let stored = match rt.block_on(nu_analytics::core::query::report_source::load(
         &client,
@@ -3432,8 +3460,12 @@ fn run_report(
         Ok(p) => p,
         Err(e) => fail(&e),
     };
+    let graduates = school.map(|school| {
+        let key = Some(chosen.program_key.as_str());
+        super::graduates::of_degree(&rt, &client, &stored.program.degree, school, key)
+    });
     let elective_min_options = config.degree_analysis.elective_min_options;
-    let html = match stored.render_html(elective_min_options) {
+    let html = match stored.render_html(elective_min_options, graduates.as_ref()) {
         Ok(h) => h,
         Err(e) => fail(&e),
     };
@@ -3455,12 +3487,33 @@ fn run_report(
     println!("{}", path.display());
 }
 
-/// Ask which stored variant to report on, exiting when there is none to choose.
+/// Ask whether to add the graduates to a report on a program of the school `unitid`.
+fn wants_demographics(unitid: Option<i32>) -> bool {
+    use std::io::Write as _;
+
+    if unitid.is_none() {
+        eprintln!("No graduate demographics: IPEDS has no code for the school of this program.");
+        return false;
+    }
+    eprint!("Include graduate demographics from IPEDS? [y/N]: ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    // Anything but a yes is a no, the end of the input included.
+    std::io::stdin().read_line(&mut line).is_ok() && is_yes(&line)
+}
+
+/// Whether an answer to a yes-or-no question is a yes. Nothing entered is not.
+fn is_yes(answer: &str) -> bool {
+    matches!(answer.trim().to_lowercase().as_str(), "y" | "yes")
+}
+
+/// Ask which stored variant to report on, exiting when there is none to choose. Also says
+/// whether there was a choice to ask about.
 fn choose_variant(
     rt: &tokio::runtime::Runtime,
     client: &Arc<DbClient>,
     program_key: &str,
-) -> String {
+) -> (String, bool) {
     let variants = match rt.block_on(stored_variants(client, program_key)) {
         Ok(v) if v.is_empty() => fail(&format!(
             "no analysis run stored for {program_key} — import it first"
@@ -3468,8 +3521,9 @@ fn choose_variant(
         Ok(v) => v,
         Err(e) => fail(&e),
     };
+    let was_asked = variants.len() > 1;
     match choose("Which variant?", variants, Clone::clone) {
-        Ok(v) => v,
+        Ok(v) => (v, was_asked),
         Err(e) => fail(&e),
     }
 }
