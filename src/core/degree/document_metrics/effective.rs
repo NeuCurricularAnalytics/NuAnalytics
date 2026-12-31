@@ -482,7 +482,7 @@ impl Source {
 
 /// Draw `picks` different numbers below `number`, in as many steps (Floyd's method). There are
 /// at least so many.
-fn some_of(random: &mut Rng, number: usize, picks: usize) -> Vec<usize> {
+pub(super) fn some_of(random: &mut Rng, number: usize, picks: usize) -> Vec<usize> {
     let mut taken = HashSet::with_capacity(picks);
     let drawn = (number - picks..number).map(|last| {
         let place = random.usize(0..=last);

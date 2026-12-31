@@ -3,7 +3,7 @@
 use fastrand::Rng;
 
 use super::credits::{laid_out, Part};
-use super::effective::{requisites_of, Major};
+use super::effective::{requisites_of, some_of, Major};
 use super::lists::Lists;
 use super::pool::PoolReader;
 use super::{
@@ -593,7 +593,7 @@ fn a_choice_outside_the_major_is_a_choice_too() {
     assert_eq!(limited(&m), ["E2 some other_choice; needs G1"]);
     // G1 comes with whatever is chosen, by way of the path or inside it.
     let path = |inside: &str| {
-        format!("  g: {{ type: one_of, category: gen_ed, options: [{{ id: p, name: p, requirements: [{{ type: {inside} }}] }}] }}\n")
+        format!("  g: {{ type: one_of, category: gen_ed, options: [{{ id: p, name: p, requirements: [{{ type: {inside} }}] }}, {{ id: q, name: q, requirements: [{{ type: all, courses: [G1, G4] }}] }}] }}\n")
     };
     for inside in [
         "all, courses: [G1]",
@@ -836,21 +836,66 @@ fn many_needs_that_one_course_meets_are_worked_out_at_once() {
 }
 
 #[test]
+fn one_course_for_many_needs_is_found_without_trying_the_others() {
+    // Each of 40 needs can be met by X0, and by four others that meet one more need each.
+    let needs = (0..40).map(|need| {
+        let (y, z) = ((need + 37) % 40, (need + 33) % 40);
+        format!("(X0 | Y{need} | Y{y} | Z{need} | Z{z})")
+    });
+    let needs = needs.collect::<Vec<_>>().join(" & ");
+    let courses = [("A1", needs.as_str()), ("A2", needs.as_str())];
+    assert_eq!(
+        counted(&metrics(&pool("a", 1, "A1, A2"), &courses)),
+        (2.0, 1)
+    );
+}
+
+#[test]
+fn different_places_are_drawn_and_each_as_often() {
+    let mut random = Rng::with_seed(1);
+    let mut times = [0_u32; 6];
+    for _ in 0..6_000 {
+        let mut drawn = some_of(&mut random, 6, 4);
+        for &place in &drawn {
+            times[place] += 1;
+        }
+        drawn.sort_unstable();
+        drawn.dedup();
+        assert_eq!(drawn.len(), 4);
+    }
+    // 4 of 6 is 4,000 times each, and the deviation of that is 37.
+    assert!(
+        times.iter().all(|time| time.abs_diff(4_000) < 200),
+        "{times:?}"
+    );
+    assert_eq!(some_of(&mut random, 3, 3).len(), 3);
+    assert_empty(&some_of(&mut random, 3, 0));
+}
+
+#[test]
 fn ways_too_many_for_a_number_are_drawn_from_however_they_add_up() {
-    // Each kind of way is few enough for a number, and all of them are not.
-    for options in 129..135 {
+    // A1 to A8 each need another of the large pool, so its ways are of 256 kinds. Each of those
+    // is few enough for a number, and from 132 options on all of them are not.
+    for options in 130..135_u32 {
         let names: Vec<String> = (0..options).map(|i| format!("B{i}")).collect();
         let mut courses: Vec<(&str, &str)> = names.iter().map(|n| (n.as_str(), "")).collect();
-        courses[0].1 = "A1";
-        courses.extend([("A1", ""), ("A2", "")]);
+        let electives: Vec<String> = (0..9).map(|i| format!("A{i}")).collect();
+        courses.push((&electives[0], ""));
+        for place in 1..9 {
+            courses.push((&electives[place], &names[place]));
+        }
+        let picks = options / 2;
         let pools = [
-            pool("a", 1, "A1, A2"),
-            pool("b", options / 2, &names.join(", ")),
+            pool("a", 1, &electives.join(", ")),
+            pool("b", picks as usize, &names.join(", ")),
         ];
         let m = metrics(&pools.concat(), &courses);
         let share = m.usable_choice_share.unwrap_or_else(|| panic!("{options}"));
-        // A2 leaves B0 out, which half of the sets have.
-        assert!((share - 0.75).abs() < 0.01, "{options}: {share}");
+        let expected = (1.0 + 8.0 * f64::from(picks) / f64::from(options)) / 9.0;
+        assert!(
+            (share - expected).abs() < 0.01,
+            "{options}: {share}, not {expected}"
+        );
     }
 }
 
