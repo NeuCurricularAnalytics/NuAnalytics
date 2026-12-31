@@ -63,6 +63,11 @@ project uses semantic versioning.
   the most in the most plans. In `analyze_degree`, `get_stored_analysis`, `db query metrics`,
   the report JSON, the school report and what `degree analyze` prints; `compare_degrees` has the
   share and the course. A run stored before 0.9 has none of them.
+- **Prerequisite share**: the part of a degree's courses that have a prerequisite recorded.
+  Where it is low, complexity is close to a count of courses, and the document probably leaves
+  prerequisites out. `degree audit` and `audit_degree` warn below 15% and add a note up to 25%
+  (`prerequisite_share_warning` and `prerequisite_share_note` in the configuration or as
+  arguments), `compare_degrees` repeats the warning, and it is in `document_metrics`.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

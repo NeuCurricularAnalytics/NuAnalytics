@@ -48,6 +48,8 @@ changes.
   - **Nominal and effective choice**: the number of ways a student can fill the major, and how
     many of them need no course from outside it. For every elective, whether its prerequisites
     fit: with every other choice, with some, or never.
+  - **Prerequisite share**: how many courses have a prerequisite recorded, a sign of how
+    complete the document is.
   - **Credit composition**: how the degree divides into required and elective credits,
     inside and outside the major.
 - **Reports**: HTML (interactive, with box plots and a term-by-term schedule), PDF (through

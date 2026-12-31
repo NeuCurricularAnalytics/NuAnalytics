@@ -72,6 +72,12 @@ reports_dir = "./reports"
 # reaching this one are highlighted in audit reports.
 prerequisite_chain_threshold = 4
 
+# How complete a degree's prerequisites are: the part of its courses that have one
+# recorded. Below the first an audit warns, since complexity is then close to a count
+# of courses. Up to the second it adds a note.
+prerequisite_share_warning = 0.15
+prerequisite_share_note = 0.25
+
 # ---------------------------------------------------------------------------
 # Degree analysis
 # ---------------------------------------------------------------------------

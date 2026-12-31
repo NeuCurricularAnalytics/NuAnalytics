@@ -38,6 +38,7 @@ mod filling;
 mod lists;
 mod needs;
 mod pool;
+mod prerequisites;
 mod reach;
 mod requisites;
 mod usable;
@@ -53,6 +54,7 @@ use credits::{Credits, Part};
 pub use effective::ChoiceMethod;
 use effective::EffectiveChoice;
 use pool::{is_open, PoolReader};
+pub use prerequisites::RecordedPrerequisites;
 pub use usable::{Because, LimitedOption, SetAside, UsableOptions, Works};
 
 /// How many options a pool needs for its credits to count as elective. A choice from fewer
@@ -145,6 +147,14 @@ pub struct DocumentMetrics {
     /// `usable_options`, as it would take too much work or text.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub effective_choice_cut: bool,
+    /// The part of the degree's courses that have a prerequisite recorded. It says how
+    /// complete the document is: where few have one, complexity is close to a count of
+    /// courses. `None` when the document defines no courses.
+    pub prerequisite_share: Option<f64>,
+    /// The courses with a prerequisite recorded.
+    pub courses_with_prerequisites: usize,
+    /// The courses the document defines.
+    pub courses_defined: usize,
     /// The choice of each requirement, for a look at one degree. `None` in
     /// [`Self::figures_of`].
     #[serde(flatten)]
@@ -239,6 +249,7 @@ impl DocumentMetrics {
             .collect();
         let bits = choices.iter().fold(0.0, |sum, (_, ways)| sum + ways.bits);
         let bits = Some(bits).filter(|bits| !choices.is_empty() && bits.is_finite());
+        let recorded = RecordedPrerequisites::of(&program.courses);
         // Where the ways are too many to count, so are those that can be used.
         let unknown = || EffectiveChoice {
             is_cut: !choices.is_empty(),
@@ -287,6 +298,9 @@ impl DocumentMetrics {
             needs_set_aside: effective.set_aside,
             incomplete_requirements: effective.incomplete,
             effective_choice_cut: effective.is_cut,
+            prerequisite_share: recorded.share(),
+            courses_with_prerequisites: recorded.with,
+            courses_defined: recorded.defined,
             by_requirement: by_requirement.then(|| ChoiceByRequirement {
                 nominal_choice_by_requirement: choice::by_requirement(&choices),
                 usable_options: effective.options,

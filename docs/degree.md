@@ -117,6 +117,7 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `nominal_choice_bits` | the same on a base-2 logarithm: each bit doubles the ways |
 | `nominal_choice_by_requirement` | the major's requirements that leave a choice, the widest first, each with its `id`, `name`, `ways` and `bits`. Not in `compare_degrees` |
 | `major_open_credits` | credits of the major any course can fill. Their choice cannot be counted, so the ways leave it out |
+| `prerequisite_share` | the part of the courses under `courses` that have a prerequisite recorded, with `courses_with_prerequisites` and `courses_defined`. It says how complete the document is, not what the degree is like ([the audit](#audit-audit) warns when it is low). Null when no courses are defined |
 | `short_pools` | ids of the major's requirements whose list has fewer options than it asks for: the document leaves options out, or one course is taken more than once, such as a seminar taken six times |
 | `effective_choice_ways` | the ways to fill the major in which every course has its prerequisites, so that no course has to be added ([how it is counted](#how-many-of-them-need-no-extra-course)). Where there is none, the ways that need the fewest extra courses. Null when it could not be worked out |
 | `effective_choice_bits` | the same on a base-2 logarithm |
@@ -549,10 +550,23 @@ as a gen-ed `select` over `"HUM:100+"` or `"*:100+"`. For those, pass
 nuanalytics degree audit path/to/degree.yaml
 ```
 
-Validates the degree, then adds two curriculum checks: upper-level courses that have no
-prerequisites, and major courses at the end of a long prerequisite chain. A chain counts as
-long at 4 courses; change that with
-`nuanalytics config set prerequisite_chain_threshold 5`. The report ends with a summary:
+Validates the degree, then adds three checks:
+
+- upper-level courses that have no prerequisites;
+- major courses at the end of a long prerequisite chain. A chain counts as long at 4 courses;
+  change that with `nuanalytics config set prerequisite_chain_threshold 5`;
+- how many courses have a prerequisite recorded at all.
+
+The last one is about the document, not the degree. A course without prerequisites, that no
+other course needs, adds 1 to complexity, so where few prerequisites were recorded, complexity
+is close to a count of courses and comparing it with other degrees misleads. Below 15% of the
+courses the audit warns, and up to 25% it adds a note. In three of four real degrees more than
+half of the courses have one. A low share is a reason to check the catalog and no proof of a
+mistake: some fields have few prerequisites by design. Change the limits with
+`nuanalytics config set prerequisite_share_warning 0.1` and `prerequisite_share_note`. A
+prerequisite counts when it names a course; "consent of instructor" and corequisites do not.
+
+The report ends with a summary:
 
 ```
 Audit Summary

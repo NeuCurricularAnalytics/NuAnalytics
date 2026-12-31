@@ -691,6 +691,7 @@ mod tests {
     }
 
     use super::*;
+    use crate::core::degree::audit::PrerequisiteShareLimits;
 
     fn args(degree: Option<&str>, content: Option<&str>, path: Option<&str>) -> DegreeSourceArgs {
         DegreeSourceArgs {
@@ -994,7 +995,7 @@ mod tests {
         ] {
             let outputs = [
                 validate::execute_json(&text, false, true),
-                audit::execute_json(&text, None, true),
+                audit::execute_json(&text, None, true, PrerequisiteShareLimits::default()),
                 analyze::execute_json(&text, &analyze::AnalyzeOptions::default()),
                 convert::execute_json(&text, &convert::ConvertOptions::default()),
                 course_detail::execute_json(&text, "CS101", false, None),

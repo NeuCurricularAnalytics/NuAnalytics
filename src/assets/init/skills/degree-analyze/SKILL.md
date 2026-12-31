@@ -91,6 +91,10 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
     `other_elective`, `other_required` and `not_modeled`, which add up to 1. More than a
     credit or two of `not_modeled` means the document leaves something out, often some of the
     free electives; say so.
+  - *Is the document complete enough to compare?* `prerequisite_share`: the part of the courses
+    with a prerequisite recorded. Below 0.15 complexity is close to a count of courses, so do
+    not compare it with other degrees; `compare_degrees` says so in `warnings`. It describes
+    the document and not the degree.
   - `elective_min_options` changes how many options a list needs to count as elective. Try
     another value to see how much of a figure rests on the usual five.
 - **Placeholders:** `FE01`, `ELEC001` and similar courses stand in for electives no

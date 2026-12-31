@@ -106,6 +106,8 @@ Keys are accepted bare (`level`) or with their section (`logging.level`).
 | `metrics_dir` | `paths` | Where `planner` and `degree analyze` write metrics. |
 | `reports_dir` | `paths` | Where reports are written. |
 | `prerequisite_chain_threshold` | `audit` | `degree audit` flags prerequisite chains at least this long. Default 4. |
+| `prerequisite_share_warning` | `audit` | `degree audit` warns when less than this part of the courses have a prerequisite recorded. Default 0.15. |
+| `prerequisite_share_note` | `audit` | From there up to this part it adds a note. Default 0.25. |
 | `calc_strategy` | `degree_analysis` | `median` (default) or `mean`. It is only recorded with the run: every report carries both. |
 | `max_plans` | `degree_analysis` | The most plans `degree analyze` analyzes. A degree with more is sampled; [Which plans](degree.md#which-plans) says how. Default 1000. |
 | `sample_plan_count` | `degree_analysis` | How many random plans to export in full (term schedules and CSVs). Statistics use every analyzed plan regardless. Default 5. |

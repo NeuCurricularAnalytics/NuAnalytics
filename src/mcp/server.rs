@@ -198,8 +198,9 @@ impl NuAnalyticsMcpServer {
     fn audit_degree(&self, Parameters(req): Parameters<AuditDegreeRequest>) -> String {
         let chain_threshold = req.chain_threshold;
         let include_missing_intermediate = req.include_missing_intermediate_prereqs.unwrap_or(true);
+        let limits = req.prerequisite_share_limits();
         self.run_yaml_tool("audit_degree", req.source, move |yaml, _| {
-            audit::execute_json(yaml, chain_threshold, include_missing_intermediate)
+            audit::execute_json(yaml, chain_threshold, include_missing_intermediate, limits)
         })
     }
 

@@ -6,10 +6,80 @@
 //! requirement-course collection across the two entry points.
 
 use super::course_reference::for_each_course;
+use super::document_metrics::RecordedPrerequisites;
 use crate::core::models::degree::Requirement;
 use crate::core::models::CourseGraphResult;
 use crate::core::DegreeProgram;
+use serde::Serialize;
 use std::collections::HashSet;
+
+/// Up to which part of a degree's courses having a prerequisite recorded is worth a remark.
+/// Rules of thumb: some fields have few prerequisites by design.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PrerequisiteShareLimits {
+    /// Below this, a warning.
+    pub warning: f64,
+    /// From there up to and including this, a note.
+    pub note: f64,
+}
+
+impl Default for PrerequisiteShareLimits {
+    fn default() -> Self {
+        Self {
+            warning: 0.15,
+            note: 0.25,
+        }
+    }
+}
+
+/// How much a remark on a document matters.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RemarkLevel {
+    /// The figures that depend on it mislead.
+    Warning,
+    /// Worth knowing.
+    Note,
+}
+
+/// Something about a document that its reader should know before relying on the figures.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Remark {
+    /// How much it matters.
+    pub level: RemarkLevel,
+    /// What it is, as a sentence.
+    pub message: String,
+}
+
+/// What to say of a degree with few prerequisites recorded. `None` where there are enough, or
+/// no courses at all.
+#[must_use]
+pub fn prerequisite_remark(
+    recorded: RecordedPrerequisites,
+    limits: PrerequisiteShareLimits,
+) -> Option<Remark> {
+    let share = recorded.share()?;
+    let level = if share < limits.warning {
+        RemarkLevel::Warning
+    } else if share <= limits.note {
+        RemarkLevel::Note
+    } else {
+        return None;
+    };
+    let message = format!(
+        "{} of {} courses ({:.1}%) have a prerequisite recorded. {}",
+        recorded.with,
+        recorded.defined,
+        share * 100.0,
+        match level {
+            RemarkLevel::Warning =>
+                "Complexity is close to a count of courses, and comparing it with other degrees \
+                 misleads: check the catalog for prerequisites the document leaves out.",
+            RemarkLevel::Note => "That is low: check the catalog for ones the document leaves out.",
+        }
+    );
+    Some(Remark { level, message })
+}
 
 /// Extract the numeric course level from a course key.
 ///

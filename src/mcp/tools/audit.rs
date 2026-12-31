@@ -6,8 +6,10 @@
 
 use crate::core::degree::audit::{
     detect_lowest_course_level, find_deep_chains, find_missing_intermediate_prereqs,
-    find_upper_level_without_prereqs, MissingIntermediateFinding,
+    find_upper_level_without_prereqs, prerequisite_remark, MissingIntermediateFinding,
+    PrerequisiteShareLimits, Remark,
 };
+use crate::core::degree::document_metrics::RecordedPrerequisites;
 use crate::core::degree::{parse_degree_auto, DegreeParseError};
 use crate::core::models::CourseGraph;
 use crate::core::validate_degree_program;
@@ -48,6 +50,29 @@ pub struct AuditDegreeRequest {
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_missing_intermediate_prereqs: Option<bool>,
+
+    /// Below which part of its courses having a prerequisite recorded the degree gets a
+    /// warning.
+    #[schemars(
+        description = "prerequisite_remark warns below this part of courses with a prerequisite recorded (default 0.15)"
+    )]
+    pub prerequisite_share_warning: Option<f64>,
+
+    /// Up to which part it gets a note.
+    #[schemars(description = "prerequisite_remark notes up to this part (default 0.25)")]
+    pub prerequisite_share_note: Option<f64>,
+}
+
+impl AuditDegreeRequest {
+    /// The limits asked for, or the usual ones.
+    #[must_use]
+    pub fn prerequisite_share_limits(&self) -> PrerequisiteShareLimits {
+        let usual = PrerequisiteShareLimits::default();
+        PrerequisiteShareLimits {
+            warning: self.prerequisite_share_warning.unwrap_or(usual.warning),
+            note: self.prerequisite_share_note.unwrap_or(usual.note),
+        }
+    }
 }
 
 /// A course missing expected prerequisites
@@ -159,6 +184,13 @@ pub struct AuditResponse {
     pub institution: Option<String>,
     /// Total courses defined
     pub total_courses: usize,
+    /// The courses with a prerequisite recorded.
+    pub courses_with_prerequisites: usize,
+    /// Their part of all courses, which says how complete the document is. Null when it
+    /// defines no courses.
+    pub prerequisite_share: Option<f64>,
+    /// What to say of a low share. Null when it is not low.
+    pub prerequisite_remark: Option<Remark>,
     /// Structured hints about the next MCP call worth making, based on the
     /// audit outcome (deep chains → render the worst plan, etc.).
     pub tool_followups: Vec<ToolFollowup>,
@@ -176,6 +208,7 @@ pub fn execute(
     yaml_content: &str,
     chain_threshold: Option<usize>,
     include_missing_intermediate_prereqs: bool,
+    limits: PrerequisiteShareLimits,
 ) -> AuditResponse {
     let threshold = chain_threshold.unwrap_or(DEFAULT_CHAIN_THRESHOLD);
 
@@ -196,6 +229,9 @@ pub fn execute(
                 degree_name: None,
                 institution: None,
                 total_courses: 0,
+                courses_with_prerequisites: 0,
+                prerequisite_share: None,
+                prerequisite_remark: None,
                 tool_followups: vec![ToolFollowup {
                     tool: TOOL_VALIDATE_DEGREE,
                     reason: "audit_degree couldn't parse the YAML; validate_degree surfaces the parse error in a more structured form.".to_string(),
@@ -262,6 +298,7 @@ pub fn execute(
         validation.errors.is_empty() && missing_prereqs.is_empty() && deep_chains.is_empty();
 
     let tool_followups = build_audit_followups(passed, &missing_prereqs, &deep_chains);
+    let recorded = RecordedPrerequisites::of(&program.courses);
 
     AuditResponse {
         passed,
@@ -276,6 +313,9 @@ pub fn execute(
         degree_name: Some(program.degree.name.clone()),
         institution: program.degree.institution.clone(),
         total_courses: program.courses.len(),
+        courses_with_prerequisites: recorded.with,
+        prerequisite_share: recorded.share(),
+        prerequisite_remark: prerequisite_remark(recorded, limits),
         tool_followups,
     }
 }
@@ -326,11 +366,13 @@ pub fn execute_json(
     yaml_content: &str,
     chain_threshold: Option<usize>,
     include_missing_intermediate_prereqs: bool,
+    limits: PrerequisiteShareLimits,
 ) -> String {
     let response = execute(
         yaml_content,
         chain_threshold,
         include_missing_intermediate_prereqs,
+        limits,
     );
     crate::core::json::to_json_pretty(&response)
 }
@@ -359,6 +401,7 @@ fn classify_prereq_scope(course_key: &str, program: &DegreeProgram) -> &'static 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::core::degree::audit::RemarkLevel;
 
     const VALID_YAML: &str = r#"
 degree:
@@ -392,9 +435,72 @@ courses:
     prerequisites_raw: "CS101"
 "#;
 
+    /// Issue 34: a document of `defined` courses of which `with` have a prerequisite.
+    fn degree_with(with: usize, defined: usize) -> String {
+        let courses: Vec<String> = (0..defined)
+            .map(|i| {
+                let needs = if i > 0 && i <= with {
+                    ", prerequisites: CS0"
+                } else {
+                    ""
+                };
+                format!("  CS{i}: {{ title: C, prefix: CS, number: '{i}', credits: 3{needs} }}\n")
+            })
+            .collect();
+        format!(
+            "degree: {{ id: t, name: T }}\nrequirements: {{}}\ncourses:\n{}",
+            courses.concat()
+        )
+    }
+
+    #[test]
+    fn few_recorded_prerequisites_are_remarked_on_by_how_few_they_are() {
+        let audit = |with: usize, defined: usize, limits: PrerequisiteShareLimits| {
+            let response = execute(&degree_with(with, defined), None, false, limits);
+            assert_eq!(response.courses_with_prerequisites, with);
+            (
+                response.prerequisite_share.expect("courses"),
+                response.prerequisite_remark,
+            )
+        };
+        let usual = PrerequisiteShareLimits::default();
+        let level = |with, defined| audit(with, defined, usual).1.map(|remark| remark.level);
+        // 10%, 14.9%, 15%, 25% and just above.
+        assert_eq!(level(4, 40), Some(RemarkLevel::Warning));
+        assert_eq!(level(149, 1000), Some(RemarkLevel::Warning));
+        assert_eq!(level(15, 100), Some(RemarkLevel::Note));
+        assert_eq!(level(25, 100), Some(RemarkLevel::Note));
+        assert_eq!(level(26, 100), None);
+        let (share, remark) = audit(4, 40, usual);
+        assert!((share - 0.1).abs() < 1e-12);
+        let message = remark.expect("a warning").message;
+        assert!(
+            message.starts_with("4 of 40 courses (10.0%) have a prerequisite"),
+            "{message}"
+        );
+        let strict = PrerequisiteShareLimits {
+            warning: 0.3,
+            note: 0.5,
+        };
+        let level = |with| audit(with, 10, strict).1.map(|remark| remark.level);
+        assert_eq!(level(2), Some(RemarkLevel::Warning));
+        assert_eq!((level(3), level(6)), (Some(RemarkLevel::Note), None));
+
+        let none = execute(
+            "degree: { id: t, name: T }\nrequirements: {}\ncourses: {}\n",
+            None,
+            false,
+            usual,
+        );
+        assert_eq!(
+            (none.prerequisite_share, none.prerequisite_remark),
+            (None, None)
+        );
+    }
+
     #[test]
     fn test_audit_valid_degree() {
-        let response = execute(VALID_YAML, None, false);
+        let response = execute(VALID_YAML, None, false, PrerequisiteShareLimits::default());
         assert!(response.parse_error.is_none());
         assert_eq!(response.total_courses, 2);
         assert_eq!(response.degree_name, Some("Test Program".to_string()));
@@ -402,14 +508,19 @@ courses:
 
     #[test]
     fn test_audit_malformed_yaml() {
-        let response = execute("not: valid: yaml: {{", None, false);
+        let response = execute(
+            "not: valid: yaml: {{",
+            None,
+            false,
+            PrerequisiteShareLimits::default(),
+        );
         assert!(!response.passed);
         assert!(response.parse_error.is_some());
     }
 
     #[test]
     fn test_audit_json_output() {
-        let json = execute_json(VALID_YAML, None, false);
+        let json = execute_json(VALID_YAML, None, false, PrerequisiteShareLimits::default());
         let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
         assert!(parsed["total_courses"].as_u64().unwrap() > 0);
     }
@@ -425,7 +536,12 @@ courses:
 
     #[test]
     fn test_audit_with_custom_threshold() {
-        let response = execute(VALID_YAML, Some(1), false);
+        let response = execute(
+            VALID_YAML,
+            Some(1),
+            false,
+            PrerequisiteShareLimits::default(),
+        );
         // With threshold 1, even CS201 (1 prereq) might be flagged
         assert!(response.parse_error.is_none());
         assert_eq!(response.chain_threshold, 1);
@@ -468,7 +584,7 @@ courses:
     number: "340"
     credits: 3
 "#;
-        let response = execute(yaml, None, false);
+        let response = execute(yaml, None, false, PrerequisiteShareLimits::default());
         let cs = response
             .missing_prerequisites
             .iter()
@@ -512,7 +628,7 @@ courses:
     number: "300"
     credits: 4
 "#;
-        let response = execute(yaml, None, false);
+        let response = execute(yaml, None, false, PrerequisiteShareLimits::default());
         let cs = response
             .missing_prerequisites
             .iter()
@@ -566,7 +682,7 @@ courses:
     credits: 3
     prerequisites_raw: "CS300"
 "#;
-        let response = execute(yaml, Some(3), false);
+        let response = execute(yaml, Some(3), false, PrerequisiteShareLimits::default());
         let cs400 = response
             .deep_chains
             .iter()
@@ -630,7 +746,7 @@ courses:
     credits: 3
     prerequisites_raw: "CS300"
 "#;
-        let response = execute(yaml, Some(3), false);
+        let response = execute(yaml, Some(3), false, PrerequisiteShareLimits::default());
         assert!(!response.deep_chains.is_empty());
         assert!(
             response
@@ -675,7 +791,7 @@ courses:
     number: "300"
     credits: 4
 "#;
-        let response = execute(yaml, None, false);
+        let response = execute(yaml, None, false, PrerequisiteShareLimits::default());
         assert!(response
             .missing_prerequisites
             .iter()
@@ -730,7 +846,7 @@ courses:
     credits: 4
     prerequisites_raw: "CS150B"
 "#;
-        let response = execute(yaml, None, true);
+        let response = execute(yaml, None, true, PrerequisiteShareLimits::default());
         assert!(
             response
                 .missing_intermediate_prereqs
@@ -781,9 +897,9 @@ courses:
     credits: 4
     prerequisites_raw: "CS150B"
 "#;
-        let response = execute(yaml, None, false);
+        let response = execute(yaml, None, false, PrerequisiteShareLimits::default());
         assert!(response.missing_intermediate_prereqs.is_empty());
-        let json = execute_json(yaml, None, false);
+        let json = execute_json(yaml, None, false, PrerequisiteShareLimits::default());
         assert!(
             !json.contains("missing_intermediate_prereqs"),
             "field must be skipped from JSON when empty"
@@ -816,7 +932,7 @@ courses:
     number: "101"
     credits: 4
 "#;
-        let response = execute(yaml, None, false);
+        let response = execute(yaml, None, false, PrerequisiteShareLimits::default());
         assert!(!response.passed);
         assert!(response.validation_errors > 0);
     }
