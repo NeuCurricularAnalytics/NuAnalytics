@@ -156,7 +156,10 @@ impl DegreeReportGenerator {
                     "selected_plans_count",
                     ctx.selected_plans.total_count().to_string(),
                 ),
-                ("stats_section", Self::render_degree_stats(degree_stats)),
+                (
+                    "stats_section",
+                    Self::render_degree_stats(degree_stats) + &choice_section::cards(ctx.document),
+                ),
                 ("choice_section", choice_section::render(ctx.document)),
                 ("box_plots", Self::render_box_plots(degree_stats)),
                 ("course_stats_table", Self::render_course_stats_table(ctx)),

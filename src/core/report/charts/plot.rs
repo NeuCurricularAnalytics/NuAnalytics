@@ -9,7 +9,7 @@ pub const WIDTH: f64 = 860.0;
 
 /// The width of the column with the names of the rows, and of the one with their values.
 pub const LABELS: f64 = 230.0;
-pub const ENDS: f64 = 120.0;
+pub const ENDS: f64 = 150.0;
 
 /// The size of text, and the space for a line of it.
 pub const TEXT: f64 = 13.0;

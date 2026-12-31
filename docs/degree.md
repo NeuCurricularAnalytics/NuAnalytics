@@ -522,6 +522,7 @@ The title of a chart states its result. Point at a part of it for the exact figu
 | Chart | Shows |
 |---|---|
 | How the degree divides | [The composition](#the-composition): what the major requires and leaves to choose, and the same for the rest. An empty part with a dashed edge is what the document leaves out |
+| Elective share | Credits from pools, open credits, and the rest, from 0% to 100% of the degree. The share is also a card under Degree Statistics |
 
 ## Validate (`validate`)
 
