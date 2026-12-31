@@ -15,13 +15,13 @@ pub struct LedgerRow {
     pub name: String,
     /// A remark below the name. Empty for none.
     pub remark: String,
-    /// Its amount, as text.
-    pub amount: String,
+    /// Its amounts, as text, one for each column of them.
+    pub amounts: Vec<String>,
     /// Its parts, on the scale all rows share.
     pub parts: Vec<Segment>,
 }
 
-/// Rows under one heading.
+/// Rows under one heading, or without one where its name is empty.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LedgerGroup {
     /// The heading.
@@ -30,11 +30,11 @@ pub struct LedgerGroup {
     pub rows: Vec<LedgerRow>,
 }
 
-/// Groups of rows, each with a name, an amount and a bar of parts.
+/// Groups of rows, each with a name, its amounts and a bar of parts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Ledger {
     /// What the names, the amounts and the bars are.
-    pub columns: [String; 3],
+    pub columns: Vec<String>,
     /// The groups, from the top.
     pub groups: Vec<LedgerGroup>,
     /// With more rows than this it is closed at first.
@@ -56,16 +56,29 @@ impl Ledger {
         let lengths = rows().map(|row| row.parts.iter().map(|part| part.value).sum());
         let axis = Axis::whole(lengths.fold(0.0, f64::max));
         let mut html = String::from("<table class=\"chart-ledger\">\n<thead><tr>");
-        for column in &self.columns {
-            let _ = write!(html, "<th scope=\"col\">{}</th>", escape_html(column));
+        for (column, place) in self.columns.iter().zip(1..) {
+            let class = if place == 1 || place == self.columns.len() {
+                ""
+            } else {
+                " class=\"amount\""
+            };
+            let _ = write!(
+                html,
+                "<th scope=\"col\"{class}>{}</th>",
+                escape_html(column)
+            );
         }
         html.push_str("</tr></thead>\n");
         for group in &self.groups {
-            let _ = writeln!(
-                html,
-                "<tbody>\n<tr class=\"group\"><th colspan=\"3\" scope=\"rowgroup\">{}</th></tr>",
-                escape_html(&group.name)
-            );
+            html.push_str("<tbody>\n");
+            if !group.name.is_empty() {
+                let _ = writeln!(
+                    html,
+                    "<tr class=\"group\"><th colspan=\"{}\" scope=\"rowgroup\">{}</th></tr>",
+                    self.columns.len(),
+                    escape_html(&group.name)
+                );
+            }
             for row in &group.rows {
                 html += &row.draw(&axis);
             }
@@ -105,10 +118,13 @@ impl LedgerRow {
                 bar(&self.parts, axis, (0.0, PLOT), HEIGHT / 2.0, BAR)
             )
         };
+        let mut amounts = String::new();
+        for amount in &self.amounts {
+            let _ = write!(amounts, "<td class=\"amount\">{}</td>", escape_html(amount));
+        }
         format!(
-            "<tr><td>{}{remark}</td><td class=\"amount\">{}</td><td>{drawing}</td></tr>\n",
-            named(&self.name),
-            escape_html(&self.amount)
+            "<tr><td>{}{remark}</td>{amounts}<td>{drawing}</td></tr>\n",
+            named(&self.name)
         )
     }
 }

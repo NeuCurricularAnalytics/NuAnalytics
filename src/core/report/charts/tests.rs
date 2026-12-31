@@ -299,12 +299,12 @@ fn a_row_of_a_table_is_a_name_an_amount_and_a_bar() {
     let row = |name: &str, remark: &str, parts| LedgerRow {
         name: name.to_string(),
         remark: remark.to_string(),
-        amount: "9".to_string(),
+        amounts: vec!["9".to_string()],
         parts,
     };
     let long = "A requirement with a name that explains itself at length, ".repeat(4);
     let ledger = Ledger {
-        columns: ["Name", "Credits", "Kind"].map(str::to_string),
+        columns: ["Name", "Credits", "Kind"].map(str::to_string).to_vec(),
         groups: vec![LedgerGroup {
             name: "Major".to_string(),
             rows: vec![
@@ -386,13 +386,13 @@ fn no_name_from_a_degree_is_read_as_markup() {
     // A name that is cut has all of it in an attribute.
     let long = HOSTILE.repeat(9) + "\" onmouseover=\"x";
     let ledger = Ledger {
-        columns: [HOSTILE; 3].map(str::to_string),
+        columns: [HOSTILE; 3].map(str::to_string).to_vec(),
         groups: vec![LedgerGroup {
             name: HOSTILE.into(),
             rows: vec![LedgerRow {
                 name: long,
                 remark: HOSTILE.into(),
-                amount: HOSTILE.into(),
+                amounts: vec![HOSTILE.into()],
                 parts: vec![part("\" onload=\"x")],
             }],
         }],

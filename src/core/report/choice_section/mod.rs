@@ -7,6 +7,7 @@
 mod composition;
 mod elective;
 mod free_electives;
+mod nominal;
 mod requirements;
 
 use crate::core::degree::document_metrics::DocumentMetrics;
@@ -22,7 +23,7 @@ pub fn render(program: &DegreeProgram, metrics: &DocumentMetrics) -> String {
 /// The cards that "Degree Statistics" has of it.
 #[must_use]
 pub fn cards(metrics: &DocumentMetrics) -> String {
-    elective::card(metrics)
+    [elective::card(metrics), nominal::card(metrics)].concat()
 }
 
 /// The charts of the section, in order.
@@ -32,8 +33,12 @@ fn charts_of(program: &DegreeProgram, metrics: &DocumentMetrics) -> Vec<Chart> {
         elective::chart(metrics),
         requirements::chart(program, metrics),
         free_electives::chart(program, metrics),
+        nominal::chart(program, metrics),
     ]
 }
+
+/// With more rows than this a table is closed at first.
+const MOST_ROWS: usize = 25;
 
 /// Why a degree has no shares.
 const NO_CREDITS: &str =

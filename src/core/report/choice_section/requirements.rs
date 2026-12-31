@@ -2,15 +2,13 @@
 
 use std::cmp::Reverse;
 
+use super::MOST_ROWS;
 use crate::core::degree::document_metrics::{DocumentMetrics, RequirementCredits};
 use crate::core::models::DegreeProgram;
 use crate::core::report::charts::{
     amount, Body, Chart, Color, Fill, Ledger, LedgerGroup, LedgerRow, LegendEntry,
     RequirementLabels, Segment, Table,
 };
-
-/// With more requirements than this the table is closed at first.
-const MOST_OPEN: usize = 25;
 
 /// The kinds of choice, with their name and color.
 const KINDS: [(&str, Color); 4] = [
@@ -44,14 +42,16 @@ pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Chart {
     ];
     let groups = groups.into_iter().filter(|(_, _, rows)| !rows.is_empty());
     let ledger = Ledger {
-        columns: ["Requirement", "Credits", "By kind of choice"].map(str::to_string),
+        columns: ["Requirement", "Credits", "By kind of choice"]
+            .map(str::to_string)
+            .to_vec(),
         groups: groups
             .map(|(name, sum, rows)| LedgerGroup {
                 name: format!("{name}: {} credits", amount(sum)),
                 rows: rows.into_iter().map(|of| row(of, &labels)).collect(),
             })
             .collect(),
-        most_open: MOST_OPEN,
+        most_open: MOST_ROWS,
     };
     let totals = [
         metrics.fixed_credits,
@@ -106,7 +106,7 @@ fn row(of: &RequirementCredits, labels: &RequirementLabels) -> LedgerRow {
     LedgerRow {
         name: labels.label(&of.requirement).to_string(),
         remark: remark.unwrap_or_default(),
-        amount: amount(of.total()),
+        amounts: vec![amount(of.total())],
         parts: parts.collect(),
     }
 }

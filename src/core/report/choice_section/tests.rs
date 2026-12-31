@@ -4,7 +4,8 @@ use super::charts_of;
 use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::parse_degree_auto;
 use crate::core::models::DegreeProgram;
-use crate::core::report::charts::Chart;
+use crate::core::report::charts::{Body, Chart};
+use crate::test_util::assert_empty;
 
 /// Forty 3-credit courses `X1` to `X40`.
 fn courses() -> String {
@@ -373,6 +374,78 @@ mod free_electives {
             "Free electives take 1 credit, 100.0% of the degree"
         );
         assert!(!one[3].render().contains("to graduate"));
+    }
+}
+
+mod nominal {
+    use super::*;
+
+    #[test]
+    fn each_requirement_has_its_ways_and_they_add_up_as_bits() {
+        let chart = &charts("  total_credits: 120\n", &worked_example())[4];
+        // 1 of 3, and 3 of 20: 3 and 1,140 ways.
+        assert_eq!(
+            chart.title,
+            "The major can be filled in 3,420 ways (11.7 bits)"
+        );
+        assert_eq!(
+            rows(chart),
+            [
+                "X21 and 19 others | 1,140 | 10.15",
+                "X21, X22 or X23 | 3 | 1.58",
+                "All together | 3,420 | 11.74"
+            ]
+        );
+        let page = chart.render();
+        let drawn = bars(&page);
+        assert_eq!(drawn[0], ("10.2 bits, 1,140 ways".to_string(), 418.0));
+        // 1.585 of 10.155 bits.
+        assert!((drawn[1].1 - 63.55).abs() < 0.1, "{drawn:?}");
+        assert!(page.contains("1 requirement offers no choice.</p>"));
+        assert!(!page.contains("fewer options"));
+        let card = cards("  total_credits: 120\n", &worked_example());
+        assert!(card.contains(">3,420 ways<") && card.contains(">11.7 bits<"));
+    }
+
+    #[test]
+    fn a_list_that_is_too_short_is_marked_and_has_no_bar() {
+        let short =
+            "  short: { type: select, category: major, count: 3, from: { courses: [X1, X2] } }\n";
+        let chart = &charts("", short)[4];
+        assert_eq!(chart.title, "The major leaves nothing to choose");
+        let page = chart.render();
+        assert!(page.contains("It lists fewer options than are to be taken"));
+        assert_empty(&bars(&page));
+        // Inside a choice of paths the others still count.
+        let paths = "  paths: { type: one_of, category: major, options: [{ id: a, name: A, requirements: [{ type: select, count: 3, from: { courses: [X1, X2] } }] }, { id: b, name: B, requirements: [{ type: all, courses: [X3] }] }] }\n";
+        let page = charts("", paths)[4].render();
+        assert!(page.contains("A list in it has fewer options"));
+        assert!(page.contains("2 ways (1.0 bits)"));
+    }
+
+    #[test]
+    fn a_major_without_a_choice_that_counts_is_a_sentence() {
+        let fixed = "  core: { type: all, category: major, courses: [X1, X2] }\n";
+        let chart = &charts("", fixed)[4];
+        assert_eq!(chart.title, "The major leaves nothing to choose");
+        assert_eq!(
+            chart.body,
+            Body::Sentence("1 requirement offers no choice.".to_string())
+        );
+        let open = format!("{fixed}  slot: {{ type: select, category: major, credits: 6, from: {{ include: ['*:*'] }} }}\n");
+        let chart = &charts("", &open)[4];
+        assert_eq!(chart.title, "The major leaves only open credits to choose");
+        let page = chart.render();
+        assert!(page.contains("1 requirement offers no choice. Any course can fill 6 credits"));
+        assert!(!page.contains("<table"));
+    }
+
+    #[test]
+    fn a_degree_without_a_major_says_why_there_is_no_number() {
+        let page = charts("", "  core: { type: all, courses: [X1] }\n")[4].render();
+        assert!(page.contains("Not available: no requirement with credits has the category major"));
+        let card = cards("", "  core: { type: all, courses: [X1] }\n");
+        assert!(card.contains("no requirement is tagged for it"));
     }
 }
 
