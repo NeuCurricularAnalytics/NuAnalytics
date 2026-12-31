@@ -134,6 +134,9 @@ default), the degree as written, or `trimmed`, the degree
   in `analyze_degree`. That tool reads the degree it reports on, so with `variant="trimmed"`
   they describe the trimmed degree, which has fewer options. `compare_degrees` always reads
   the program's full degree.
+- **`cv`** under `complexity`, `longest_delay` and `total_credits` is the
+  [coefficient of variation](degree.md#output) over the plans, null for fewer than two. A
+  stored program in `compare_degrees` has `complexity_cv`, `delay_cv` and `credits_cv`.
 - **`fresh=true`** analyzes a stored program again instead. For `compare_degrees` it is
   `metrics="fresh"`. The settings that shape a run (`max_plans`, `include_courses`,
   `random_seed`, `analysis_timeout_seconds` and `target_course`) are refused for a stored

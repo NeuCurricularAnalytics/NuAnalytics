@@ -17,7 +17,7 @@ use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::degree::json_parser::to_unified_value;
 use crate::core::models::DegreeProgram;
 use crate::core::report::plan_export::sanitize_filename;
-use crate::core::statistics::aggregator::{MetricStats, MetricsAggregator};
+use crate::core::statistics::aggregator::{MetricsAggregator, VariedStats};
 use crate::core::statistics::DescriptiveStats;
 
 /// One term of a selected plan's schedule (mirrors the MCP `analyze_degree`
@@ -136,9 +136,9 @@ pub fn build_degree_report(
                     "analyzer_version": env!("CARGO_PKG_VERSION"),
                 },
                 "metrics": {
-                    "complexity": degree_stats.total_complexity,
-                    "delay": degree_stats.longest_delay,
-                    "credits": degree_stats.total_credits,
+                    "complexity": degree_stats.varied(&degree_stats.total_complexity),
+                    "delay": degree_stats.varied(&degree_stats.longest_delay),
+                    "credits": degree_stats.varied(&degree_stats.total_credits),
                     // Computed by the aggregator since PR #24 and dropped here until
                     // 2026-09-22: the per-course block below picks up new fields
                     // automatically because it serialises the whole stats struct, but
@@ -275,11 +275,11 @@ pub struct ProgramRollup {
     /// Number of plan variations analyzed.
     pub variations_run: usize,
     /// Degree-level total-complexity statistics.
-    pub complexity: MetricStats,
+    pub complexity: VariedStats,
     /// Degree-level longest-delay statistics.
-    pub delay: MetricStats,
+    pub delay: VariedStats,
     /// Degree-level total-credits statistics.
-    pub credits: MetricStats,
+    pub credits: VariedStats,
 }
 
 impl ProgramRollup {
@@ -292,9 +292,9 @@ impl ProgramRollup {
             name: program.degree.name.clone(),
             tags: program.degree.tags.clone(),
             variations_run: aggregator.plan_count(),
-            complexity: stats.total_complexity,
-            delay: stats.longest_delay,
-            credits: stats.total_credits,
+            complexity: stats.varied(&stats.total_complexity),
+            delay: stats.varied(&stats.longest_delay),
+            credits: stats.varied(&stats.total_credits),
         }
     }
 }
@@ -327,9 +327,9 @@ pub fn export_school_report_json(
         })
         .collect();
 
-    let complexity_medians: Vec<f64> = programs.iter().map(|p| p.complexity.median).collect();
-    let delay_medians: Vec<f64> = programs.iter().map(|p| p.delay.median).collect();
-    let credit_medians: Vec<f64> = programs.iter().map(|p| p.credits.median).collect();
+    let complexity_medians: Vec<f64> = programs.iter().map(|p| p.complexity.stats.median).collect();
+    let delay_medians: Vec<f64> = programs.iter().map(|p| p.delay.stats.median).collect();
+    let credit_medians: Vec<f64> = programs.iter().map(|p| p.credits.stats.median).collect();
 
     let report = json!({
         "school": school,
@@ -563,7 +563,7 @@ mod tests {
         assert_eq!(rollup.tags.as_deref(), Some(&["ai".to_string()][..]));
         assert_eq!(rollup.variations_run, 2);
         // per-plan total complexity = 10 then 20 -> mean 15.
-        assert!((rollup.complexity.mean - 15.0).abs() < 1e-9);
+        assert!((rollup.complexity.stats.mean - 15.0).abs() < 1e-9);
     }
 
     #[test]
@@ -584,6 +584,13 @@ mod tests {
         assert_eq!(v["program_count"], 1);
         assert!(v["school_metrics"]["complexity"].is_object());
         assert_eq!(v["programs"].as_array().unwrap().len(), 1);
+        // 10 and 20: a deviation of 5 over a mean of 15.
+        let complexity = &v["programs"][0]["metrics"]["complexity"];
+        assert!(
+            (f(complexity, "cv") - 1.0 / 3.0).abs() < 1e-9,
+            "{complexity}"
+        );
+        assert!((f(complexity, "median") - 15.0).abs() < 1e-9);
     }
 
     #[test]

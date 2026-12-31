@@ -35,6 +35,10 @@ changes.
     each from a course with no prerequisites to a course nothing depends on.
   - **Chain length**: the number of courses in the longest prerequisite chain ending at
     the course.
+- **Statistics of a degree's plans** for complexity, longest delay and credits: range, mean and
+  standard deviation, for the first two the median and quartiles, and the **coefficient of
+  variation**, which says how much a student's choices change the figure and compares between
+  degrees.
 - **Metrics of a degree's requirements**, which need no plans
   ([explained here](docs/degree.md#what-the-requirements-leave-open)):
   - **Elective share**, of the whole degree and of the major: the part of the credits a

@@ -147,6 +147,17 @@ pub struct MetricStatsJson {
     pub std_dev: f64,
 }
 
+/// [`MetricStatsJson`] with the metric's coefficient of variation over the plans.
+#[derive(Debug, Serialize)]
+pub struct VariedStatsJson {
+    /// The summary.
+    #[serde(flatten)]
+    pub stats: MetricStatsJson,
+    /// Coefficient of variation: the standard deviation over the mean, so how much a
+    /// student's choices change the metric. `None` for fewer than 2 plans or a mean of 0.
+    pub cv: Option<f64>,
+}
+
 /// Summary of a selected plan
 #[derive(Debug, Serialize)]
 pub struct PlanSummaryJson {
@@ -268,11 +279,11 @@ pub struct AnalysisResponse {
     pub seed_used: u64,
 
     /// Aggregate complexity statistics across all plans
-    pub complexity: Option<MetricStatsJson>,
+    pub complexity: Option<VariedStatsJson>,
     /// Aggregate longest delay statistics
-    pub longest_delay: Option<MetricStatsJson>,
+    pub longest_delay: Option<VariedStatsJson>,
     /// Aggregate total credits statistics
-    pub total_credits: Option<MetricStatsJson>,
+    pub total_credits: Option<VariedStatsJson>,
     /// Aggregate average chain length per plan (mean of per-course chain lengths)
     pub avg_chain_length: Option<MetricStatsJson>,
     /// What the degree's requirements ask for and leave open, read from the document and so
@@ -544,7 +555,11 @@ fn build_response(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> Analysi
     let is_full_population = view.is_full_population();
     let was_truncated = !is_full_population;
     let population_size = view.population_size();
-    let complexity_stats = metric_stats_json(&degree_stats.total_complexity);
+    let varied = |stats: &MetricStats| VariedStatsJson {
+        stats: metric_stats_json(stats),
+        cv: stats.cv(degree_stats.plan_count),
+    };
+    let complexity_stats = varied(&degree_stats.total_complexity);
     let tool_followups = build_analysis_followups(
         view,
         &selected_plans,
@@ -583,8 +598,8 @@ fn build_response(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> Analysi
             .fresh_run()
             .and_then(|fresh| recommend_max_plans(fresh, Some(&complexity_stats), was_truncated)),
         complexity: Some(complexity_stats),
-        longest_delay: Some(metric_stats_json(&degree_stats.longest_delay)),
-        total_credits: Some(metric_stats_json(&degree_stats.total_credits)),
+        longest_delay: Some(varied(&degree_stats.longest_delay)),
+        total_credits: Some(varied(&degree_stats.total_credits)),
         avg_chain_length: Some(metric_stats_json(&degree_stats.avg_chain_length)),
         document_metrics: Some(DocumentMetrics::of(
             view.program,
@@ -643,14 +658,6 @@ fn build_per_course_metrics(
 /// 10 % is a reasonable rule-of-thumb for plan-complexity distributions —
 /// tighten when callers report still seeing meaningful shifts above it.
 const STABLE_CV_THRESHOLD: f64 = 0.10;
-
-/// Coefficient of variation of the complexity distribution, when computable
-/// (`std_dev / |mean|`). `None` when there are no stats or the mean is ~0.
-fn complexity_cv(complexity: Option<&MetricStatsJson>) -> Option<f64> {
-    complexity
-        .filter(|s| s.mean.abs() > f64::EPSILON)
-        .map(|s| s.std_dev / s.mean.abs())
-}
 
 /// The next `max_plans` worth trying to widen a truncated sample: double the
 /// current cap, capped at the population estimate so we never recommend more
@@ -713,13 +720,13 @@ fn time_limit_followup(artifacts: &DegreeAnalysis, cv: Option<f64>) -> ToolFollo
 /// conclusions); otherwise the doubled-and-capped `next_max_plans`.
 fn recommend_max_plans(
     artifacts: &DegreeAnalysis,
-    complexity: Option<&MetricStatsJson>,
+    complexity: Option<&VariedStatsJson>,
     was_truncated: bool,
 ) -> Option<usize> {
     if !was_truncated || !a_larger_cap_adds_plans(artifacts) {
         return None;
     }
-    match complexity_cv(complexity) {
+    match complexity.and_then(|stats| stats.cv) {
         Some(cv) if cv < STABLE_CV_THRESHOLD => Some(artifacts.max_plans()),
         _ => Some(next_max_plans(artifacts)),
     }
@@ -732,7 +739,7 @@ fn recommend_max_plans(
 fn build_analysis_followups(
     view: &AnalysisView<'_>,
     selected_plans: &[PlanSummaryJson],
-    complexity: Option<&MetricStatsJson>,
+    complexity: Option<&VariedStatsJson>,
     was_truncated: bool,
     is_full_population: bool,
 ) -> Vec<ToolFollowup> {
@@ -740,7 +747,10 @@ fn build_analysis_followups(
     let plans_analyzed = view.plans_analyzed();
 
     if let Some(run) = view.fresh_run().filter(|run| run.time_limit_reached) {
-        followups.push(time_limit_followup(run, complexity_cv(complexity)));
+        followups.push(time_limit_followup(
+            run,
+            complexity.and_then(|stats| stats.cv),
+        ));
         return finalize_followups(followups, selected_plans);
     }
 
@@ -750,7 +760,7 @@ fn build_analysis_followups(
         // Coefficient of variation lets us decide whether bumping the cap
         // is worth the budget. A small CV (<10 %) means the medians have
         // stabilised — rerunning at 2× burns context for marginal change.
-        let cv = complexity_cv(complexity);
+        let cv = complexity.and_then(|stats| stats.cv);
 
         if let Some(cv) = cv {
             if cv < STABLE_CV_THRESHOLD {
@@ -1780,16 +1790,11 @@ courses:
 
     #[test]
     fn a_run_the_clock_stopped_is_told_to_take_longer_not_to_raise_the_cap() {
-        let unstable = MetricStatsJson {
-            mean: 10.0,
-            std_dev: 5.0,
-            ..MetricStatsJson::default()
+        let varied = |cv: f64| VariedStatsJson {
+            stats: MetricStatsJson::default(),
+            cv: Some(cv),
         };
-        let stable = MetricStatsJson {
-            mean: 10.0,
-            std_dev: 0.1,
-            ..MetricStatsJson::default()
-        };
+        let (unstable, stable) = (varied(0.5), varied(0.01));
         let mut run = sampled_run(500);
         run.time_limit_reached = true;
         // Below the cap, and above it: the clock came first either way.

@@ -145,6 +145,15 @@ pub struct MetricStats {
 }
 
 impl MetricStats {
+    /// The coefficient of variation over `plans` plans: the standard deviation as a part of
+    /// the mean. It says how much a student's choices change the metric, and unlike the
+    /// deviation compares between degrees. `None` for a mean of 0, or fewer than 2 plans,
+    /// which cannot vary.
+    #[must_use]
+    pub fn cv(&self, plans: usize) -> Option<f64> {
+        (plans >= 2 && self.mean.abs() > f64::EPSILON).then(|| self.std_dev / self.mean.abs())
+    }
+
     /// Create from Welford accumulator and quantile reservoir (streaming mode)
     #[must_use]
     fn from_accumulators(welford: &WelfordAccumulator, reservoir: &QuantileReservoir) -> Self {
@@ -206,6 +215,18 @@ impl MetricStats {
     }
 }
 
+/// A metric's summary with its coefficient of variation, as the outputs give the
+/// degree-level metrics. Worked out when they are written or read, so a stored run has it
+/// whatever version analyzed it.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct VariedStats {
+    /// The summary.
+    #[serde(flatten)]
+    pub stats: MetricStats,
+    /// [`MetricStats::cv`].
+    pub cv: Option<f64>,
+}
+
 /// Degree-level aggregated statistics
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AggregatedDegreeStats {
@@ -219,6 +240,17 @@ pub struct AggregatedDegreeStats {
     pub total_credits: MetricStats,
     /// Average chain length per plan (mean of per-course chain lengths)
     pub avg_chain_length: MetricStats,
+}
+
+impl AggregatedDegreeStats {
+    /// One of these metrics with its coefficient of variation over the plans.
+    #[must_use]
+    pub fn varied(&self, stats: &MetricStats) -> VariedStats {
+        VariedStats {
+            stats: stats.clone(),
+            cv: stats.cv(self.plan_count),
+        }
+    }
 }
 
 /// Quantile storage mode - either exact or approximate
@@ -468,6 +500,40 @@ pub fn new_shared_aggregator(config: AggregatorConfig) -> SharedAggregator {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Plans of one course each, with these complexities.
+    fn stats_of(complexities: &[usize]) -> AggregatedDegreeStats {
+        let mut aggregator = MetricsAggregator::new(AggregatorConfig::default());
+        for &complexity in complexities {
+            let course = CourseMetrics {
+                complexity,
+                ..sample_metrics()
+            };
+            aggregator.add_plan(&HashMap::from([("CS1".to_string(), course)]), 120.0);
+        }
+        aggregator.degree_stats()
+    }
+
+    #[test]
+    fn the_coefficient_of_variation_is_the_deviation_over_the_mean() {
+        // Issue 32: a mean of 110 and a deviation of 8.16.
+        let cv = |complexities: &[usize]| {
+            let stats = stats_of(complexities);
+            stats.varied(&stats.total_complexity).cv
+        };
+        let expected = (200.0_f64 / 3.0).sqrt() / 110.0;
+        for plans in [&[100, 110, 120], &[200, 220, 240]] {
+            let cv = cv(plans).expect("three plans");
+            assert!((cv - expected).abs() < 1e-12, "{cv}");
+        }
+        assert_eq!(cv(&[7, 7]), Some(0.0), "plans that do not differ");
+        assert_eq!(cv(&[7]), None, "one plan cannot vary");
+        assert_eq!(cv(&[]), None);
+        assert_eq!(cv(&[0, 0]), None, "a mean of 0");
+        // Three times the same credits: 0, and not unknown.
+        let stats = stats_of(&[1, 2, 3]);
+        assert_eq!(stats.total_credits.cv(stats.plan_count), Some(0.0));
+    }
 
     fn sample_metrics() -> CourseMetrics {
         CourseMetrics {

@@ -2243,23 +2243,36 @@ fn print_analysis_summary(
     let degree_stats = aggregator.degree_stats();
     println!();
     println!("Degree Statistics (across all plans):");
+    let plans = degree_stats.plan_count;
     println!(
-        "  Complexity: median {:.1}, range {:.1}-{:.1}",
-        degree_stats.total_complexity.median,
-        degree_stats.total_complexity.min,
-        degree_stats.total_complexity.max
+        "{}",
+        statistics_line("Complexity", &degree_stats.total_complexity, plans)
     );
     println!(
-        "  Longest Delay: median {:.1}, range {:.1}-{:.1}",
-        degree_stats.longest_delay.median,
-        degree_stats.longest_delay.min,
-        degree_stats.longest_delay.max
+        "{}",
+        statistics_line("Longest Delay", &degree_stats.longest_delay, plans)
     );
     println!();
     println!("Degree Requirements:");
     for line in document_summary(&ctx.document) {
         println!("  {line}");
     }
+}
+
+/// A metric over the plans: its median, its range and, where plans can differ, how much they
+/// do.
+fn statistics_line(
+    name: &str,
+    stats: &nu_analytics::core::statistics::aggregator::MetricStats,
+    plans: usize,
+) -> String {
+    let varies = stats.cv(plans).map_or_else(String::new, |cv| {
+        format!(", coefficient of variation {:.1}%", cv * 100.0)
+    });
+    format!(
+        "  {name}: median {:.1}, range {:.1}-{:.1}{varies}",
+        stats.median, stats.min, stats.max
+    )
 }
 
 /// A degree's type and name, on one line.
@@ -3005,6 +3018,28 @@ courses:
             effective_choice_cut: false,
             by_requirement: None,
         }
+    }
+
+    #[test]
+    fn test_statistics_line_says_how_much_a_metric_varies() {
+        let stats = nu_analytics::core::statistics::aggregator::MetricStats {
+            min: 100.0,
+            max: 120.0,
+            mean: 110.0,
+            std_dev: 8.165,
+            median: 110.0,
+            q1: 105.0,
+            q3: 115.0,
+        };
+        assert_eq!(
+            statistics_line("Complexity", &stats, 3),
+            "  Complexity: median 110.0, range 100.0-120.0, coefficient of variation 7.4%"
+        );
+        // One plan cannot vary.
+        assert_eq!(
+            statistics_line("Complexity", &stats, 1),
+            "  Complexity: median 110.0, range 100.0-120.0"
+        );
     }
 
     #[test]
