@@ -6,8 +6,10 @@
 use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
 use crate::core::models::{Degree, DegreeProgram, School};
+use crate::core::report::charts;
 use crate::core::report::choice_section;
 use crate::core::report::markup::{escape_html, fill_template};
+use crate::core::report::plan_charts;
 use crate::core::report::plan_export::sanitize_filename;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::statistics::aggregator::AggregatedDegreeStats;
@@ -165,6 +167,10 @@ impl DegreeReportGenerator {
                     choice_section::render(ctx.program, ctx.document),
                 ),
                 ("box_plots", Self::render_box_plots(degree_stats)),
+                (
+                    "plan_charts",
+                    charts::group(&[plan_charts::spread(degree_stats)]),
+                ),
                 ("course_stats_table", Self::render_course_stats_table(ctx)),
                 // One tab per selected plan (named plans + each random sample)
                 ("plan_tabs_section", Self::render_plan_tabs(ctx)),
@@ -194,9 +200,18 @@ impl DegreeReportGenerator {
             "<div class=\"stat-card\">\n\
     <div class=\"label\">Complexity (Median)</div>\n\
     <div class=\"value\">{:.1}</div>\n\
-    <div class=\"detail\">Range: {:.1} - {:.1}</div>\n\
+    <div class=\"detail\">Range: {:.1} - {:.1}</div>\n{}\
 </div>",
-            stats.total_complexity.median, stats.total_complexity.min, stats.total_complexity.max
+            stats.total_complexity.median,
+            stats.total_complexity.min,
+            stats.total_complexity.max,
+            stats
+                .total_complexity
+                .cv(stats.plan_count)
+                .map_or_else(String::new, |cv| format!(
+                    "    <div class=\"detail\">Coefficient of variation: {}</div>\n",
+                    charts::percent(cv)
+                ))
         );
 
         // Delay stats

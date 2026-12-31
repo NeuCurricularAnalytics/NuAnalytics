@@ -10,6 +10,7 @@ pub mod degree_report;
 pub mod formats;
 pub mod inputs;
 pub(crate) mod markup;
+pub mod plan_charts;
 pub mod plan_export;
 pub mod report_stats;
 pub mod term_scheduler;

@@ -11,6 +11,7 @@
 //! | [`Bars`] | one amount for each row, with a second one inside it |
 //! | [`Dots`] | one value for each row on an axis that need not start at 0 |
 //! | [`Lines`] | values over years |
+//! | [`Spreads`] | how far values lie from their mean, as box plots on their side |
 //! | [`Ledger`] | many rows, each a name, an amount and a bar of parts, as a table |
 
 mod bars;
@@ -21,6 +22,7 @@ mod ledger;
 mod lines;
 mod plot;
 mod segments;
+mod spread;
 
 use std::fmt::Write as _;
 
@@ -33,6 +35,7 @@ pub use ledger::{Ledger, LedgerGroup, LedgerRow};
 pub use lines::{Line, Lines};
 pub use plot::{amount, percent, Axis, Reference};
 pub use segments::{Fill, Segment, SegmentedBars, SegmentedRow};
+pub use spread::{Spread, SpreadRow, Spreads};
 
 /// A drawing, in units that are pixels at the report's full width.
 #[derive(Debug, Clone, PartialEq)]
@@ -208,11 +211,18 @@ pub fn section(title: &str, charts: &[Chart]) -> String {
     if charts.is_empty() {
         return String::new();
     }
-    let charts: String = charts.iter().map(Chart::render).collect();
     format!(
-        "<details class=\"report-section\" open>\n<summary><h2>{}</h2></summary>\n<div class=\"charts\">\n{charts}</div>\n</details>\n",
-        escape_html(title)
+        "<details class=\"report-section\" open>\n<summary><h2>{}</h2></summary>\n{}</details>\n",
+        escape_html(title),
+        group(charts)
     )
+}
+
+/// These `charts` one below the other, for a section that has more than them.
+#[must_use]
+pub fn group(charts: &[Chart]) -> String {
+    let charts: String = charts.iter().map(Chart::render).collect();
+    format!("<div class=\"charts\">\n{charts}</div>\n")
 }
 
 /// A card for a number: what it is, the number, and up to a few lines below it.
