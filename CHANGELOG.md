@@ -133,7 +133,8 @@ project uses semantic versioning.
   alternatives the file named the first one in the plan, and the metrics took the one more of
   the plan refers to, so the file did not add up to its own complexity column, and
   `planner` read another complexity from it. Interchangeable courses count now too. No
-  metric changes.
+  metric changes. A plan with corequisites still differs: `planner` counts them and
+  `degree analyze` does not.
 - **A bundle in a prerequisite is all of its courses.** `[CHEM111, CHEM111L]` was taken for a
   minimum grade and removed, so the course had no prerequisite and `validate` said nothing.
   Four courses of three corpus degrees are written so. Import a program with one again.
@@ -159,6 +160,17 @@ project uses semantic versioning.
   read. A chain of 2,000 ended the MCP server. No corpus degree asks for more than 13.
 - A degree's text can no longer write control characters to the terminal from any of the
   `degree` commands.
+- `degree convert` and `degree trim` say how many minimum grades (`CS165[C]`) their copy leaves out,
+  as do `convert_degree` and `trim_degree`. They went without a word.
+- A course named with `--include` or `include_courses` that the document does not define is named in
+  a warning. It was taken as a placeholder of 3 credits, a misspelled one too.
+- `validate` no longer calls a course optional that an `all` requirement has in a bundle, such as
+  `[CHEM111, CHEM112]`.
+- `config set level` refuses a level that does not exist.
+- Output cut off by another command, as with `| head`, ends quietly and not with a panic.
+- The documentation says what it left out or had wrong, among them: the `cip_code`, `unitid` and
+  `degree_type` of a degree, that a course both listed and excluded is left out of the plans, that the
+  MCP tools do not read the configuration, and how `planner` counts corequisites.
 
 ## [0.8.0] — 2026-12-30
 

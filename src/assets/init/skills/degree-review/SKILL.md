@@ -14,8 +14,8 @@ change explained.
 - `validate_degree(path=…)` returns `is_valid`, `errors`, `warnings` and
   `suggestions`. A failing file is a finding, not a failed call.
 - `audit_degree(path=…)` finds upper-level courses with no prerequisites and deep
-  prerequisite chains. `chain_threshold` sets how deep counts as deep. Both are scoped by
-  the degree's `major_subjects`. `findings` are signs of a mistake in the file: `severity` 3
+  prerequisite chains. `chain_threshold` sets how deep counts as deep. Chains are limited to
+  the degree's `major_subjects`; in the other list `kind` says which courses are outside them. `findings` are signs of a mistake in the file: `severity` 3
   is likely wrong, 2 needs checking and 1 is a note. To review several files, audit each and
   start with those that have a `parse_error` and so no score, then the highest
   `worst_severity`, then the highest `score`.

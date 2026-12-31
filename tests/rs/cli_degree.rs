@@ -1500,14 +1500,16 @@ fn what_a_copy_leaves_out_and_an_unknown_include_are_said() {
     assert!(!run(&analyze).contains("not defined"));
 }
 
-/// `| head` closes the pipe while there is more to print.
+/// `| head` closes the pipe while there is more to print. There is more here than a pipe holds, so
+/// the command cannot be done before.
 #[test]
 #[cfg(unix)]
 fn output_that_nobody_reads_ends_the_command_quietly() {
     use std::process::Stdio;
 
     let mut run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
-        .args(["degree", "schema"])
+        .args(["degree", "validate"])
+        .args(["samples/degrees/csu-cs-bscs-general.yaml"; 12])
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()

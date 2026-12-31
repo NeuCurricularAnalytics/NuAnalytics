@@ -58,7 +58,7 @@ Metadata rows:
 | `Institution` | The institution. |
 | `Degree Type` | BS, BA, MS, … |
 | `Year` | The catalog year (optional). |
-| `System Type` | `semester` or `quarter`. Quarter-system complexity is scaled by 2/3. |
+| `System Type` | `semester` or `quarter`. In the metrics CSV, quarter-system complexity is scaled by 2/3. |
 | `CIP` | The program's Classification of Instructional Programs code. |
 
 Course columns:
@@ -68,8 +68,8 @@ Course columns:
 | `Course ID` | A number unique within the file; the requisite columns refer to it. |
 | `Course Name`, `Prefix`, `Number` | The course. |
 | `Prerequisites` | Course IDs that must be passed first, separated by `;`. |
-| `Corequisites` | Course IDs to take before or alongside, separated by `;`. |
-| `Strict-Corequisites` | Course IDs that must be taken in the same term. |
+| `Corequisites` | Course IDs to take before or alongside, separated by `;`. They count in the metrics as prerequisites do. |
+| `Strict-Corequisites` | Course IDs that must be taken in the same term. They count too. |
 | `Credit Hours` | Credits. |
 | `Institution` | Optional; overrides the file's institution for this course. |
 | `Canonical Name` | Optional standardized name. |
@@ -104,8 +104,8 @@ Course ID,Course Name,Prefix,Number,Prerequisites,Corequisites,Strict-Corequisit
 - **Blocking**: the number of courses that cannot be taken until this one is passed —
   all of them downstream, not just the courses that list it directly. Intro to Computer
   Science blocks 5.
-- **Complexity**: delay plus blocking (scaled by 2/3 for a quarter system). Total
-  structural complexity is the sum over all courses.
+- **Complexity**: delay plus blocking. Total structural complexity is the sum over all courses.
+  For a quarter system the CSV has both scaled by 2/3, and the summary and the reports do not.
 - **Centrality**: the total length of the paths from a course with no prerequisites to a
   course nothing depends on that pass through this course. A course at either end of
   every path it is on scores 0.
@@ -143,7 +143,7 @@ Logging flags are global, so they go before `planner`:
 
 ```bash
 nuanalytics --debug planner curriculum.csv
-nuanalytics --log-file analysis.log planner curriculum.csv
+nuanalytics --log-level info --log-file analysis.log planner curriculum.csv
 ```
 
 ## Troubleshooting
@@ -155,4 +155,6 @@ nuanalytics --log-file analysis.log planner curriculum.csv
   `Prefix` and `Number`.
 - **A metric looks wrong** — check that each prerequisite refers to the right `Course ID`.
   A prerequisite cycle (a course requiring itself, directly or through others) cannot be
-  measured.
+  measured. Two courses that name each other as corequisites are one too: name the pair once.
+- **A plan that `degree analyze` wrote** has another complexity here, or is refused as a cycle, when
+  it has corequisites. `degree analyze` does not count them, and writes them for both courses.

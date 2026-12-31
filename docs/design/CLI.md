@@ -60,7 +60,8 @@ table shortens long values, so copy a `degree_id` or `program_key` from the JSON
 below when something is left out. An answer with no single list of rows, such as `demographics
 --degree`, prints as JSON either way. Logs go to stderr, so `db query ... | jq` works.
 
-A failure prints JSON with an `error` key and exits 1. A wrong option prints a message and
+A failure prints JSON with an `error` key and exits 1. Without a usable database the message is
+text on stderr instead, and nothing is on stdout. A wrong option prints a message and
 exits 2. A search that finds nothing is not a failure: it gives an empty list or a `note`.
 
 * `db query schools`      — institutions. `--name` is always a case-insensitive

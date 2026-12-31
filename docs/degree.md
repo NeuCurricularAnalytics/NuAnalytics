@@ -23,8 +23,10 @@ nuanalytics degree schema -o degree.schema.json
 ```
 
 **Unified JSON** is this tool's own JSON form of a degree, the one the database stores. It
-holds the same information as the YAML. Every subcommand reads either and detects which. The
-program JSON that the ai-landscape scraper writes is detected and converted too.
+holds what the YAML does, except the minimum grades in prerequisites: `CS165[C]` becomes `CS165`.
+`convert` and `trim` say how many they leave out, so keep the YAML as your original. Every
+subcommand reads either form and detects which. The program JSON that the ai-landscape scraper
+writes is detected and converted too.
 
 ## Analyze (`analyze`)
 
@@ -41,7 +43,8 @@ requirement — and for each plan:
 3. computes each course's delay, blocking, complexity, centrality and chain length.
 
 It then reports statistics across the plans, picks out the shortest plan, the longest plan
-and a few random ones, and writes an HTML report and metrics files.
+and a few random ones, and writes an HTML report and metrics files. Shortest and longest are by
+the number of terms.
 
 It also looks for a **calc-ready** plan: the shortest plan that contains a course it
 recognises as calculus, from a built-in list of course codes. That plan is shown only when it
@@ -55,7 +58,7 @@ category, uses one fixed choice in every plan. So does a choice written `{A, B}`
 list, which takes the first course written.
 
 **Up to `--max-plans` plans are all analyzed.** A degree with more is sampled: a random
-sample of that size is analyzed instead. A `one_of` requirement (choose one of several
+sample of that size is analyzed instead, less the plans that turn out to have the same courses. A `one_of` requirement (choose one of several
 options) can have one option with a few combinations beside another with millions, and a
 random sample would miss the small one. So each option is guaranteed a tenth of what an even
 split would give it, or all its combinations if it has fewer.
@@ -272,7 +275,7 @@ work with what else a student can choose:
 | `some` | that are in some of the ways `effective_choice_ways` counts |
 | `no` | that are in none of them |
 
-`limited` lists each option of the last two. `needs` is what it needs that not every student
+`limited` lists each `option` of the last two, with `works` (`some` or `no`). `needs` is what it needs that not every student
 has, such as `MATH256 \| MATH261` (either will do; `&` is both). An alternative that cannot
 be had without a course from outside is left out where another can. `because` says why the option does not
 always work:
@@ -347,7 +350,8 @@ before the subcommand: `nuanalytics -v degree analyze degree.yaml`.
 
 `--include` pins courses into every plan, including the shortest. It answers "what if a
 student has already taken these", or narrows the plan space to one choice. A requirement
-that an included course satisfies is locked to it; the others stay open:
+that an included course satisfies is locked to it; the others stay open. A course the document does
+not define is taken as a placeholder of 3 credits, and the command names it:
 
 ```bash
 nuanalytics -v degree analyze --include "CS370,STAT301" samples/degrees/csu-cs-bscs-general.yaml
@@ -385,7 +389,7 @@ nuanalytics degree analyze cs-programs/*.json --school "Example University"
 
 A single file, `--school` and `-j 1` run one degree after another and print each one's
 output. No memory limit or timeout is applied to a process; `scripts/analyze-batch.sh` runs
-a batch with both.
+a batch of `.json` files with both.
 
 ### Analyze a stored program (`--from-db`)
 
@@ -422,7 +426,8 @@ It needs a signed-in session (`nuanalytics db login`), and takes no `FILES`.
 
 ### Output
 
-The default console output is a short summary:
+The default console output is a short summary. For the Colorado State sample with
+`--max-plans 200` it is:
 
 ```
 Degree Analysis Complete
@@ -443,7 +448,7 @@ Degree Requirements:
   Composition: 41.2% major required, 25.4% major elective, 22.5% other elective, 2.5% other required, 8.3% not modeled
   Choice in the major: about 640 billion ways, 39.2 bits, not counting 13.5 open credits
     Every way needs at least 1 extra course. With no more than that: about 36 billion ways, 35.1 bits, 5.5% of them
-      Cannot be filled without one: math_calculus
+      Cannot be filled without one: linear_algebra, math_calculus, statistics
 ```
 
 The **coefficient of variation** is the standard deviation over the mean. It says how much a
@@ -473,8 +478,8 @@ need have the same share. Read it with the totals and the longest delay. In the 
 `total_delay` is not the longest delay (`delay`), which is that of the longest single chain.
 They are there for each selected plan too, with the course that holds up the most in it
 (`highest_blocking_course`), and in the school report for each program. A run stored before 0.9
-has none of these: they are null. The plans of a stored run never have them, so there they are
-left out.
+has none of these: `analyze_degree` gives null for them, and `db query metrics` leaves them out.
+The plans of a stored run never have them.
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle
 it had to break, plan generation, the selected plans and a check of the shortest plan:
@@ -532,8 +537,8 @@ have a table that opens below them, and on paper every table is open.
 | Credits by requirement | Every requirement with its credits, by [kind](#what-the-requirements-leave-open): fixed, either/or, pool and open. It shows where the shares above come from. A remark says when a requirement lists no more courses than are to be taken, so that a choice counts as fixed, and when free electives are stated larger than the degree needs. With more than 25 requirements the table is closed at first |
 | Free electives | Everything else in the degree, then the free electives, up to the credits to graduate, a dashed line. Where more free electives are stated than the degree needs, a second bar shows that. When the rest passes the line there is no room for them; by one or two credits that can come from how choices are counted. Without free electives and with nothing missing it is a sentence |
 | Choice in the major | [The number of ways](#how-many-ways-to-fill-the-major) to fill each requirement of the major that leaves a choice, the widest first. The bars are bits, which add up to the total. The metric is nominal choice |
-| Usable choice | [How many of those ways need no extra course](#how-many-of-them-need-no-extra-course), and for each requirement how many of its options always work, sometimes work and never do. Open the list below it for each option that does not always work and what it needs, which helps in advising and in a review of the catalog. Where every way needs an extra course, it names them. The metric is effective choice |
-| Which figure changes most | Complexity, longest delay and credits, each by the difference of the plans from its mean, as box plots on their side. The [coefficient of variation](#output) is after each. Of credits only the range and the mean are kept, so they have no box |
+| Usable choice | [How many of those ways need no extra course](#how-many-of-them-need-no-extra-course), and for each requirement how many of its options always work, sometimes work and never do. Open the list below it for each option that does not always work and what it needs, which helps in advising and in a review of the catalog. Where every way needs an extra course, it names the courses that a required one needs, and the requirements that no option fills without one. The metric is effective choice |
+| Which figure changes most | Complexity, longest delay and credits, each by the difference of the plans from its mean, as box plots on their side. The [coefficient of variation](#output) is after each. Of credits only the range, the mean and the standard deviation are kept, so they have no box. The `median`, `q1` and `q3` of `credits` and `avg_chain_length` in the report JSON are made from those two, so do not report them as a median or quartiles |
 | Delay and blocking | The complexity of each selected plan in its two parts, with the blocking share. A stored run does not keep them for its plans, so its report says so in place of the chart |
 
 ##### Graduates
@@ -551,7 +556,7 @@ nuanalytics db report --school 126818 --include-demographics           # a store
 ```
 
 - **The school** is the degree's `unitid`, its IPEDS code. Give the code for a degree that has none,
-  or to look at another school. It needs the `=` sign: after a space it would be read as a file.
+  or to look at another school: without either, the command stops and writes no report. It needs the `=` sign: after a space it would be read as a file.
   With several files it is for all of them. `nuanalytics db query schools --name "colorado state"`
   finds a code.
 - **The CIP code** is the one confirmed for the program in each year, where there is one: the
@@ -630,7 +635,8 @@ nuanalytics degree audit path/to/degree.yaml
 Validates the degree, adds three checks, and says [what to look at
 first](#what-to-look-at-first):
 
-- upper-level courses that have no prerequisites;
+- upper-level courses that have no prerequisites, which are all courses above the lowest level in
+  the document;
 - major courses at the end of a long prerequisite chain. A chain counts as long at 4 courses;
   change that with `nuanalytics config set prerequisite_chain_threshold 5`;
 - how many courses have a prerequisite recorded at all.
@@ -698,7 +704,11 @@ Audit Summary
   ⚠ Validation warnings: 246
   ⚠ Upper-level courses without prerequisites: 9
   ⚠ Courses with deep chains (≥4): 26
+  ⚠ Document findings: 1 (score 4)
 ```
+
+The command fails, with exit status 1, only when validation finds an error. A finding of severity
+3 alone does not make it fail.
 
 ## Print the graph (`print-graph`)
 
@@ -765,7 +775,9 @@ nuanalytics degree trim degree.yaml --include MATH2331
   them. A course that a `select` pattern such as `ICS:400+` matches is kept.
 - When a choice of interchangeable courses (`{A, B}`) in an `all` list is reduced to one,
   prerequisites that named the other are changed to name the one kept.
-- Comments in a YAML file are lost.
+- Comments in a YAML file are lost, and so are the minimum grades in prerequisites (`CS165[C]`).
+- The copy uses the field names of the unified JSON, which are read as well: `name` for `program`
+  and `title`, and `credit_hours` for a course's `credits`. Requirements are in alphabetical order.
 - A `select` that uses a `pattern` or `groups`, instead of a `courses` list, is left as it is.
 - Each option of a `one_of` is kept, and the requirements inside it are trimmed.
 
@@ -790,7 +802,9 @@ Writes unified JSON, or YAML with `--format yaml`.
 nuanalytics degree convert programs/*.json -o converted/
 ```
 
-- Prerequisites written as text are stored as a structure in the JSON.
+- Prerequisites written as text are stored as a structure in the JSON, without the minimum grades.
+- The copy, YAML too, uses the field names of the unified JSON, which are read as well: `name` for
+  `program` and `title`, and `credit_hours` for a course's `credits`.
 - A scraped course with no credits is given 3. Problems like this are printed, and kept in
   the output as a `conversion_warnings` list.
 - Free-elective blocks that exist only to reach the degree total are marked with
@@ -825,6 +839,10 @@ degree:
   id: example-bs-cs-2024
   institution: Example University
   program: B.S. Computer Science
+  degree_type: BS                      # BS when it is left out
+  cip_code: "11.0701"                  # the federal code of the field of study
+  unitid: 126818                       # the school's IPEDS code
+  system_type: semester                # or quarter
   catalog_year: "2024-2025"
   total_credits: 120
   gpa_minimum: 2.0
@@ -854,12 +872,23 @@ courses:
     prerequisites_raw: "CS1100[C] & (MATH1341 | MATH1241)"
 ```
 
+`cip_code` and `unitid` are for the database and for [who graduates](#graduates), which also counts
+at the award level of `degree_type`. The bundled samples have neither code.
+`nuanalytics db query cip` and `nuanalytics db query schools` find them. In a course, `subject` is
+read as well as `prefix`, and `prerequisites` as well as `prerequisites_raw`.
+
 **Requirement types:**
 
 - `all`: every listed course.
 - `select`: `count` courses, or enough of them for a number of `credits`, from a pool. The `from` block defines
-  the pool: listed `courses`, a `pattern` or several `include` patterns, minus `exclude`.
+  the pool: listed `courses`, a `pattern` or several `include` patterns, minus `exclude`. Do not list
+  a course and exclude it too: the plans leave it out, and the
+  [figures of the requirements](#what-the-requirements-leave-open) count it.
 - `one_of`: exactly one of several `options`, each with its own requirements.
+
+A course can meet two requirements of a plan, whatever `allow_double_counting` says; `false` only makes
+`validate` warn. To keep the courses of other requirements out of a pool, give the requirement
+`constraints: {exclude_used: true}`.
 
 **Categories:** each requirement has one. It also decides
 [what varies between plans](#which-plans).

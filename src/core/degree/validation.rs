@@ -1267,8 +1267,16 @@ fn classify_walk(
     match req.req_type {
         RequirementType::All => {
             if let Some(courses) = &req.courses {
-                for c in courses {
-                    required.insert(c.clone());
+                for entry in courses {
+                    // Every course of a bundle is required, and none of `{A, B}` is.
+                    match CourseReference::parse(entry) {
+                        Ok(bundle) if bundle.is_bundle() => {
+                            required.extend(bundle.courses().into_iter().map(str::to_string));
+                        }
+                        _ => {
+                            required.insert(entry.clone());
+                        }
+                    }
                 }
             }
         }
@@ -1694,6 +1702,26 @@ courses:
             "duplicate-membership check must skip when allow_double_counting is unset; warnings: {:?}",
             result.warnings
         );
+    }
+
+    /// Both courses of a bundle in an `all` list are taken by everybody.
+    #[test]
+    fn a_course_of_a_required_bundle_is_not_optional() {
+        let of = |entry: &str| {
+            let yaml = format!(
+                "degree: {{id: t, name: T, degree_type: BS, system_type: semester}}\n\
+                 requirements:\n  core: {{type: all, courses: [\"{entry}\"]}}\n  \
+                 pick: {{type: select, count: 1, from: {{courses: [CHEM111, CHEM200]}}}}\n\
+                 courses:\n  CHEM111: {{title: A, prefix: CHEM, number: \"111\", credits: 3}}\n  \
+                 CHEM112: {{title: B, prefix: CHEM, number: \"112\", credits: 1}}\n  \
+                 CHEM200: {{title: C, prefix: CHEM, number: \"200\", credits: 3, prerequisites: CHEM111}}\n"
+            );
+            let result = validate_degree_program(&parse_degree_yaml(&yaml).expect("reads"));
+            let mut warnings = result.warnings.iter();
+            warnings.any(|w| matches!(w, ValidationWarning::ImpliedElectiveConstraint { .. }))
+        };
+        assert!(!of("[CHEM111, CHEM112]") && !of("CHEM111"));
+        assert!(of("{CHEM111, CHEM112}") && of("CHEM112"));
     }
 
     #[test]
