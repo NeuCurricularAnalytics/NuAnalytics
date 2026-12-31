@@ -242,8 +242,14 @@ analysis would move stored results. The document metrics also read the prefix an
 course states (`StatedCourse`), which the other three do not, for the same reason: keys
 such as `METCS422` for `CS 422` are missed by a `CS:` pattern in 16 corpus degrees.
 
+**Both parsers end in `yaml_parser::ready_to_use`**, the one place for what a degree needs
+once it is read. It refuses a degree that states more than 50,000 credits in all
+(`MAX_STATED_CREDITS`): each three credits without a named course are a placeholder in every
+plan, and a few hundred bytes stating four billion of them filled all memory. Run a made-up
+degree under a memory limit.
+
 **`"{[A, B], C}"` is expanded at parse time** (`src/core/degree/group_choice.rs`, called
-beside `resolve_prerequisites` in both parsers) into the `one_of` it means, so nothing
+from `ready_to_use`) into the `one_of` it means, so nothing
 downstream knows the syntax. A degree using it therefore re-serializes — `convert`, `trim`,
 import — as that `one_of`. The expansion scans first and touches nothing when the syntax is
 absent; that was proven byte-for-byte over all 1,088 stored documents before it shipped.

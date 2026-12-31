@@ -616,12 +616,7 @@ impl PoolSize {
     /// the least of `credit_range`. `None` when it states none of them, which takes the
     /// whole pool.
     fn of(req: &Requirement) -> Option<Self> {
-        // Credits in a degree are far below where an f32 stops being exact.
-        #[allow(clippy::cast_precision_loss)]
-        let credits = req
-            .credits
-            .or_else(|| req.credit_range.as_ref().map(|range| range.min))
-            .map(|credits| Self::Credits(credits as f32));
+        let credits = super::requirement_resolver::stated_credits(req).map(Self::Credits);
         req.count
             .map(|count| Self::Count(count.max(1) as usize))
             .or(credits)

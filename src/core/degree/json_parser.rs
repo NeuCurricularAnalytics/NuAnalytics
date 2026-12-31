@@ -12,9 +12,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use super::landscape_convert::convert_landscape_str;
-use super::yaml_parser::{
-    parse_degree_yaml, resolve_prerequisites, settle_course_credits, DegreeParseError,
-};
+use super::yaml_parser::{parse_degree_yaml, ready_to_use, DegreeParseError};
 use crate::core::models::DegreeProgram;
 use crate::core::prerequisite_parser::parse_to_ast;
 
@@ -40,7 +38,7 @@ pub fn parse_degree_json_with_warnings(
     let value: Value = serde_json::from_str(json)
         .map_err(|e| DegreeParseError::json_message(format!("Failed to parse JSON: {e}")))?;
 
-    let (mut program, warnings) = if looks_like_landscape(&value) {
+    let (program, warnings) = if looks_like_landscape(&value) {
         let result = convert_landscape_str(json).map_err(DegreeParseError::json_message)?;
         (result.program, result.warnings)
     } else {
@@ -55,9 +53,7 @@ pub fn parse_degree_json_with_warnings(
         (program, Vec::new())
     };
 
-    resolve_prerequisites(&mut program);
-    settle_course_credits(&mut program);
-    super::group_choice::expand_group_choices(&mut program);
+    let program = ready_to_use(program).map_err(DegreeParseError::json_message)?;
     Ok((program, warnings))
 }
 

@@ -623,8 +623,9 @@ it.
 Where a plan needs credits that no specific course supplies, it uses a **placeholder**: a
 made-up course that stands for an elective. A block such as `credits: 20` from `*:*` becomes
 `FE01`, `FE02`, and so on: the first letters of the requirement's id (`free_electives`) and
-a number. Two requirements with the same letters share one numbering. Courses that top a plan up to `total_credits` are `ELEC001`,
-`ELEC002`, and so on. The end of the name says how many credits it stands for:
+a number. Two requirements with the same letters share one numbering. Courses that top a
+plan up to `total_credits` are `ELEC001`, `ELEC002`, and so on. The end of the name says how
+many credits it stands for:
 
 | name | credits |
 |---|---|
@@ -655,6 +656,9 @@ use; see [docs/config.md](config.md).
 
 - **A parse error.** The message names the line. In YAML, check indentation (spaces, not
   tabs) and quote strings that contain `:`, `{` or `[`.
+- **The degree states too many credits.** The total and all the requirements may state 50,000
+  credits together, far more than any degree. Look for an extra digit in `total_credits` or a
+  requirement's `credits`.
 - **A course does not exist.** Every course a requirement or prerequisite names must be
   under `courses:`. `validate` names each one.
 - **A prerequisite loop.** `validate` reports one that no alternative avoids as an error.

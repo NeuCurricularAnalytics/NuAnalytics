@@ -127,9 +127,9 @@ pub(super) fn laid_out<'a>(
     parts
 }
 
-/// The credits `req` states: `credits`, or the least of its `credit_range`.
+/// [`Requirement::stated_credits`], to add to the credits of courses.
 pub(super) fn stated(req: &Requirement) -> Option<f64> {
-    crate::core::degree::requirement_resolver::stated_credits(req).map(f64::from)
+    req.stated_credits().map(f64::from)
 }
 
 /// A requirement's credits, at most `limit` of them.
