@@ -30,6 +30,10 @@ project uses semantic versioning.
 - **Major elective share** and credits: `major_elective_share` is the elective share within
   the requirements tagged `major` or `supporting`. General education and free electives are
   often the same across a school, so this is the figure that tells its programs apart.
+- **Free elective share** and credits: the part of a degree any course at all can fill, which
+  is the room for a minor or a second major. A block that fills the degree to its total
+  counts only what is needed, and `undecided_elective_blocks` lists the ones whose document
+  does not say whether they do.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

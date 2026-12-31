@@ -72,13 +72,23 @@ impl Add for Credits {
 }
 
 impl Sum for Credits {
+    /// Cleared of what adding up fractions leaves behind: twenty courses of 3.3 credits come to
+    /// 66 and not to 65.99999999999997, which would fall short of a stated 66.
     fn sum<I: Iterator<Item = Self>>(parts: I) -> Self {
-        parts.fold(Self::default(), Add::add)
+        let sum = parts.fold(Self::default(), Add::add);
+        let settle = |credits: f64| (credits * 1e6).round() / 1e6;
+        Self {
+            fixed: settle(sum.fixed),
+            either_or: settle(sum.either_or),
+            pool: settle(sum.pool),
+            open: settle(sum.open),
+        }
     }
 }
 
 /// One requirement of the degree and the credits it lays out.
 pub(super) struct Part<'a> {
+    pub id: &'a str,
     pub req: &'a Requirement,
     pub credits: Credits,
 }
@@ -95,7 +105,8 @@ pub(super) fn laid_out<'a>(
     by_id.sort_by_key(|(id, _)| *id);
     let mut parts: Vec<Part> = by_id
         .into_iter()
-        .map(|(_, req)| Part {
+        .map(|(id, req)| Part {
+            id,
             req,
             credits: of_requirement(reader, req, elective_min_options),
         })
