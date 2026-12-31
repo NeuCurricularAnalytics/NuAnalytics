@@ -26,7 +26,7 @@
 //! |---|---|
 //! | `all` | the number of courses in each `{A, B}`, multiplied |
 //! | `select` | the sets of `picks` options |
-//! | `select` with groups | for each set of `groups_required` groups, those of `per_group` options from each, multiplied; added up over the sets |
+//! | `select` with groups | the sets of `picks` options with `per_group` from each of `groups_required` groups |
 //! | `one_of` | its options' ways, added up |
 //! | open slot | 1, since it cannot be counted |
 
@@ -93,9 +93,9 @@ pub struct DocumentMetrics {
     /// The number of options at which a choice counted as a pool.
     pub elective_min_options: usize,
     /// The number of ways to fill the requirements of the major, 1 when they leave nothing to
-    /// choose. They are counted as if none depended on another, which is an upper bound: a
-    /// course in two pools counts in both. `None` when no requirement is tagged for the major,
-    /// or the number is too large to write.
+    /// choose. An estimate: they are counted as if none depended on another, so a course in two
+    /// pools counts in both. `None` when no requirement is tagged for the major, or the number
+    /// is too large to write.
     pub nominal_choice_ways: Option<f64>,
     /// The base-2 logarithm of that, which compares better: each bit doubles the ways.
     pub nominal_choice_bits: Option<f64>,
@@ -106,7 +106,8 @@ pub struct DocumentMetrics {
     /// in `nominal_choice_ways`.
     pub major_open_credits: f64,
     /// Ids of the major's requirements with a pool of fewer options than it asks for. Such a
-    /// pool counts as one way. The document has probably left options out.
+    /// pool counts as one way. The document leaves options out, or one course is to be taken
+    /// more than once.
     pub short_pools: Vec<String>,
 }
 
@@ -173,10 +174,10 @@ impl DocumentMetrics {
             .then(|| free.iter().fold(0.0, |sum, part| sum + part.credits.open));
         let choices: Vec<(&Part, Ways)> = of_major
             .iter()
-            .map(|part| (*part, choice::of_requirement(&reader, part.req)))
+            .map(|part| (*part, choice::of_requirement(&reader, part.req, part.limit)))
             .collect();
-        let bits =
-            (!choices.is_empty()).then(|| choices.iter().fold(0.0, |sum, (_, w)| sum + w.bits));
+        let bits = choices.iter().fold(0.0, |sum, (_, ways)| sum + ways.bits);
+        let bits = Some(bits).filter(|bits| !choices.is_empty() && bits.is_finite());
         Self {
             elective_share: share(whole.elective(), degree),
             major_elective_share: share(major.elective(), major.total()),

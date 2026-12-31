@@ -2303,6 +2303,12 @@ fn document_summary(
         lines.push(composition_line(parts));
     }
     lines.extend(choice_line(document));
+    if !document.short_pools.is_empty() {
+        lines.push(format!(
+            "  Counted as one way, since they list fewer options than they ask for: {}",
+            super::printable(&document.short_pools.join(", "))
+        ));
+    }
     lines
 }
 
@@ -2929,6 +2935,12 @@ courses:
             Some("Choice in the major: none")
         );
         assert_eq!(choice(None, 0.0), None);
+        let short = with(|d| d.short_pools = vec!["seminar".into(), "a\u{1b}[31m".into()]);
+        assert_eq!(
+            short[5],
+            "  Counted as one way, since they list fewer options than they ask for: seminar, \
+             a\u{fffd}[31m"
+        );
     }
 
     #[test]

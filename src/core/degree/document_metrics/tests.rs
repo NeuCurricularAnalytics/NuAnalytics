@@ -1138,6 +1138,41 @@ fn each_kind_of_requirement_has_its_number_of_ways() {
             18.0,
         ),
         (
+            // 5 of 8 with one from each: all 56 but those that miss a group, which 5 cannot.
+            "a count beside groups is of all the picks",
+            "type: select, count: 5, from: { groups: [{ id: a, courses: [X1, X2, X3, X4] }, { id: b, courses: [X5, X6, X7, X8] }] }".to_string(),
+            56.0,
+        ),
+        (
+            // 3 of 8 with one from each: 56 less 4 from the first alone and 4 from the second.
+            "and some of them miss a group",
+            "type: select, count: 3, from: { groups: [{ id: a, courses: [X1, X2, X3, X4] }, { id: b, courses: [X5, X6, X7, X8] }] }".to_string(),
+            48.0,
+        ),
+        (
+            // Five courses, at least one from each of three areas of four: of 792, less
+            // 3 x 56 that miss one area.
+            "credits beside groups are of all the picks",
+            "type: select, credits: 15, from: { groups: [{ id: a, courses: [X1, X2, X3, X4] }, { id: b, courses: [X5, X6, X7, X8] }, { id: c, courses: [X9, X10, X11, X12] }] }".to_string(),
+            624.0,
+        ),
+        (
+            // 2 from a, or 1 from a and 1 of the 2 others.
+            "courses beside groups can fill what the groups leave",
+            "type: select, count: 2, from: { courses: [X4, X5, X1], groups: [{ id: a, courses: [X1, X2, X3] }] }".to_string(),
+            9.0,
+        ),
+        (
+            "no groups at all",
+            "type: select, count: 2, from: { groups: [], courses: [X1, X2, X3, X4, X5] }".to_string(),
+            10.0,
+        ),
+        (
+            "every option of every group",
+            "type: select, count: 6, from: { groups: [{ id: a, courses: [X1, X2, X3] }, { id: b, courses: [X4, X5, X6] }] }".to_string(),
+            1.0,
+        ),
+        (
             "every group unless it says otherwise",
             "type: select, from: { groups: [{ id: a, courses: [X1, X2, X3, X3] }, { id: b, courses: [X4, X5] }] }".to_string(),
             6.0,
@@ -1159,6 +1194,7 @@ fn a_pool_with_too_few_options_counts_as_one_way_and_is_named() {
         "type: select, from: { groups: [{ id: a, courses: [X1] }], per_group: 2 }",
         "type: one_of, options: [{ id: a, name: A, requirements: [{ type: select, count: 2, from: { courses: [X1] } }] }]",
         "type: select, count: 4000000000, from: { courses: [X1, X2] }",
+        "type: select, count: 4, from: { groups: [{ id: a, courses: [X1] }, { id: b, courses: [X2] }] }",
     ] {
         let (ways, bits, named) = choice(&format!("{two}  r: {{ category: major, {short} }}\n"));
         assert_eq!((ways, bits), (2.0, 1.0), "{short}");
@@ -1272,4 +1308,57 @@ fn a_number_of_ways_is_written_no_more_exactly_than_it_is_known() {
         assert_eq!(super::ways_in_words(f64::log2(ways)), text, "{ways}");
     }
     assert_eq!(super::ways_in_words(4000.0), "about 1.3 x 10^1204");
+}
+
+#[test]
+fn the_choice_of_a_free_block_is_that_of_the_credits_it_has() {
+    // The major needs 6 more credits, so 2 of the 20, or none when it is complete.
+    let degree = |required: usize| {
+        metrics(
+            "  total_credits: 30\n",
+            &format!(
+                "  core: {{ type: all, category: major, courses: {} }}
+  fill: {{ type: select, category: major, credits: 40, from: {{ courses: {} }}, fills_to_total: true }}\n",
+                courses(1, required),
+                courses(21, 40)
+            ),
+        )
+        .nominal_choice_ways
+    };
+    assert_eq!((degree(8), degree(10)), (Some(190.0), Some(1.0)));
+}
+
+#[test]
+fn more_groups_than_can_be_counted_give_no_number() {
+    let groups: Vec<String> = (0..400)
+        .map(|i| format!("{{ id: g{i}, courses: [X1, X2] }}"))
+        .collect();
+    let m = metrics(
+        TOTAL_120,
+        &format!(
+            "  r: {{ type: select, category: major, from: {{ groups: [{}], groups_required: 200 }} }}
+  s: {{ type: select, category: major, count: 1, from: {{ courses: [X1, X2] }} }}\n",
+            groups.join(", ")
+        ),
+    );
+    assert_eq!((m.nominal_choice_ways, m.nominal_choice_bits), (None, None));
+    let rows: Vec<&str> = m
+        .nominal_choice_by_requirement
+        .iter()
+        .map(|r| r.id.as_str())
+        .collect();
+    assert_eq!(rows, ["s"]);
+    assert_empty(&m.short_pools);
+}
+
+#[test]
+fn a_number_of_ways_never_shows_floating_point_leftovers() {
+    for tenths in 10..100_i32 {
+        for power in 0..12 {
+            let bits = f64::from(power + 5).mul_add(f64::log2(10.0), f64::from(tenths).log2());
+            let words = super::ways_in_words(bits);
+            let number = words.trim_start_matches("about ").split(' ').next();
+            assert!(number.is_some_and(|n| n.len() <= 3), "{words}");
+        }
+    }
 }

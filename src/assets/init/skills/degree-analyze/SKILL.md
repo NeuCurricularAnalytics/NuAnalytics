@@ -54,9 +54,10 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
     `nominal_choice_bits`, its base-2 logarithm. Say both, rounded: "about 64 million ways
     (25.9 bits)". Compare degrees by the bits; one more is twice the ways.
     `nominal_choice_by_requirement` says where the choice comes from, best told in ways ("66
-    ways"). It is an upper bound: prerequisites are not checked, `major_open_credits` are not
-    counted, and a requirement in `short_pools` lists fewer courses than it asks for, so say
-    that the document is incomplete there.
+    ways"). It is an estimate: prerequisites are not checked, and `major_open_credits` are left
+    out. A requirement in `short_pools` lists fewer courses than it asks for and counts as one
+    way. Look at it before you say why: options may be missing, or one course is taken
+    several times.
   - *How do two degrees differ?* `credit_composition`: `major_required`, `major_elective`,
     `other_elective`, `other_required` and `not_modeled`, which add up to 1. More than a
     credit or two of `not_modeled` means the document leaves something out, often some of the

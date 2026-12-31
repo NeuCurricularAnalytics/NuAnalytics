@@ -117,7 +117,7 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `nominal_choice_bits` | the same on a base-2 logarithm: each bit doubles the ways |
 | `nominal_choice_by_requirement` | the major's requirements that leave a choice, the widest first, each with its `id`, `name`, `ways` and `bits` |
 | `major_open_credits` | credits of the major any course can fill. Their choice cannot be counted, so the ways leave it out |
-| `short_pools` | ids of the major's requirements whose list has fewer options than it asks for. The document has probably left options out |
+| `short_pools` | ids of the major's requirements whose list has fewer options than it asks for: the document leaves options out, or one course is taken more than once, such as a seminar taken six times |
 
 An either/or is a choice, but one that rarely lets a student shape the degree, so it is
 counted apart from the electives. `--elective-min-options` moves the line between them.
@@ -170,7 +170,7 @@ the ways are easier to read ("66 ways"); for a whole major give both, "about 64 
 |---|---|
 | `all` | 1, times the number of courses in each `{A, B}` |
 | `select` | the ways to pick that many of its options |
-| `select` with `groups` | for each set of `groups_required` groups, the ways to pick `per_group` from each. The sets are added up |
+| `select` with `groups` | the ways to pick that many options with at least `per_group` from each of `groups_required` groups |
 | `one_of` | the ways inside each option, added up |
 | an open slot | not counted. Its credits are in `major_open_credits` |
 
@@ -180,11 +180,17 @@ the ways are easier to read ("66 ways"); for a whole major give both, "about 64 
   option, to the nearest whole number: 7 credits from 3-credit courses are 2 courses.
 - A list with fewer options than it asks for counts as one way and is in `short_pools`.
 
-The number is an upper bound. A course in two lists counts in both, `constraints` such as a
-minimum of upper-division credits are not applied, and nothing checks that a chosen course's
-prerequisites are in the plan. It is not the number of plans `analyze` reports, which varies
-the free electives too, keeps the supporting requirements fixed, and limits how many
-selections of one list it looks at.
+The number is an estimate, and can be off in both directions:
+
+- Too high: a course in two lists counts in both, `constraints` such as a minimum of
+  upper-division credits are not applied, and nothing checks that a chosen course's
+  prerequisites are in the plan.
+- Too low: credits in `major_open_credits` are left out, a list in `short_pools` counts as one
+  way, and a `select` by credits takes one number of courses even where its options differ in
+  size.
+
+It is not the number of plans `analyze` reports. Those vary the free electives too, keep the
+supporting requirements fixed, and look at a limited number of selections from one list.
 
 #### How credits are counted
 

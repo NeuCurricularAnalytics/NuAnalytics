@@ -1,8 +1,8 @@
 //! How many ways the requirements of a major can be filled.
 //!
 //! Numbers of ways multiply into the trillions, so they are kept as base-2 logarithms, bits:
-//! the ways of independent requirements add up, and each further bit doubles them. No way at
-//! all is minus infinity.
+//! the bits of independent requirements add up, and each further one doubles the ways. No way
+//! at all is minus infinity.
 
 use std::collections::HashSet;
 
@@ -39,8 +39,8 @@ pub(super) struct Ways {
 
 impl Ways {
     /// `bits` for a pool, which can be minus infinity.
-    const fn of_pool(bits: f64) -> Self {
-        let is_short = !bits.is_finite();
+    fn of_pool(bits: f64) -> Self {
+        let is_short = bits == f64::NEG_INFINITY;
         Self {
             bits: if is_short { 0.0 } else { bits },
             is_short,
@@ -55,20 +55,21 @@ impl Ways {
     }
 }
 
-/// The ways to fill `req`. An open slot cannot be counted, and adds none.
-pub(super) fn of_requirement(reader: &PoolReader<'_>, req: &Requirement) -> Ways {
+/// The ways to fill `req` with at most `limit` credits. An open slot cannot be counted, and
+/// adds none.
+pub(super) fn of_requirement(reader: &PoolReader<'_>, req: &Requirement, limit: f64) -> Ways {
     if is_open(req) {
         return Ways::default();
     }
     match req.req_type {
         RequirementType::All => of_list(req),
-        RequirementType::Select => Ways::of_pool(reader.groups(req).map_or_else(
-            || {
-                let pool = reader.pool(req);
-                bits_of_picks(pool.options.len(), pool.picks)
-            },
-            |groups| bits_of_groups(&groups),
-        )),
+        RequirementType::Select => {
+            let pool = reader.pool(req, limit);
+            Ways::of_pool(reader.groups(req, &pool).map_or_else(
+                || bits_of_picks(pool.options.len(), pool.picks),
+                |groups| bits_of_groups(&groups, pool.picks),
+            ))
+        }
         RequirementType::OneOf => of_paths(reader, req),
     }
 }
@@ -97,7 +98,7 @@ fn of_paths(reader: &PoolReader<'_>, req: &Requirement) -> Ways {
     let paths = req.options.iter().flatten().map(|option| {
         let nested = option.requirements.iter();
         nested
-            .map(|nested| of_requirement(reader, nested))
+            .map(|nested| of_requirement(reader, nested, f64::INFINITY))
             .fold(Ways::default(), Ways::and)
     });
     paths
@@ -108,21 +109,50 @@ fn of_paths(reader: &PoolReader<'_>, req: &Requirement) -> Ways {
         .unwrap_or_default()
 }
 
-/// `per_group` from each of `required` groups: the ways of every such set of groups, added
-/// up, one group at a time.
-fn bits_of_groups(groups: &Groups) -> f64 {
-    // Of the groups so far, the ways to have taken from `i` of them.
-    let mut taken = vec![f64::NEG_INFINITY; groups.required.min(groups.options.len()) + 1];
-    taken[0] = 0.0;
-    for options in &groups.options {
-        let own = bits_of_picks(options.len(), groups.per_group);
-        for i in (1..taken.len()).rev() {
-            taken[i] = bits_of_sum(taken[i], taken[i - 1] + own);
-        }
+/// The most steps [`bits_of_groups`] takes. A real pool needs some thousands.
+const MOST_GROUP_STEPS: usize = 10_000_000;
+
+/// The ways to take `picks` options of which `per_group` are from each of `required` groups:
+/// where no more are taken than the groups need, the ways of every such set of groups, added
+/// up. Infinite when there are too many groups to count.
+fn bits_of_groups(groups: &Groups, picks: usize) -> f64 {
+    let sizes = || {
+        let grouped = groups.options.iter().map(|options| (options.len(), true));
+        grouped.chain([(groups.others.len(), false)])
+    };
+    let available: usize = sizes().map(|(size, _)| size).sum();
+    if groups.required > groups.options.len() || picks > available {
+        return f64::NEG_INFINITY;
     }
-    // More groups than there are cannot be taken from.
-    let all = taken.get(groups.required);
-    all.copied().unwrap_or(f64::NEG_INFINITY)
+    // Every group, for each number of groups done with, for each number of picks: from each
+    // of those, any number of the group's options.
+    let table = (groups.required + 1).saturating_mul(picks + 1);
+    if table.saturating_mul(available + groups.options.len()) > MOST_GROUP_STEPS {
+        return f64::INFINITY;
+    }
+    let at = |done: usize, taken: usize| done * (picks + 1) + taken;
+    let mut ways = vec![f64::NEG_INFINITY; table];
+    ways[0] = 0.0;
+    for (size, counts) in sizes() {
+        let own: Vec<f64> = (0..=size).map(|n| bits_of_picks(size, n)).collect();
+        let mut next = vec![f64::NEG_INFINITY; table];
+        for done in 0..=groups.required {
+            for taken in 0..=picks {
+                let before = ways[at(done, taken)];
+                if before == f64::NEG_INFINITY {
+                    continue;
+                }
+                for (n, own) in own.iter().enumerate().take(picks - taken + 1) {
+                    let is_done = counts && n >= groups.per_group;
+                    let done = groups.required.min(done + usize::from(is_done));
+                    let slot = &mut next[at(done, taken + n)];
+                    *slot = bits_of_sum(*slot, before + own);
+                }
+            }
+        }
+        ways = next;
+    }
+    ways[at(groups.required, picks)]
 }
 
 /// The ways to take `picks` of `options`.
@@ -149,7 +179,7 @@ fn bits_of_sum(a: f64, b: f64) -> f64 {
 pub(super) fn by_requirement(choices: &[(&Part, Ways)]) -> Vec<RequirementChoice> {
     let mut found: Vec<RequirementChoice> = choices
         .iter()
-        .filter(|(_, ways)| ways.bits > 0.0)
+        .filter(|(_, ways)| ways.bits > 0.0 && ways.bits.is_finite())
         .map(|(part, ways)| RequirementChoice {
             id: part.id.to_string(),
             name: part.req.name.clone(),
@@ -192,7 +222,10 @@ pub fn ways_in_words(bits: f64) -> String {
         .and_then(|i| UNITS.get(i));
     unit.map_or_else(
         || format!("about {leading} x 10^{power}"),
-        |unit| format!("about {} {unit}", leading * 10_f64.powi(power % 3)),
+        |unit| match power % 3 {
+            0 => format!("about {leading} {unit}"),
+            tens => format!("about {:.0} {unit}", leading * 10_f64.powi(tens)),
+        },
     )
 }
 
