@@ -3,7 +3,9 @@
 //! The expected values were worked out from the same documents by a separate program, not
 //! read back from this one.
 
-use nu_analytics::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
+use nu_analytics::core::degree::document_metrics::{
+    ways_in_words, DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS,
+};
 use nu_analytics::core::degree::parse_degree_json;
 
 use super::degree_fixtures::CSU_CALC_READY;
@@ -148,4 +150,51 @@ fn every_composition_follows_from_the_credits_worked_out_separately() {
         }
         assert_close(composition.not_modeled, 0.0, name);
     }
+}
+
+/// The base-2 logarithm of the ways to fill each major, and that number in words.
+const NOMINAL_CHOICE: [(&str, f64, &str); 8] = [
+    ("computer science", 45.809_027_932_843, "about 62 trillion"),
+    (
+        "artificial intelligence",
+        25.928_564_638_467,
+        "about 64 million",
+    ),
+    (
+        "computing for creatives",
+        26.905_844_561_967,
+        "about 130 million",
+    ),
+    (
+        "computer science education",
+        24.013_453_536_053,
+        "about 17 million",
+    ),
+    (
+        "human-centered computing",
+        35.089_673_612_257,
+        "about 37 billion",
+    ),
+    (
+        "networks and security",
+        30.956_880_026_368,
+        "about 2.1 billion",
+    ),
+    ("software engineering", 18.007_027_266_894, "about 263,000"),
+    ("computing systems", 34.886_128_416_324, "about 32 billion"),
+];
+
+#[test]
+fn nominal_choice_matches_the_values_worked_out_separately() {
+    for (name, bits, words) in NOMINAL_CHOICE {
+        let metrics = metrics_of(name);
+        let counted = metrics.nominal_choice_bits.expect(name);
+        assert_close(counted, bits, name);
+        assert_eq!(ways_in_words(counted), words, "{name}");
+        let rows = &metrics.nominal_choice_by_requirement;
+        assert_close(rows.iter().map(|row| row.bits).sum(), bits, name);
+        assert!(metrics.short_pools.is_empty(), "{name}");
+    }
+    let software = metrics_of("software engineering").nominal_choice_ways;
+    assert_eq!(software, Some(263_424.0));
 }

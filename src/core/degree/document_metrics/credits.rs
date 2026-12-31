@@ -92,6 +92,8 @@ impl Sum for Credits {
 pub(super) struct Part<'a> {
     pub id: &'a str,
     pub req: &'a Requirement,
+    /// The most credits it may have: for a free-elective block, those still needed.
+    pub limit: f64,
     pub credits: Credits,
 }
 
@@ -108,6 +110,7 @@ pub(super) fn laid_out<'a>(
     let part = |id, req, limit| Part {
         id,
         req,
+        limit,
         credits: of_requirement(reader, req, elective_min_options, limit),
     };
     let (fills, others): (Vec<_>, Vec<_>) = by_id.into_iter().partition(|(_, req)| req.is_fill());
@@ -186,16 +189,11 @@ fn of_select(
     elective_min: usize,
     limit: f64,
 ) -> Credits {
-    let Pool { options, mut picks } = reader.pool(req);
-    // A handful of courses, far below where a count stops being exact.
-    #[allow(clippy::cast_precision_loss)]
-    let mut worth = stated(req).unwrap_or_else(|| picks as f64 * reader.median_credits(&options));
-    if worth > limit {
-        worth = limit;
-        // Still something, and never more than the whole block takes.
-        let cut = reader.picks_worth(limit, &options);
-        picks = cut.map_or(picks, |cut| cut.clamp(1, picks));
-    }
+    let Pool {
+        options,
+        picks,
+        credits: worth,
+    } = reader.pool(req, limit);
     let mut credits = Credits::default();
     let class = if options.len() <= picks {
         &mut credits.fixed

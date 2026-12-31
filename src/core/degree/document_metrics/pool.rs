@@ -19,8 +19,23 @@ const USUAL_CREDITS: f64 = 3.0;
 pub(super) struct Pool {
     /// The options. A bundle, or a set of alternatives, is one.
     pub options: Vec<CourseReference>,
-    /// How many are taken, at least 1.
+    /// How many are taken: at least 1, unless there is no room for any.
     pub picks: usize,
+    /// The credits it comes to.
+    pub credits: f64,
+}
+
+/// A pool split in groups. Its picks must hold `per_group` options from each of `required`
+/// groups.
+pub(super) struct Groups {
+    /// The options of each group.
+    pub options: Vec<Vec<CourseReference>>,
+    /// The options that are in no group.
+    pub others: Vec<CourseReference>,
+    /// How many of the groups are taken from.
+    pub required: usize,
+    /// How many options are taken from each of those, at least.
+    pub per_group: usize,
 }
 
 /// Reads requirements against one degree's courses.
@@ -98,21 +113,74 @@ impl<'a> PoolReader<'a> {
         median(&credits).unwrap_or(self.unknown_credits)
     }
 
-    /// Read a `select` that is not [`is_open`].
-    pub(super) fn pool(&self, req: &Requirement) -> Pool {
-        let exclude_used = req
-            .constraints
-            .as_ref()
-            .and_then(|constraints| constraints.exclude_used)
-            .unwrap_or(false);
-        let options: Vec<CourseReference> = req
-            .from
-            .iter()
-            .flat_map(|from| self.options(from))
+    /// Read a `select` that is not [`is_open`], taking at most `limit` credits.
+    pub(super) fn pool(&self, req: &Requirement, limit: f64) -> Pool {
+        let options = req.from.iter().flat_map(|from| self.options(from));
+        let options = self.without_used(req, options);
+        let mut picks = self.picks(req, &options);
+        // A handful of courses, far below where a count stops being exact.
+        #[allow(clippy::cast_precision_loss)]
+        let mut credits = super::credits::stated(req)
+            .unwrap_or_else(|| picks as f64 * self.median_credits(&options));
+        if credits > limit {
+            credits = limit;
+            // While there is room it takes something, and never more than the whole block.
+            let cut = self.picks_worth(limit, &options);
+            let cut = cut.map_or(picks, |cut| cut.clamp(1, picks));
+            picks = if limit > 0.0 { cut } else { 0 };
+        }
+        Pool {
+            options,
+            picks,
+            credits,
+        }
+    }
+
+    /// The groups of a `select` whose `pool` has some.
+    pub(super) fn groups(&self, req: &Requirement, pool: &Pool) -> Option<Groups> {
+        let from = req.from.as_ref()?;
+        let (required, per_group) = groups_asked(from)?;
+        let options = from.groups.iter().flatten().map(|group| {
+            let mut seen = HashSet::new();
+            let options = self
+                .defined(&group.courses)
+                .filter(|option| seen.insert(option.clone()));
+            self.without_used(req, options)
+        });
+        let options: Vec<Vec<CourseReference>> = options.collect();
+        let grouped: HashSet<&CourseReference> = options.iter().flatten().collect();
+        let others = pool.options.iter().filter(|o| !grouped.contains(o));
+        let others = others.cloned().collect();
+        Some(Groups {
+            options,
+            others,
+            required,
+            per_group,
+        })
+    }
+
+    /// `options` without the courses the degree requires, where `req` says `exclude_used`.
+    fn without_used(
+        &self,
+        req: &Requirement,
+        options: impl Iterator<Item = CourseReference>,
+    ) -> Vec<CourseReference> {
+        let constraints = req.constraints.as_ref();
+        let exclude_used = constraints.and_then(|c| c.exclude_used).unwrap_or(false);
+        options
             .filter(|option| !(exclude_used && self.is_required(option)))
-            .collect();
-        let picks = self.picks(req, &options);
-        Pool { options, picks }
+            .collect()
+    }
+
+    /// The options written in `entries`, with only the courses the document defines.
+    fn defined<'e>(
+        &'e self,
+        entries: impl IntoIterator<Item = &'e String> + 'e,
+    ) -> impl Iterator<Item = CourseReference> + 'e {
+        entries
+            .into_iter()
+            .filter_map(|entry| CourseReference::parse(entry).ok())
+            .filter_map(|option| plain(option, |key| self.courses.contains_key(key)))
     }
 
     /// The options of a pool: its courses and groups, then the catalog's courses that match
@@ -125,13 +193,8 @@ impl<'a> PoolReader<'a> {
             .iter()
             .flatten()
             .flat_map(|group| &group.courses);
-        let listed: Vec<CourseReference> = from
-            .courses
-            .iter()
-            .flatten()
-            .chain(groups)
-            .filter_map(|entry| CourseReference::parse(entry).ok())
-            .filter_map(|option| plain(option, |key| self.courses.contains_key(key)))
+        let listed: Vec<CourseReference> = self
+            .defined(from.courses.iter().flatten().chain(groups))
             .collect();
 
         let excluded_keys: HashSet<&str> =
@@ -172,13 +235,8 @@ impl<'a> PoolReader<'a> {
     /// How many options a `select` takes: its count, else what its credits come to, a plan
     /// having to reach them. Never fewer than its groups ask for.
     fn picks(&self, req: &Requirement, options: &[CourseReference]) -> usize {
-        let from_groups = req.from.as_ref().and_then(|from| {
-            let groups = from.groups.as_ref()?;
-            let required = from
-                .groups_required
-                .map_or(groups.len(), |required| required as usize);
-            Some(required.saturating_mul(from.per_group.unwrap_or(1) as usize))
-        });
+        let from_groups = req.from.as_ref().and_then(groups_asked);
+        let from_groups = from_groups.map(|(required, each)| required.saturating_mul(each));
         let from_credits =
             super::credits::stated(req).and_then(|credits| self.picks_worth(credits, options));
         let own = req.count.map(|count| count as usize).or(from_credits);
@@ -187,12 +245,20 @@ impl<'a> PoolReader<'a> {
 
     /// How many options come to `credits` at the median one, a half rounding up. `None` when
     /// the options carry no credits.
-    pub(super) fn picks_worth(&self, credits: f64, options: &[CourseReference]) -> Option<usize> {
+    fn picks_worth(&self, credits: f64, options: &[CourseReference]) -> Option<usize> {
         let each = self.median_credits(options);
         // Small and not negative: credits of one requirement over credits of one course.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         (each > 0.0).then(|| (credits / each).round() as usize)
     }
+}
+
+/// How many of a pool's groups are taken from, all unless it says, and how many options each,
+/// 1 unless it says. `None` for a pool without groups.
+fn groups_asked(from: &FromClause) -> Option<(usize, usize)> {
+    let groups = from.groups.as_ref()?;
+    let required = from.groups_required.map_or(groups.len(), |n| n as usize);
+    Some((required, from.per_group.unwrap_or(1) as usize))
 }
 
 /// Whether a requirement can be filled with any course, or outside the program. An external

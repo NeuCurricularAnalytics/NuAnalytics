@@ -113,6 +113,11 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `laid_out_credits` | all the requirements' credits: the four kinds above added up |
 | `stated_credits` | the degree's `total_credits` |
 | `elective_min_options` | the fewest options that made a pool, 5 unless you change it |
+| `nominal_choice_ways` | the number of ways to fill the major, 1 when it leaves nothing to choose ([how it is counted](#how-many-ways-to-fill-the-major)). Null when no requirement is tagged for the major, or the number is too large to write |
+| `nominal_choice_bits` | the same on a base-2 logarithm: each bit doubles the ways |
+| `nominal_choice_by_requirement` | the major's requirements that leave a choice, the widest first, each with its `id`, `name`, `ways` and `bits` |
+| `major_open_credits` | credits of the major any course can fill. Their choice cannot be counted, so the ways leave it out |
+| `short_pools` | ids of the major's requirements whose list has fewer options than it asks for: the document leaves options out, or one course is taken more than once, such as a seminar taken six times |
 
 An either/or is a choice, but one that rarely lets a student shape the degree, so it is
 counted apart from the electives. `--elective-min-options` moves the line between them.
@@ -126,6 +131,9 @@ Which one to look at:
   share can differ here: one spends it on general education, the other leaves it open. A
   minor offered as an option inside the major is not in this figure; look for it in the
   requirements.
+- **How many different majors can a student make of it?** `nominal_choice_ways` for one
+  degree, and `nominal_choice_bits` to compare several. The shares say how many credits are
+  chosen, this how much there is to choose from.
 - **How do two degrees differ at a glance?** `credit_composition`.
 
 Compare schools by the shares and not the credits, since a quarter credit is smaller than a
@@ -147,6 +155,42 @@ category included, so if `major_credits` is 0 these parts say nothing about the 
 
 `major_elective` and `major_elective_share` count the same credits: the first as a part of
 the degree, the second as a part of the major.
+
+#### How many ways to fill the major
+
+Picking 1 of 2 courses and then 2 of 10 can be done in 2 × 45 = 90 ways. Ways multiply, so a
+whole major easily reaches millions, and one very open major would swamp any average.
+`nominal_choice_bits` is the base-2 logarithm of the ways: 90 ways are 6.49 bits, and one bit
+more is twice as many ways. Bits add up over the requirements, so
+`nominal_choice_by_requirement` shows where a major's choice comes from. For one requirement
+the ways are easier to read ("66 ways"); for a whole major give both, "about 64 million ways
+(25.9 bits)", and compare majors by the bits.
+
+| Requirement | Ways |
+|---|---|
+| `all` | 1, times the number of courses in each `{A, B}` |
+| `select` | the ways to pick that many of its options |
+| `select` with `groups` | the ways to pick that many options with at least `per_group` from each of `groups_required` groups |
+| `one_of` | the ways inside each option, added up |
+| an open slot | not counted. Its credits are in `major_open_credits` |
+
+- Only requirements tagged `major` or `supporting` count, with everything inside them.
+- In a list, a bundle `[A, B]` and a choice `{A, B}` are one option each.
+- A `select` that states only credits takes as many options as reach them at the median
+  option, to the nearest whole number: 7 credits from 3-credit courses are 2 courses.
+- A list with fewer options than it asks for counts as one way and is in `short_pools`.
+
+The number is an estimate, and can be off in both directions:
+
+- Too high: a course in two lists counts in both, `constraints` such as a minimum of
+  upper-division credits are not applied, and nothing checks that a chosen course's
+  prerequisites are in the plan.
+- Too low: credits in `major_open_credits` are left out, a list in `short_pools` counts as one
+  way, and a `select` by credits takes one number of courses even where its options differ in
+  size.
+
+It is not the number of plans `analyze` reports. Those vary the free electives too, keep the
+supporting requirements fixed, and look at a limited number of selections from one list.
 
 #### How credits are counted
 
@@ -294,6 +338,7 @@ Degree Requirements:
   Free electives: 8 credits, 6.7%
     As stated, since fills_to_total is not set: free_electives
   Composition: 41.2% major required, 25.4% major elective, 22.5% other elective, 2.5% other required, 8.3% not modeled
+  Choice in the major: about 640 billion ways, 39.2 bits, not counting 13.5 open credits
 ```
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle

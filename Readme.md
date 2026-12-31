@@ -40,6 +40,7 @@ changes.
   - **Elective share**, of the whole degree and of the major: the part of the credits a
     student chooses from a list of at least five courses or an open slot.
   - **Free elective share**: the part any course can fill, such as those of a minor.
+  - **Nominal choice**: the number of ways a student can fill the major.
   - **Credit composition**: how the degree divides into required and elective credits,
     inside and outside the major.
 - **Reports**: HTML (interactive, with box plots and a term-by-term schedule), PDF (through
