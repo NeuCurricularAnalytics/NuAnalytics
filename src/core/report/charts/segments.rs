@@ -109,7 +109,9 @@ impl SegmentedBars {
             }
             match &row.parts {
                 Ok(parts) => {
-                    marks += &bar(parts, &self.axis, (left, right), y, BAR);
+                    let line = self.reference.as_ref();
+                    let line = line.map(|line| self.axis.place(line.value, left, right));
+                    marks += &bar(parts, &self.axis, (left, right), (y, BAR), line);
                     let parts = parts.iter().filter(|part| part.value > 0.0);
                     let parts: Vec<&str> = parts.map(|part| part.says.as_str()).collect();
                     said.push(described(&row.name, &parts.join(", ")));
@@ -136,9 +138,16 @@ impl SegmentedBars {
     }
 }
 
-/// The `parts` one after the other, `height` high with their middle at `y`, on an `axis` that
-/// spans `plot`.
-pub(super) fn bar(parts: &[Segment], axis: &Axis, plot: (f64, f64), y: f64, height: f64) -> String {
+/// The `parts` one after the other on an `axis` that spans `plot`, with their middle and height
+/// as in `row`. No label is where a `line` crosses the bar.
+pub(super) fn bar(
+    parts: &[Segment],
+    axis: &Axis,
+    plot: (f64, f64),
+    row: (f64, f64),
+    line: Option<f64>,
+) -> String {
+    let (y, height) = row;
     let mut marks = String::new();
     let mut sum = 0.0;
     for part in parts.iter().filter(|part| part.value > 0.0) {
@@ -157,9 +166,11 @@ pub(super) fn bar(parts: &[Segment], axis: &Axis, plot: (f64, f64), y: f64, heig
             at(height),
             part.fill.attributes()
         );
-        if !part.label.is_empty() && width_of(&part.label) + 12.0 <= width {
+        let room = width_of(&part.label) + 12.0;
+        let place = label_place((from, from + width), room, line);
+        if let Some(middle) = place.filter(|_| !part.label.is_empty()) {
             marks += &super::plot::text(
-                from + width / 2.0,
+                middle,
                 y,
                 super::plot::Anchor::Middle,
                 part.fill.ink(),
@@ -169,6 +180,23 @@ pub(super) fn bar(parts: &[Segment], axis: &Axis, plot: (f64, f64), y: f64, heig
         marks += "</g>\n";
     }
     marks
+}
+
+/// The middle of a label that takes `room` in a part of a bar: that of the part, or of the larger
+/// side of a `line` that would cross the label. `None` where there is no room.
+fn label_place((from, to): (f64, f64), room: f64, line: Option<f64>) -> Option<f64> {
+    let middle = f64::midpoint(from, to);
+    let (from, to) = match line {
+        Some(line) if (line - middle).abs() < room / 2.0 && from < line && line < to => {
+            if line - from > to - line {
+                (from, line)
+            } else {
+                (line, to)
+            }
+        }
+        _ => (from, to),
+    };
+    (room <= to - from).then(|| f64::midpoint(from, to))
 }
 
 /// What a row shows, in words.

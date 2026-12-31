@@ -94,6 +94,26 @@ fn a_part_too_short_for_its_label_has_none_and_is_still_there() {
 }
 
 #[test]
+fn a_label_is_beside_a_line_that_crosses_its_part() {
+    let places = |line: f64| {
+        let bars = SegmentedBars {
+            rows: vec![row("", vec![segment(100.0, Color::Pool, "All")])],
+            axis: Axis::whole(100.0),
+            reference: Some(Reference {
+                value: line,
+                says: "x".to_string(),
+            }),
+        };
+        // The name of the line is the last text.
+        numbers(marks(&bars.draw()), "text", "x")[0]
+    };
+    // The bar is 858 wide.
+    assert_eq!(places(10.0), 429.0, "in the middle");
+    assert_eq!(places(50.0), 215.0, "left of it");
+    assert_eq!(places(49.0), 639.7, "the larger side");
+}
+
+#[test]
 fn a_row_without_a_value_says_so_and_is_not_drawn_as_0() {
     let why = "no requirement is tagged for the major".to_string();
     let bars = SegmentedBars {

@@ -115,7 +115,13 @@ impl LedgerRow {
                 at(PLOT),
                 at(HEIGHT),
                 escape_html(&says.join(", ")),
-                bar(&self.parts, axis, (0.0, PLOT), HEIGHT / 2.0, BAR)
+                bar(
+                    &self.parts,
+                    axis,
+                    (0.0, PLOT),
+                    (HEIGHT / 2.0, BAR),
+                    None
+                )
             )
         };
         let mut amounts = String::new();
