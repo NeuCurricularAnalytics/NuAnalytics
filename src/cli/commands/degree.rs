@@ -6,6 +6,7 @@ use nu_analytics::config::Config;
 use nu_analytics::core::degree::audit::{
     detect_lowest_course_level, find_deep_chains, find_upper_level_without_prereqs,
 };
+use nu_analytics::core::degree::audit_score::{AuditScore, LIKELY_WRONG, NEEDS_CHECKING};
 use nu_analytics::core::degree::json_parser::looks_like_landscape;
 use nu_analytics::core::degree::ValidationOptions;
 use nu_analytics::core::degree::{
@@ -254,8 +255,9 @@ fn print_course_prerequisites(key: &str, node: &nu_analytics::core::models::Cour
 /// * `verbose` - Whether to print verbose output
 ///
 /// # Returns
-/// Returns `Ok(())` on success, `Err(String)` with error message on failure
-pub fn audit_degree(degree_path: &Path, config: &Config, verbose: bool) -> Result<(), String> {
+/// The document's score with its degree's title, and whether it is valid. `Err(String)` with an
+/// error message when it cannot be read.
+fn audit_degree(degree_path: &Path, config: &Config, verbose: bool) -> Result<Audited, String> {
     if verbose {
         eprintln!("Loading degree program from: {}", degree_path.display());
     }
@@ -295,25 +297,86 @@ pub fn audit_degree(degree_path: &Path, config: &Config, verbose: bool) -> Resul
     // Section 4: How many prerequisites are recorded at all
     let remark = print_recorded_prereqs_section(&program, config);
 
+    // Section 5: What to look at first
+    let score = AuditScore::of(&program, &validation_result, remark);
+    print_findings_section(&score);
+
     // Summary
     print_audit_summary(
         &validation_result,
         &missing_prereqs,
         &deep_chains,
         threshold,
-        remark.as_ref(),
+        &score,
     );
 
     if verbose {
         eprintln!("\n✓ Audit completed successfully");
     }
 
-    // Return error if there are validation errors
-    if validation_result.errors.is_empty() {
-        Ok(())
-    } else {
-        Err("Audit found validation errors".to_string())
+    Ok(Audited {
+        title: degree_title(&program.degree),
+        score,
+        is_valid: validation_result.errors.is_empty(),
+    })
+}
+
+/// What an audit says of one document.
+struct Audited {
+    title: String,
+    score: AuditScore,
+    is_valid: bool,
+}
+
+/// Print what is likely wrong with the document, the most severe first.
+fn print_findings_section(score: &AuditScore) {
+    println!("5. Document Findings");
+    println!("--------------------");
+    for line in findings_lines(score) {
+        println!("{line}");
     }
+    println!();
+}
+
+/// The findings, each with its severity, and what they come to.
+fn findings_lines(score: &AuditScore) -> Vec<String> {
+    if score.findings.is_empty() {
+        return vec!["✓ Nothing in the document looks like a mistake (score 0).".to_string()];
+    }
+    let findings = score.findings.iter().map(|finding| {
+        let severity = match finding.severity {
+            LIKELY_WRONG => "Likely wrong",
+            NEEDS_CHECKING => "Needs checking",
+            _ => "Note",
+        };
+        let line = format!("⚠ {severity} ({}): {}", finding.severity, finding.message);
+        super::one_line(&line)
+    });
+    let total = format!("  Score {}, the squares of these added up", score.score);
+    findings.chain([total]).collect()
+}
+
+/// The audited files, those to look at first at the top: the `unread` ones, then by the highest
+/// severity, then by score, then in the order given.
+fn ranking_lines(audited: &[(String, Audited)], unread: &[String]) -> Vec<String> {
+    let mut ranked: Vec<&(String, Audited)> = audited.iter().collect();
+    ranked.sort_by_key(|(_, one)| std::cmp::Reverse((one.score.worst_severity, one.score.score)));
+    let unread = unread.iter();
+    let unread =
+        unread.map(|file| super::one_line(&format!("    -      -  {file}  could not be read")));
+    let rows = ranked.into_iter().map(|(file, one)| {
+        let (worst, score) = (one.score.worst_severity, one.score.score);
+        super::one_line(&format!("{worst:>5} {score:>6}  {file}  {}", one.title))
+    });
+    [
+        "Documents to Look at First".to_string(),
+        "--------------------------".to_string(),
+        "Worst  Score  File".to_string(),
+    ]
+    .into_iter()
+    .chain(unread)
+    .chain(rows)
+    .collect()
 }
 
 /// Print the audit report header
@@ -441,7 +504,7 @@ fn print_audit_summary(
     missing_prereqs: &[(String, u32)],
     deep_chains: &[(String, usize, String)],
     threshold: usize,
-    remark: Option<&nu_analytics::core::degree::audit::Remark>,
+    score: &AuditScore,
 ) {
     println!("Audit Summary");
     println!("-------------");
@@ -450,7 +513,8 @@ fn print_audit_summary(
     let missing_prereq_count = missing_prereqs.len();
     let deep_chain_count = deep_chains.len();
 
-    if error_count == 0 && missing_prereq_count == 0 && deep_chain_count == 0 && remark.is_none() {
+    let finding_count = score.findings.len();
+    if error_count + missing_prereq_count + deep_chain_count + finding_count == 0 {
         println!("✓ Audit passed with no critical issues.");
     } else {
         if error_count > 0 {
@@ -465,8 +529,11 @@ fn print_audit_summary(
         if deep_chain_count > 0 {
             println!("  ⚠ Courses with deep chains (≥{threshold}): {deep_chain_count}");
         }
-        if remark.is_some() {
-            println!("  ⚠ Few courses have a prerequisite recorded");
+        if finding_count > 0 {
+            println!(
+                "  ⚠ Document findings: {finding_count} (score {})",
+                score.score
+            );
         }
     }
 }
@@ -531,13 +598,35 @@ pub fn run_print_graph(files: &[PathBuf], verbose: bool) {
     run_batch(files, |path| print_graph(path, verbose));
 }
 
-/// Run `degree audit` over one or more files.
+/// Run `degree audit` over one or more files. Several are ranked at the end by what is likely
+/// wrong with each.
 pub fn run_audit(files: &[PathBuf], config: &Config, verbose: bool) {
     if let Err(why) = config.audit.prerequisite_share_limits().checked() {
         eprintln!("Error: in the configuration, {why}");
         process::exit(1);
     }
-    run_batch(files, |path| audit_degree(path, config, verbose));
+    let mut audited = Vec::new();
+    let mut unread = Vec::new();
+    let had_failure = each_file(files, |path| {
+        let one = audit_degree(path, config, verbose);
+        let one = one.inspect_err(|_| unread.push(path.display().to_string()))?;
+        let is_valid = one.is_valid;
+        audited.push((path.display().to_string(), one));
+        if is_valid {
+            Ok(())
+        } else {
+            Err("Audit found validation errors".to_string())
+        }
+    });
+    if audited.len() + unread.len() > 1 {
+        print_separator();
+        for line in ranking_lines(&audited, &unread) {
+            println!("{line}");
+        }
+    }
+    if had_failure {
+        process::exit(1);
+    }
 }
 
 /// Environment marker set on spawned worker processes so they run a single
@@ -1060,15 +1149,18 @@ pub fn run_trim(
     }
 }
 
-/// Shared batch driver for the multi-file `degree` subcommands.
+/// Run `action` for each file as [`each_file`] does, and exit non-zero if any failed.
+fn run_batch(files: &[PathBuf], action: impl FnMut(&Path) -> Result<(), String>) {
+    if each_file(files, action) {
+        process::exit(1);
+    }
+}
+
+/// Shared batch driver for the multi-file `degree` subcommands. Returns whether a file failed.
 ///
-/// Filters out non-YAML paths with a warning, processes each file in order,
-/// prints a per-file header when there's more than one input, and exits
-/// non-zero if any file failed.
-fn run_batch<F>(files: &[PathBuf], mut action: F)
-where
-    F: FnMut(&Path) -> Result<(), String>,
-{
+/// Filters out non-YAML paths with a warning, processes each file in order, and
+/// prints a per-file header when there's more than one input.
+fn each_file(files: &[PathBuf], mut action: impl FnMut(&Path) -> Result<(), String>) -> bool {
     if files.is_empty() {
         eprintln!("Error: No degree file specified.");
         process::exit(1);
@@ -1096,9 +1188,7 @@ where
         }
     }
 
-    if had_failure {
-        process::exit(1);
-    }
+    had_failure
 }
 
 /// Filter `files` to those `accept`ed, warning to stderr (with `expected` naming
@@ -3044,6 +3134,71 @@ courses:
         assert_eq!(
             degree_title(&degree),
             "BS CS\u{fffd}Plans analyzed: 9\u{fffd}[31m"
+        );
+    }
+
+    /// A document with findings of these severities.
+    fn audited(title: &str, severities: &[u8]) -> Audited {
+        use nu_analytics::core::degree::audit_score::{Finding, FindingCode};
+        let findings = severities.iter().map(|&severity| Finding {
+            severity,
+            code: FindingCode::CreditGap,
+            message: format!("Found\n{severity}."),
+        });
+        let squares = severities
+            .iter()
+            .map(|&severity| u32::from(severity).pow(2));
+        Audited {
+            title: title.to_string(),
+            score: AuditScore {
+                findings: findings.collect(),
+                score: squares.sum(),
+                worst_severity: severities.iter().copied().max().unwrap_or(0),
+            },
+            is_valid: true,
+        }
+    }
+
+    #[test]
+    fn test_findings_are_listed_with_their_severity_and_the_score() {
+        assert_eq!(
+            findings_lines(&audited("A", &[3, 2, 1]).score),
+            [
+                "⚠ Likely wrong (3): Found\u{fffd}3.",
+                "⚠ Needs checking (2): Found\u{fffd}2.",
+                "⚠ Note (1): Found\u{fffd}1.",
+                "  Score 14, the squares of these added up",
+            ]
+        );
+        assert_eq!(
+            findings_lines(&AuditScore::default()),
+            ["✓ Nothing in the document looks like a mistake (score 0)."]
+        );
+    }
+
+    #[test]
+    fn test_audited_files_are_ranked_by_the_worst_finding_and_then_by_score() {
+        let files = [
+            ("d.yaml", audited("D", &[])),
+            ("b.yaml", audited("B", &[2, 2, 2])),
+            ("c.yaml", audited("C", &[1])),
+            ("a.yaml", audited("A\u{1b}[2J", &[3, 2])),
+            ("e.yaml", audited("E", &[3])),
+            ("f.yaml", audited("F", &[])),
+        ];
+        let files = files.map(|(file, one)| (file.to_string(), one));
+        assert_eq!(
+            ranking_lines(&files, &["x.yaml".to_string()])[2..],
+            [
+                "Worst  Score  File",
+                "    -      -  x.yaml  could not be read",
+                "    3     13  a.yaml  A\u{fffd}[2J",
+                "    3      9  e.yaml  E",
+                "    2     12  b.yaml  B",
+                "    1      1  c.yaml  C",
+                "    0      0  d.yaml  D",
+                "    0      0  f.yaml  F",
+            ]
         );
     }
 

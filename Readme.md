@@ -23,6 +23,9 @@ changes.
     along with the shortest and longest plans and a few random ones. `-j N` analyzes
     several degrees at once, each in its own process, so one that runs out of memory
     cannot stop the others.
+  - `degree audit` lists upper-level courses without prerequisites and deep chains, and scores
+    what looks like a mistake in the document. Given several files, it says which to look at
+    first.
   - `degree trim` reduces a degree to one prerequisite path per course, for drawing and
     for tools that do not handle alternatives.
   - `degree convert` converts between YAML and unified JSON, and reads scraped program

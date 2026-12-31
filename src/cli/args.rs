@@ -207,10 +207,11 @@ pub enum DegreeSubcommand {
         files: Vec<PathBuf>,
     },
 
-    /// Validate a degree, then list curriculum warnings.
+    /// Validate a degree, list curriculum warnings, and score likely mistakes in the document.
     ///
-    /// The warnings are upper-level courses with no prerequisites, and major courses at the
-    /// end of a long prerequisite chain.
+    /// The warnings are upper-level courses with no prerequisites, major courses at the end of
+    /// a long prerequisite chain, and few prerequisites recorded. The score is 0 for a document
+    /// without signs of a mistake. Several files are ranked by which to look at first.
     Audit {
         /// Degree files (YAML or JSON) to audit.
         #[arg(value_name = "FILES", num_args = 1..)]

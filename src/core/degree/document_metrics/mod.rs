@@ -34,6 +34,7 @@ mod choice;
 mod credits;
 mod effective;
 mod effects;
+mod extent;
 mod filling;
 mod lists;
 mod needs;
@@ -53,7 +54,9 @@ pub use choice::{ways_in_words, RequirementChoice};
 use credits::{Credits, Part};
 pub use effective::ChoiceMethod;
 use effective::EffectiveChoice;
+pub use extent::Extent;
 use pool::{is_open, PoolReader};
+pub(super) use prerequisites::names_a_course;
 pub use prerequisites::RecordedPrerequisites;
 pub use usable::{Because, LimitedOption, SetAside, UsableOptions, Works};
 

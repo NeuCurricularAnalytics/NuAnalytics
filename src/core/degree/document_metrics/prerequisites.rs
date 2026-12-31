@@ -23,7 +23,7 @@ impl RecordedPrerequisites {
         let has_one = |course: &&Course| {
             let prerequisites = course.prerequisites_raw.as_deref();
             let prerequisites = prerequisites.and_then(parse_to_ast);
-            prerequisites.is_some_and(|expression| names_a_course(&expression, courses))
+            prerequisites.is_some_and(|expression| has_a_course(&expression, courses))
         };
         Self {
             with: courses.values().filter(has_one).count(),
@@ -40,19 +40,25 @@ impl RecordedPrerequisites {
     }
 }
 
-fn names_a_course<S: std::hash::BuildHasher>(
+/// Whether the text of a prerequisite is a course: a key of the document, or what looks like a
+/// course it does not define, with a number and no words. `MATH 120` and `15-112` are, and
+/// `Junior standing` and `60 credits` are not.
+pub(in crate::core::degree) fn names_a_course<S: std::hash::BuildHasher>(
+    text: &str,
+    courses: &HashMap<String, Course, S>,
+) -> bool {
+    let has_number = text.contains(|c: char| c.is_ascii_digit());
+    courses.contains_key(text) || has_number && !text.contains(char::is_lowercase)
+}
+
+fn has_a_course<S: std::hash::BuildHasher>(
     expression: &PrereqExpr,
     courses: &HashMap<String, Course, S>,
 ) -> bool {
     match expression {
-        // A key of the document, or what looks like a course it does not define: a number and
-        // no words, as `MATH 120` and `15-112` have and `Junior standing` or `60 credits` not.
-        PrereqExpr::Course(text) => {
-            let has_number = text.contains(|c: char| c.is_ascii_digit());
-            courses.contains_key(text) || has_number && !text.contains(char::is_lowercase)
-        }
+        PrereqExpr::Course(text) => names_a_course(text, courses),
         PrereqExpr::All(parts) | PrereqExpr::Any(parts) => {
-            parts.iter().any(|part| names_a_course(part, courses))
+            parts.iter().any(|part| has_a_course(part, courses))
         }
     }
 }

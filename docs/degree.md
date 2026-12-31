@@ -550,7 +550,8 @@ as a gen-ed `select` over `"HUM:100+"` or `"*:100+"`. For those, pass
 nuanalytics degree audit path/to/degree.yaml
 ```
 
-Validates the degree, then adds three checks:
+Validates the degree, adds three checks, and says [what to look at
+first](#what-to-look-at-first):
 
 - upper-level courses that have no prerequisites;
 - major courses at the end of a long prerequisite chain. A chain counts as long at 4 courses;
@@ -566,7 +567,53 @@ mistake: some fields have few prerequisites by design. Change the limits with
 `nuanalytics config set prerequisite_share_warning 0.1` and `prerequisite_share_note`. A
 prerequisite counts when it names a course; "consent of instructor" and corequisites do not.
 
-The report ends with a summary:
+### What to look at first
+
+The audit also looks for signs of mistakes in the document and gives each a severity: 3 for
+likely wrong, 2 for needs checking and 1 for a note. There is at most one finding of each kind:
+
+| Finding | Severity | What to do |
+|---|---|---|
+| `undefined_course`: a requirement lists a course the document does not define | 3 | Add the course under `courses:`, or correct its key |
+| `short_pool`: a requirement cannot be filled with the courses it lists | 3 | Add the missing options. Give a course that is taken more than once `repeatable: true` |
+| `invalid`: another validation error, such as a prerequisite loop | 3 | See the validation report above it |
+| `credit_gap`: the credits the requirements lay out are 15 or more from the stated total, or more than 6 | 3, 2 | Too few: look for a requirement that is missing, often free electives. Too many: a choice written as if all of it were required |
+| `missing_prerequisite`: courses need more than 3 courses the document does not define, or up to 3 | 3, 2 | Add them, or an alternative that is there |
+| `few_prerequisites`: less than 15% of the courses have a prerequisite recorded, or up to 25% | 2, 1 | Look up the prerequisites in the catalog |
+| `long_chain`: 12 or more courses in a row that each need the one before | 2 | Follow the chain back for a prerequisite that should be an alternative |
+
+A requirement outside the major that lists no courses, only a subject such as `HUM:100+`, is no
+finding: such pools are often left to the catalog. Corequisites count as prerequisites do. Of
+alternatives, one that is defined is enough.
+
+The **score** adds up the squares of the severities, so that one serious finding outweighs
+several small ones: a course that is not defined and a small credit gap come to 9 + 4 = 13,
+three things to check to 12. A clean document scores 0. The score is about the document and
+says nothing of the degree.
+
+Free electives are sized to the total before the credits are compared, so a gap means that the
+other requirements pass the total or that some are missing. The 6 and 15 are for semester
+credits. Where a degree counts quarter credits, units or courses, they are in proportion to its
+total: 9 and 22.5 of 180 quarter credits.
+
+With several files the audit ends with a list of them, those to look at first at the top: files
+that cannot be read, then by the highest severity, and then by score.
+
+```bash
+nuanalytics degree audit degrees/*.yaml
+```
+
+```
+Documents to Look at First
+--------------------------
+Worst  Score  File
+    -      -  degrees/d.yaml  could not be read
+    3     13  degrees/a.yaml  BS Computer Science
+    2     12  degrees/b.yaml  BS Data Science
+    0      0  degrees/c.yaml  BS Artificial Intelligence
+```
+
+The report on each file ends with a summary:
 
 ```
 Audit Summary

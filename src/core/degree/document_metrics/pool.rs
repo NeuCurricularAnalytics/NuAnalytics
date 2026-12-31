@@ -57,6 +57,8 @@ pub(super) struct PoolReader<'a> {
     /// Credits of a course nothing is known about: [`USUAL_CREDITS`], or 1 in a degree that
     /// counts courses and not credits, where the usual course carries 1.
     unknown_credits: f64,
+    /// Credits of the median course, or [`USUAL_CREDITS`] when none has any.
+    usual_credits: f64,
 }
 
 impl<'a> PoolReader<'a> {
@@ -76,7 +78,7 @@ impl<'a> PoolReader<'a> {
             .map(credits_of)
             .filter(|&credits| credits > 0.0)
             .collect();
-        let counts_courses = median(&carrying).is_some_and(|usual| usual <= 1.0);
+        let usual_credits = median(&carrying).unwrap_or(USUAL_CREDITS);
         let mut stated: Vec<(&str, StatedCourse)> = courses
             .iter()
             .map(|(key, course)| (key.as_str(), StatedCourse::new(key, course)))
@@ -86,13 +88,23 @@ impl<'a> PoolReader<'a> {
             courses,
             required,
             stated,
-            unknown_credits: if counts_courses { 1.0 } else { USUAL_CREDITS },
+            unknown_credits: if usual_credits <= 1.0 {
+                1.0
+            } else {
+                USUAL_CREDITS
+            },
+            usual_credits,
         }
     }
 
     /// The courses every student takes: those the degree's `all` requirements name.
     pub(super) const fn required(&self) -> &HashSet<String> {
         &self.required
+    }
+
+    /// Credits of the usual course.
+    pub(super) const fn usual_credits(&self) -> f64 {
+        self.usual_credits
     }
 
     /// Credits of `count` courses the document does not name.

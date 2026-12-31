@@ -244,7 +244,7 @@ answer for the one school under a heading that said otherwise.
 
 ### `degree` subcommands
 * `degree validate    <FILES>...`         — check a degree file's structure
-* `degree audit       <FILES>...`         — validate, then list curriculum warnings
+* `degree audit       <FILES>...`         — validate, list curriculum warnings, and score likely mistakes
 * `degree print-graph <FILES>...`         — print each course's prerequisites
 * `degree analyze     <FILES>...`         — plans, metrics, an HTML report and metrics files;
   `--from-db <NAME>` analyzes a stored program instead, `-j` runs several files at once

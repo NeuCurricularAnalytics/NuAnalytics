@@ -24,6 +24,7 @@
 
 pub mod analysis;
 pub mod audit;
+pub mod audit_score;
 pub mod choice_space;
 mod course_pattern;
 pub mod course_reference;
