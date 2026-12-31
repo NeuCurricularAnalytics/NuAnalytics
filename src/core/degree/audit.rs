@@ -185,6 +185,10 @@ pub struct DeepChainResult {
     pub branches: Vec<Vec<String>>,
 }
 
+/// The most steps the chains of all courses of one degree may take. Real ones take up to 52,000,
+/// and a made-up one, of twenty terms with two alternatives each, would take all day.
+const MOST_CHAIN_STEPS: usize = 1_000_000;
+
 /// Find courses with deep prerequisite chains (at or above `threshold`).
 ///
 /// Only courses that are "in scope" (matching major subjects or appearing in
@@ -199,13 +203,18 @@ pub fn find_deep_chains(
     let major_subjects = program.degree.major_subjects.as_ref();
     let requirement_courses = collect_requirement_courses(program);
     let mut deep = Vec::new();
+    let mut steps_left = MOST_CHAIN_STEPS;
 
-    for key in graph_result.graph.course_keys() {
+    // In order, so that the same courses have their share of the work every time.
+    let mut keys = graph_result.graph.course_keys();
+    keys.sort_unstable();
+    for key in keys {
         if !is_course_in_scope(key, major_subjects, &requirement_courses) {
             continue;
         }
 
-        if let Some(chain) = graph_result.graph.structured_prerequisite_chain(key) {
+        let graph = &graph_result.graph;
+        if let Some(chain) = graph.structured_prerequisite_chain_within(key, &mut steps_left) {
             let max_branch_len = chain.branch_lengths().into_iter().max().unwrap_or(0);
             if max_branch_len >= threshold {
                 deep.push(DeepChainResult {
