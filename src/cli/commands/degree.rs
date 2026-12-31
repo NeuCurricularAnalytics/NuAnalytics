@@ -2302,7 +2302,25 @@ fn document_summary(
     if let Some(parts) = &document.credit_composition {
         lines.push(composition_line(parts));
     }
+    lines.extend(choice_line(document));
     lines
+}
+
+/// How many ways there are to fill the major. Nothing when no requirement is tagged for it.
+fn choice_line(
+    document: &nu_analytics::core::degree::document_metrics::DocumentMetrics,
+) -> Option<String> {
+    let bits = document.nominal_choice_bits?;
+    let open = match document.major_open_credits {
+        credits if credits > 0.0 => format!(", not counting {credits} open credits"),
+        _ => String::new(),
+    };
+    Some(if bits > 0.0 {
+        let ways = nu_analytics::core::degree::document_metrics::ways_in_words(bits);
+        format!("Choice in the major: {ways} ways, {bits:.1} bits{open}")
+    } else {
+        format!("Choice in the major: none{open}")
+    })
 }
 
 /// The whole degree in its parts, with what the document leaves out only when there is some.
@@ -2847,6 +2865,11 @@ courses:
             laid_out_credits: 119.5,
             stated_credits: Some(120),
             elective_min_options: 5,
+            nominal_choice_ways: Some(263_424.0),
+            nominal_choice_bits: Some(263_424_f64.log2()),
+            nominal_choice_by_requirement: Vec::new(),
+            major_open_credits: 0.0,
+            short_pools: Vec::new(),
         };
         assert_eq!(
             document_summary(&document),
@@ -2856,6 +2879,7 @@ courses:
                 "Free electives: 22 credits, 18.3%",
                 "Composition: 36.7% major required, 27.5% major elective, 33.3% other elective, \
                  2.1% other required, 0.4% not modeled",
+                "Choice in the major: about 263,000 ways, 18.0 bits",
             ]
         );
         let with = |change: fn(&mut DocumentMetrics)| {
@@ -2891,6 +2915,20 @@ courses:
             with(|d| d.elective_share = None),
             ["No credits are laid out"]
         );
+        let choice = |bits: Option<f64>, open: f64| {
+            let mut changed = document.clone();
+            (changed.nominal_choice_bits, changed.major_open_credits) = (bits, open);
+            document_summary(&changed).get(4).cloned()
+        };
+        assert_eq!(
+            choice(Some(1.0), 8.0).as_deref(),
+            Some("Choice in the major: 2 ways, 1.0 bits, not counting 8 open credits")
+        );
+        assert_eq!(
+            choice(Some(0.0), 0.0).as_deref(),
+            Some("Choice in the major: none")
+        );
+        assert_eq!(choice(None, 0.0), None);
     }
 
     #[test]

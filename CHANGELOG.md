@@ -37,6 +37,11 @@ project uses semantic versioning.
 - **Credit composition**: `credit_composition` divides a degree into major required, major
   elective, other elective, other required and `not_modeled`, which is what the degree states
   and its requirements do not lay out. They are shares that add up to 1.
+- **Nominal choice**: the number of ways a student can fill the major, as
+  `nominal_choice_ways` and, for comparing degrees, `nominal_choice_bits`, its base-2
+  logarithm. `nominal_choice_by_requirement` says where the choice comes from,
+  `major_open_credits` what cannot be counted, and `short_pools` which requirements list fewer
+  courses than they ask for.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

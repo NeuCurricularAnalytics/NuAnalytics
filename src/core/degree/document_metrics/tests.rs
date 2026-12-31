@@ -1043,3 +1043,227 @@ courses:
         (4.0, Some(0.0))
     );
 }
+
+/// The choice of a major with one requirement, or more: ways, bits, and the ids of the pools
+/// that have too few options.
+fn choice(requirements: &str) -> (f64, f64, Vec<String>) {
+    let m = metrics(TOTAL_120, requirements);
+    let (ways, bits) = (m.nominal_choice_ways, m.nominal_choice_bits);
+    (ways.expect("ways"), bits.expect("bits"), m.short_pools)
+}
+
+#[test]
+fn two_requirements_multiply_to_90_ways() {
+    // Issue 25: 1 of 2, and 2 of 10.
+    let text = format!(
+        "  a: {{ type: select, category: major, count: 1, from: {{ courses: {} }} }}
+  b: {{ type: select, category: supporting, name: Second, count: 2, from: {{ courses: {} }} }}\n",
+        courses(1, 2),
+        courses(3, 12),
+    );
+    let (ways, bits, short) = choice(&text);
+    assert_eq!(ways, 90.0);
+    assert!((bits - 6.491_853).abs() < 1e-6, "{bits}");
+    assert_empty(&short);
+    let rows = metrics(TOTAL_120, &text).nominal_choice_by_requirement;
+    let rows: Vec<_> = rows
+        .iter()
+        .map(|row| (row.id.as_str(), row.name.as_deref(), row.ways))
+        .collect();
+    let widest_first = [("b", Some("Second"), Some(45.0)), ("a", None, Some(2.0))];
+    assert_eq!(rows, widest_first);
+}
+
+#[test]
+fn each_kind_of_requirement_has_its_number_of_ways() {
+    let pool = |n: usize| format!("from: {{ courses: {} }}", courses(1, n));
+    for (what, requirement, ways) in [
+        (
+            // Issue 25: 2 x 2, 2, and 1.
+            "a one_of adds its options, each of which multiplies",
+            "type: one_of, options: [
+              { id: a, name: A, requirements: [{ type: all, courses: ['{X1, X2}'] }, { type: select, count: 1, from: { courses: [X3, X4] } }] },
+              { id: b, name: B, requirements: [{ type: all, courses: [X5, '{X3, X4}'] }] },
+              { id: c, name: C, requirements: [{ type: all, courses: [X6] }] }]".to_string(),
+            7.0,
+        ),
+        ("a one_of without options", "type: one_of".to_string(), 1.0),
+        (
+            "a list of named courses",
+            format!("type: all, courses: {}", courses(1, 9)),
+            1.0,
+        ),
+        (
+            "each set of alternatives in a list, one written twice being one",
+            "type: all, courses: ['{X1, X2}', '{X3, X4, X5}', '{X1, X2}', '{X6, X6}', '[X7, X8]']"
+                .to_string(),
+            6.0,
+        ),
+        (
+            "a bundle and a set of alternatives are one option each",
+            "type: select, count: 2, from: { courses: [X1, '[X2, X3]', '{X4, X5}', X6] }".to_string(),
+            6.0,
+        ),
+        (
+            "all but one of many",
+            format!("type: select, count: 39, {}", pool(40)),
+            40.0,
+        ),
+        (
+            "every option",
+            format!("type: select, count: 4, {}", pool(4)),
+            1.0,
+        ),
+        (
+            // 7 credits of 3-credit courses are 2.33, so 2 of 5.
+            "credits at the median option",
+            format!("type: select, credits: 7, {}", pool(5)),
+            10.0,
+        ),
+        (
+            "an open slot",
+            "type: select, credits: 9, from: { include: ['*:*'] }".to_string(),
+            1.0,
+        ),
+        (
+            // {a, b}: 3 x 4, {a, c}: 3 x 2, {b, c}: 4 x 2.
+            "one from each of two of three groups",
+            "type: select, from: { groups: [{ id: a, courses: [X1, X2, X3] }, { id: b, courses: [X4, X5, X6, X7] }, { id: c, courses: [X8, X9] }], groups_required: 2 }".to_string(),
+            26.0,
+        ),
+        (
+            // {a, b}: 3 x 6. The third group has too few, so no set with it can be taken.
+            "two from each of two of three groups",
+            "type: select, from: { groups: [{ id: a, courses: [X1, X2, X3] }, { id: b, courses: [X4, X5, X6, X7] }, { id: c, courses: [X8] }], groups_required: 2, per_group: 2 }".to_string(),
+            18.0,
+        ),
+        (
+            "every group unless it says otherwise",
+            "type: select, from: { groups: [{ id: a, courses: [X1, X2, X3, X3] }, { id: b, courses: [X4, X5] }] }".to_string(),
+            6.0,
+        ),
+    ] {
+        let (counted, _, short) = choice(&format!("  r: {{ category: major, {requirement} }}\n"));
+        assert_eq!(counted, ways, "{what}");
+        assert_empty(&short);
+    }
+}
+
+#[test]
+fn a_pool_with_too_few_options_counts_as_one_way_and_is_named() {
+    let two = "  fine: { type: select, category: major, count: 1, from: { courses: [X1, X2] } }\n";
+    for short in [
+        "type: select, count: 3, from: { courses: [X1, X2] }",
+        "type: select, count: 1, from: { courses: [NONE] }",
+        "type: select, from: { groups: [{ id: a, courses: [X1] }], groups_required: 2 }",
+        "type: select, from: { groups: [{ id: a, courses: [X1] }], per_group: 2 }",
+        "type: one_of, options: [{ id: a, name: A, requirements: [{ type: select, count: 2, from: { courses: [X1] } }] }]",
+    ] {
+        let (ways, bits, named) = choice(&format!("{two}  r: {{ category: major, {short} }}\n"));
+        assert_eq!((ways, bits), (2.0, 1.0), "{short}");
+        assert_eq!(named, ["r"], "{short}");
+    }
+}
+
+#[test]
+fn a_course_the_degree_requires_is_no_choice_in_a_group_that_excludes_used_ones() {
+    let degree = |constraint: &str| {
+        format!(
+            "  core: {{ type: all, category: major, courses: [X1, X4] }}
+  r: {{ type: select, category: major, {constraint} from: {{ groups: [{{ id: a, courses: [X1, X2, X3] }}, {{ id: b, courses: [X4, X5, X6] }}] }} }}\n"
+        )
+    };
+    assert_eq!(choice(&degree("")).0, 9.0);
+    let excluding = degree("constraints: { exclude_used: true },");
+    assert_eq!(choice(&excluding).0, 4.0);
+}
+
+#[test]
+fn only_the_major_is_counted_and_its_open_credits_are_given_apart() {
+    let pool = "from: { courses: [X1, X2, X3] }";
+    let m = metrics(
+        TOTAL_120,
+        &format!(
+            "  mine: {{ type: select, category: Major, count: 1, {pool} }}
+  open: {{ type: select, category: supporting, credits: 8, from: {{ include: ['*:*'] }} }}
+  gen_ed: {{ type: select, category: gen_ed, count: 1, {pool} }}
+  untagged: {{ type: select, count: 1, {pool} }}
+  free: {{ type: select, category: elective, credits: 9, from: {{ include: ['*:*'] }} }}\n"
+        ),
+    );
+    assert_eq!(
+        (m.nominal_choice_ways, m.major_open_credits),
+        (Some(3.0), 8.0)
+    );
+    assert_eq!(m.open_credits, 17.0);
+
+    let none = metrics(
+        TOTAL_120,
+        "  r: { type: all, category: gen_ed, courses: [X1] }\n",
+    );
+    assert_eq!(
+        (none.nominal_choice_ways, none.nominal_choice_bits),
+        (None, None)
+    );
+    assert_empty(&none.nominal_choice_by_requirement);
+    let fixed = metrics(
+        TOTAL_120,
+        "  r: { type: all, category: major, courses: [X1] }\n",
+    );
+    let bits = fixed.nominal_choice_bits.expect("a major");
+    assert_eq!(
+        (fixed.nominal_choice_ways, bits.to_bits()),
+        (Some(1.0), 0),
+        "0 and not -0"
+    );
+    assert_empty(&fixed.nominal_choice_by_requirement);
+}
+
+#[test]
+fn a_number_of_ways_too_large_to_write_still_has_its_bits() {
+    // 200 pools of 20 from 40, each 137,846,528,820 ways or 37.0043 bits.
+    let requirements: String = (0..200)
+        .map(|i| {
+            format!(
+                "  r{i}: {{ type: select, category: major, count: 20, from: {{ courses: {} }} }}\n",
+                courses(1, 40)
+            )
+        })
+        .collect();
+    let m = metrics(TOTAL_120, &requirements);
+    assert_eq!(m.nominal_choice_ways, None);
+    let bits = m.nominal_choice_bits.expect("bits");
+    assert!(
+        (bits - 200.0 * 137_846_528_820_f64.log2()).abs() < 1e-6,
+        "{bits}"
+    );
+    assert_eq!(
+        m.nominal_choice_by_requirement[0].ways,
+        Some(137_846_528_820.0)
+    );
+}
+
+#[test]
+fn a_number_of_ways_is_written_no_more_exactly_than_it_is_known() {
+    for (ways, text) in [
+        (1.0, "1"),
+        (90.0, "90"),
+        (5_565.0, "5,565"),
+        (9_999.0, "9,999"),
+        (10_400.0, "about 10,000"),
+        (263_424.0, "about 263,000"),
+        (999_499.0, "about 999,000"),
+        (999_999.0, "about 1 million"),
+        (6_148_000.0, "about 6.1 million"),
+        (63_940_000.0, "about 64 million"),
+        (640_000_000.0, "about 640 million"),
+        (999_999_999.0, "about 1 billion"),
+        (61.6e12, "about 62 trillion"),
+        (4.4e15, "about 4.4 quadrillion"),
+        (999e15, "about 1 x 10^18"),
+        (1.56e24, "about 1.6 x 10^24"),
+    ] {
+        assert_eq!(super::ways_in_words(f64::log2(ways)), text, "{ways}");
+    }
+    assert_eq!(super::ways_in_words(4000.0), "about 1.3 x 10^1204");
+}

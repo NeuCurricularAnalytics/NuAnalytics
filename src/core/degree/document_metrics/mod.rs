@@ -17,6 +17,20 @@
 //! | `one_of` | the median over its options, for each class on its own |
 //! | free electives, `fills_to_total` | what is needed to reach the stated total, at most those it states |
 
+//!
+//! ## Nominal choice
+//!
+//! The number of ways to fill the requirements of the major, kept as a base-2 logarithm:
+//!
+//! | Requirement | Ways |
+//! |---|---|
+//! | `all` | the number of courses in each `{A, B}`, multiplied |
+//! | `select` | the sets of `picks` options |
+//! | `select` with groups | for each set of `groups_required` groups, those of `per_group` options from each, multiplied; added up over the sets |
+//! | `one_of` | its options' ways, added up |
+//! | open slot | 1, since it cannot be counted |
+
+mod choice;
 mod credits;
 mod pool;
 
@@ -24,6 +38,8 @@ use serde::Serialize;
 
 use crate::core::models::degree::Requirement;
 use crate::core::models::DegreeProgram;
+use choice::Ways;
+pub use choice::{ways_in_words, RequirementChoice};
 use credits::{Credits, Part};
 use pool::{is_open, PoolReader};
 
@@ -76,6 +92,22 @@ pub struct DocumentMetrics {
     pub stated_credits: Option<u32>,
     /// The number of options at which a choice counted as a pool.
     pub elective_min_options: usize,
+    /// The number of ways to fill the requirements of the major, 1 when they leave nothing to
+    /// choose. They are counted as if none depended on another, which is an upper bound: a
+    /// course in two pools counts in both. `None` when no requirement is tagged for the major,
+    /// or the number is too large to write.
+    pub nominal_choice_ways: Option<f64>,
+    /// The base-2 logarithm of that, which compares better: each bit doubles the ways.
+    pub nominal_choice_bits: Option<f64>,
+    /// The requirements of the major that leave a choice, the widest first. Their bits add up
+    /// to `nominal_choice_bits`.
+    pub nominal_choice_by_requirement: Vec<RequirementChoice>,
+    /// Credits of the major any course can fill. Their choice cannot be counted, so it is not
+    /// in `nominal_choice_ways`.
+    pub major_open_credits: f64,
+    /// Ids of the major's requirements with a pool of fewer options than it asks for. Such a
+    /// pool counts as one way. The document has probably left options out.
+    pub short_pools: Vec<String>,
 }
 
 /// A degree's credits in five parts, each a share of the same total as
@@ -124,8 +156,8 @@ impl DocumentMetrics {
         );
         let (of_major, others): (Vec<&Part>, Vec<&Part>) =
             parts.iter().partition(|part| in_category(part.req, &MAJOR));
-        let sum = |parts: Vec<&Part>| parts.into_iter().map(|part| part.credits).sum::<Credits>();
-        let (major, other) = (sum(of_major), sum(others));
+        let sum = |parts: &[&Part]| parts.iter().map(|part| part.credits).sum::<Credits>();
+        let (major, other) = (sum(&of_major), sum(&others));
         let whole = major + other;
         let free: Vec<&Part> = parts
             .iter()
@@ -139,6 +171,12 @@ impl DocumentMetrics {
         let free_electives = (!free.is_empty() || is_complete)
             // Folded from 0, as the sum of no numbers is -0.
             .then(|| free.iter().fold(0.0, |sum, part| sum + part.credits.open));
+        let choices: Vec<(&Part, Ways)> = of_major
+            .iter()
+            .map(|part| (*part, choice::of_requirement(&reader, part.req)))
+            .collect();
+        let bits =
+            (!choices.is_empty()).then(|| choices.iter().fold(0.0, |sum, (_, w)| sum + w.bits));
         Self {
             elective_share: share(whole.elective(), degree),
             major_elective_share: share(major.elective(), major.total()),
@@ -159,6 +197,15 @@ impl DocumentMetrics {
             laid_out_credits: rounded(shown.total()),
             stated_credits,
             elective_min_options,
+            nominal_choice_ways: bits.and_then(choice::count_of),
+            nominal_choice_bits: bits,
+            nominal_choice_by_requirement: choice::by_requirement(&choices),
+            major_open_credits: shown_major.open,
+            short_pools: choices
+                .iter()
+                .filter(|(_, ways)| ways.is_short)
+                .map(|(part, _)| part.id.to_string())
+                .collect(),
         }
     }
 

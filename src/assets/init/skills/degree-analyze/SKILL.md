@@ -50,6 +50,13 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
     general education and the major. Null means the document does not say, not that there is
     none. Slots in `undecided_elective_blocks` count as stated and may be the wrong size. A
     minor offered inside the major is not in it, so look at the requirements too.
+  - *How many ways are there to fill the major?* `nominal_choice_ways` and
+    `nominal_choice_bits`, its base-2 logarithm. Say both, rounded: "about 64 million ways
+    (25.9 bits)". Compare degrees by the bits; one more is twice the ways.
+    `nominal_choice_by_requirement` says where the choice comes from, best told in ways ("66
+    ways"). It is an upper bound: prerequisites are not checked, `major_open_credits` are not
+    counted, and a requirement in `short_pools` lists fewer courses than it asks for, so say
+    that the document is incomplete there.
   - *How do two degrees differ?* `credit_composition`: `major_required`, `major_elective`,
     `other_elective`, `other_required` and `not_modeled`, which add up to 1. More than a
     credit or two of `not_modeled` means the document leaves something out, often some of the
