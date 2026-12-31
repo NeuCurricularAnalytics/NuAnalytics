@@ -1,8 +1,9 @@
 //! The charts on degrees small enough to work out by hand, read back from the page.
 
-use super::{cards, charts_of};
+use super::charts_of;
 use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::parse_degree_auto;
+use crate::core::models::DegreeProgram;
 use crate::core::report::charts::Chart;
 
 /// Forty 3-credit courses `X1` to `X40`.
@@ -17,19 +18,26 @@ fn list(from: usize, to: usize) -> String {
     format!("[{}]", names.join(", "))
 }
 
-/// The metrics of a degree with this `total_credits` line and these requirements.
-fn metrics(total: &str, requirements: &str) -> DocumentMetrics {
+/// A degree with this `total_credits` line and these requirements, and its metrics.
+fn degree(total: &str, requirements: &str) -> (DegreeProgram, DocumentMetrics) {
     let text = format!(
         "degree:\n  name: Test\n  degree_type: BS\n  system_type: semester\n{total}requirements:\n{requirements}courses:\n{}",
         courses()
     );
     let (program, _) = parse_degree_auto(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS)
+    let metrics = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    (program, metrics)
+}
+
+/// The cards of that degree.
+fn cards(total: &str, requirements: &str) -> String {
+    super::cards(&degree(total, requirements).1)
 }
 
 /// The charts of that degree.
 fn charts(total: &str, requirements: &str) -> Vec<Chart> {
-    charts_of(&metrics(total, requirements))
+    let (program, metrics) = degree(total, requirements);
+    charts_of(&program, &metrics)
 }
 
 /// 60 credits required in the major, 1 of 3 courses, 3 of 20, 18 open credits of general
@@ -237,7 +245,7 @@ mod elective {
         assert_eq!(chart.title, "0.0% of the degree is elective");
         assert_eq!(rows(chart).len(), 3);
         assert!(chart.render().contains("so there is no bar for the major"));
-        assert!(!cards(&metrics("  total_credits: 90\n", &core)).contains("Major"));
+        assert!(!cards("  total_credits: 90\n", &core).contains("Major"));
     }
 
     #[test]
@@ -246,14 +254,80 @@ mod elective {
         let page = chart.render();
         assert!(page.contains("Not available: the degree states no credits"));
         assert!(!page.contains("<svg"));
-        let card = cards(&metrics("", ""));
+        let card = cards("", "");
         assert!(card.contains("not available") && card.contains("no credits are stated"));
-        let card = cards(&metrics("  total_credits: 120\n", &worked_example()));
+        let card = cards("  total_credits: 120\n", &worked_example());
         assert!(card.contains("Elective share"));
         assert!(
             card.contains(">47.5%<")
                 && card.contains(">57 of 120 credits<")
                 && card.contains(">Major: 12.5%<")
         );
+    }
+}
+
+mod requirements {
+    use super::*;
+
+    #[test]
+    fn every_requirement_is_a_row_with_its_credits_by_kind() {
+        let chart = &charts("  total_credits: 120\n", &worked_example())[2];
+        assert_eq!(
+            chart.title,
+            "60 of 120 credits leave nothing to choose, and 3 a choice from a few"
+        );
+        // The largest first, in the major and then outside it.
+        assert_eq!(
+            rows(chart),
+            [
+                "X1 and 19 others | 60 | 0 | 0 | 0 | 60",
+                "X21 and 19 others | 0 | 0 | 9 | 0 | 9",
+                "X21, X22 or X23 | 0 | 3 | 0 | 0 | 3",
+                "free | 0 | 0 | 0 | 30 | 30",
+                "gen ed | 0 | 0 | 0 | 18 | 18",
+                "Total | 60 | 3 | 9 | 48 | 120"
+            ]
+        );
+        let page = chart.render();
+        // All on the scale of the longest, which is 420 wide.
+        let drawn = bars(&page);
+        assert_eq!(drawn[2].0, "Either/or: 3");
+        for ((_, width), all) in drawn.iter().zip([420.0, 63.0, 21.0, 210.0, 126.0]) {
+            assert!((width - (all - 2.0)).abs() < 0.06, "{drawn:?}");
+        }
+        assert!(
+            page.contains("Major: 72 credits") && page.contains("Outside the major: 48 credits")
+        );
+        assert!(page.contains("The document states 40, and 30 are needed to reach the total"));
+        assert!(page.contains("</span>Open: 48</li>"), "the legend adds up");
+        assert!(!page.contains("rows</summary>"), "it is open");
+    }
+
+    #[test]
+    fn a_choice_of_paths_is_one_row_with_the_median_of_each_kind() {
+        let path =
+            |id: &str, inside: &str| format!("{{ id: {id}, name: P, requirements: [{inside}] }}");
+        let requirements = format!(
+            "  paths: {{ type: one_of, options: [{}, {}] }}\n",
+            path("a", "{ type: all, courses: [X1, X2] }"),
+            path("b", "{ type: all, courses: [X3] }, { type: select, credits: 6, from: { include: ['*:*'] } }"),
+        );
+        let chart = &charts("", &requirements)[2];
+        // 6 or 3 credits of courses, and none or 6 open.
+        assert_eq!(rows(chart)[0], "X1 or X3 | 0 | 4.5 | 0 | 3 | 7.5");
+        // No major, so there is one group.
+        assert!(!chart.render().contains("Major: "));
+    }
+
+    #[test]
+    fn many_requirements_are_closed_at_first_and_none_are_said() {
+        let of = |count: usize| {
+            let row = |n| format!("  r{n}: {{ type: all, courses: [X{n}] }}\n");
+            (1..=count).map(row).collect::<String>()
+        };
+        let page = |count| charts("", &of(count))[2].render();
+        assert!(!page(25).contains("rows</summary>"));
+        assert!(page(26).contains("<summary>All 26 rows</summary>"));
+        assert!(page(0).contains("the document has no requirements"));
     }
 }

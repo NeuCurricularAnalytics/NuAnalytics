@@ -37,26 +37,25 @@ impl RequirementLabels {
 }
 
 /// The part of a requirement's name that says what it is for. "Select one course from the
-/// following" only points at a list the chart does not show, and "Laboratory Science (Complete
-/// 8 hours of the following)" says it before that.
+/// following" only points at a list the chart does not show. "Laboratory Science (Complete 8 hours
+/// of the following)" says it before that, and "Select one group from the following - Technology
+/// Focus" after it.
 fn name_of(req: &Requirement) -> Option<&str> {
-    let name = req.name.as_deref()?.trim();
+    let name = req.name.as_deref()?.trim().trim_end_matches(':').trim_end();
     let points = |part: &str| {
         let part = part.to_lowercase();
         let mut words = part.split(|c: char| !c.is_alphanumeric());
         words.any(|word| word == "following")
     };
-    let (before, inside) = match name.split_once('(') {
-        Some((before, rest)) => (before.trim(), rest.trim_end_matches(')').trim()),
-        None => (name, ""),
-    };
-    let name = match (points(before), points(inside)) {
-        (false, false) => name,
-        (false, true) => before,
-        (true, false) => inside,
-        (true, true) => "",
-    };
-    (!name.is_empty()).then_some(name)
+    if !points(name) {
+        return Some(name).filter(|name| !name.is_empty());
+    }
+    let parts = name.split(" - ").flat_map(|part| part.split('('));
+    // An instruction, as in "(one course must have a laboratory)", starts with a small letter
+    // or a number.
+    parts
+        .map(|part| part.trim().trim_end_matches(')').trim_end())
+        .find(|part| !points(part) && part.starts_with(char::is_uppercase))
 }
 
 /// What a requirement offers: `CS250 or CS270`, `CS414 and 17 others`. `None` when it names no
@@ -89,8 +88,12 @@ fn paths(req: &Requirement) -> Option<String> {
     let options = req.options.iter().flatten();
     let names = options.map(|option| {
         let named = option.requirements.iter().filter_map(|nested| {
-            let first = nested.courses.iter().flatten().next();
-            first.map(|entry| written(entry))
+            let listed = nested.courses.iter().flatten();
+            let pool = nested
+                .from
+                .iter()
+                .flat_map(|from| from.courses.iter().flatten());
+            listed.chain(pool).next().map(|entry| written(entry))
         });
         named
             .into_iter()

@@ -523,6 +523,7 @@ The title of a chart states its result. Point at a part of it for the exact figu
 |---|---|
 | How the degree divides | [The composition](#the-composition): what the major requires and leaves to choose, and the same for the rest. An empty part with a dashed edge is what the document leaves out |
 | Elective share | Credits from pools, open credits, and the rest, from 0% to 100% of the degree and of the major. Each bar is divided by its own total, which is written after it. Both shares are also on a card under Degree Statistics |
+| Credits by requirement | Every requirement with its credits, by [kind](#what-the-requirements-leave-open): fixed, either/or, pool and open. It shows where the shares above come from. Free electives have the size the degree needs, with a remark where the document states more. With more than 25 requirements the table is closed at first |
 
 ## Validate (`validate`)
 

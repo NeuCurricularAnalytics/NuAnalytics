@@ -51,6 +51,7 @@ use crate::core::models::degree::Requirement;
 use crate::core::models::DegreeProgram;
 use choice::Ways;
 pub use choice::{ways_in_words, RequirementChoice};
+pub use credits::RequirementCredits;
 use credits::{Credits, Part};
 pub use effective::ChoiceMethod;
 use effective::EffectiveChoice;

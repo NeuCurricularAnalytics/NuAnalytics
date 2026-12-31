@@ -8,14 +8,14 @@ use crate::core::report::markup::HOSTILE;
 fn marks(body: &Body) -> &str {
     match body {
         Body::Drawing(drawing) => &drawing.marks,
-        Body::Sentence(sentence) => panic!("no drawing: {sentence}"),
+        Body::Sentence(other) | Body::Rows(other) => panic!("no drawing: {other}"),
     }
 }
 
 fn description(body: &Body) -> &str {
     match body {
         Body::Drawing(drawing) => &drawing.description,
-        Body::Sentence(sentence) => sentence,
+        Body::Sentence(other) | Body::Rows(other) => other,
     }
 }
 
@@ -295,6 +295,48 @@ fn a_card_has_a_label_a_value_and_lines_below() {
 }
 
 #[test]
+fn a_row_of_a_table_is_a_name_an_amount_and_a_bar() {
+    let row = |name: &str, remark: &str, parts| LedgerRow {
+        name: name.to_string(),
+        remark: remark.to_string(),
+        amount: "9".to_string(),
+        parts,
+    };
+    let long = "A requirement with a name that explains itself at length, ".repeat(4);
+    let ledger = Ledger {
+        columns: ["Name", "Credits", "Kind"].map(str::to_string),
+        groups: vec![LedgerGroup {
+            name: "Major".to_string(),
+            rows: vec![
+                row(
+                    "Core",
+                    "",
+                    vec![
+                        segment(8.0, Color::Pool, "Pool"),
+                        segment(2.0, Color::Open, "Open"),
+                    ],
+                ),
+                row("Half", "Why", vec![segment(5.0, Color::Pool, "Pool")]),
+                row(&long, "", vec![segment(0.0, Color::Pool, "Pool")]),
+            ],
+        }],
+        most_open: 3,
+    };
+    let page = Chart::new("T", ledger.draw()).render();
+    // On one scale of 10, 420 wide, with 2 of each part left as a space.
+    assert_eq!(numbers(&page, "rect", "width"), [334.0, 82.0, 208.0]);
+    assert!(
+        page.contains("<td>Half<span class=\"remark\">Why</span></td><td class=\"amount\">9</td>")
+    );
+    assert!(page.contains(
+        "name that explains itself at length, A requirement with a name that explains…</span>"
+    ));
+    assert!(page.contains(&format!("title=\"{long}\"")));
+    assert_eq!(page.matches("<svg").count(), 2, "nothing is drawn for 0");
+    assert!(!page.contains("<details"));
+}
+
+#[test]
 fn no_name_from_a_degree_is_read_as_markup() {
     let part = |name: &str| Segment {
         value: 1.0,
@@ -341,12 +383,30 @@ fn no_name_from_a_degree_is_read_as_markup() {
         reference: None,
         write: |_| HOSTILE.to_string(),
     };
-    let others = [bars.draw(), lines.draw()].map(|body| Chart::new("A", body));
+    // A name that is cut has all of it in an attribute.
+    let long = HOSTILE.repeat(9) + "\" onmouseover=\"x";
+    let ledger = Ledger {
+        columns: [HOSTILE; 3].map(str::to_string),
+        groups: vec![LedgerGroup {
+            name: HOSTILE.into(),
+            rows: vec![LedgerRow {
+                name: long,
+                remark: HOSTILE.into(),
+                amount: HOSTILE.into(),
+                parts: vec![part("\" onload=\"x")],
+            }],
+        }],
+        most_open: 0,
+    };
+    let others = [bars.draw(), lines.draw(), ledger.draw()].map(|body| Chart::new("A", body));
     let html = section(HOSTILE, &[&[chart], &others[..]].concat());
     let card = stat_card(HOSTILE, HOSTILE, &[HOSTILE.into()]);
     for html in [html, card] {
         assert!(
-            !html.contains("<img") && !html.contains("</script"),
+            !html.contains("<img")
+                && !html.contains("</script")
+                && !html.contains("\" onmouseover")
+                && !html.contains("\" onload"),
             "{html}"
         );
         assert!(html.contains("&lt;/script&gt;"));
@@ -393,6 +453,22 @@ fn a_requirement_is_called_by_its_name_or_by_what_it_offers() {
                 "'Select one of the following (Philosophy of Mind)'",
                 "PL1, PL2",
             ),
+            pool(
+                "i",
+                "'Select one group from the following - Technology Focus or Minor:'",
+                "TF1, TF2",
+            ),
+            // An instruction is not a name.
+            pool(
+                "j",
+                "'Select two of the following (one course must have a laboratory):'",
+                "BZ1, BZ2",
+            ),
+            pool(
+                "k",
+                "'Choose Two of the Following (10 credits)'",
+                "GE1, GE2",
+            ),
         ]
         .concat(),
     );
@@ -407,19 +483,28 @@ fn a_requirement_is_called_by_its_name_or_by_what_it_offers() {
             "CS402 or CS403",
             "Laboratory Science",
             "Philosophy of Mind",
+            "Technology Focus or Minor",
+            "BZ1 or BZ2",
+            "GE1 or GE2",
         ]
     );
     let path = |id: &str, courses: &str| {
         format!("{{ id: {id}, name: Group {id}, requirements: [{{ type: all, courses: [{courses}] }}] }}")
     };
+    // A path is called by the first course it names, in a list or in a pool.
+    let pools = "{ id: C, name: Group C, requirements: [{ type: select, count: 1, from: { courses: [CS162, CS164] } }] }";
     let found = labels(&format!(
-        "  a: {{ type: one_of, options: [{}, {}] }}\n  b: {{ type: all, courses: [CS1, CS2, CS3] }}\n  free_electives: {{ type: select, credits: 9, from: {{ include: ['*:*'] }} }}\n",
+        "  a: {{ type: one_of, options: [{}, {}, {pools}] }}\n  b: {{ type: all, courses: [CS1, CS2, CS3] }}\n  free_electives: {{ type: select, credits: 9, from: {{ include: ['*:*'] }} }}\n",
         path("A", "CS150A, CS150B"),
         path("B", "CS152"),
     ));
     assert_eq!(
         found,
-        ["CS150A or CS152", "CS1, CS2 and CS3", "free electives"]
+        [
+            "CS150A, CS152 or CS162",
+            "CS1, CS2 and CS3",
+            "free electives"
+        ]
     );
     // One that no one named keeps its id.
     assert_eq!(RequirementLabels::default().label("m1"), "m1");

@@ -11,11 +11,13 @@
 //! | [`Bars`] | one amount for each row, with a second one inside it |
 //! | [`Dots`] | one value for each row on an axis that need not start at 0 |
 //! | [`Lines`] | values over years |
+//! | [`Ledger`] | many rows, each a name, an amount and a bar of parts, as a table |
 
 mod bars;
 mod colors;
 mod dots;
 mod labels;
+mod ledger;
 mod lines;
 mod plot;
 mod segments;
@@ -27,6 +29,7 @@ pub use bars::{Bar, Bars};
 pub use colors::Color;
 pub use dots::{Dot, Dots};
 pub use labels::RequirementLabels;
+pub use ledger::{Ledger, LedgerGroup, LedgerRow};
 pub use lines::{Line, Lines};
 pub use plot::{amount, percent, Axis, Reference};
 pub use segments::{Fill, Segment, SegmentedBars, SegmentedRow};
@@ -47,6 +50,8 @@ pub struct Drawing {
 pub enum Body {
     /// A drawing.
     Drawing(Drawing),
+    /// A table with a bar in each row, as HTML.
+    Rows(String),
     /// Why there is none.
     Sentence(String),
 }
@@ -156,6 +161,7 @@ impl Chart {
                     escape_html(sentence)
                 );
             }
+            Body::Rows(table) => html.push_str(table),
             Body::Drawing(drawing) => {
                 let _ = writeln!(
                     html,

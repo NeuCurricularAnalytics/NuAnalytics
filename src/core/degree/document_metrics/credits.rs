@@ -7,6 +7,7 @@ use std::ops::Add;
 use super::pool::{is_open, Pool, PoolReader};
 use crate::core::degree::course_reference::CourseReference;
 use crate::core::models::degree::{Requirement, RequirementType};
+use crate::core::models::DegreeProgram;
 use crate::core::statistics::median;
 
 /// Credits in four classes, which add up to all of them.
@@ -128,6 +129,61 @@ pub(super) fn laid_out<'a>(
         parts.push(fill);
     }
     parts
+}
+
+/// The credits one requirement of a degree lays out, by how much choice they leave.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RequirementCredits {
+    /// The requirement's id.
+    pub requirement: String,
+    /// Whether it is of the major: its category is `major` or `supporting`.
+    pub is_major: bool,
+    /// Nothing to choose.
+    pub fixed: f64,
+    /// A choice from a few alternatives.
+    pub either_or: f64,
+    /// A choice from a pool.
+    pub pool: f64,
+    /// Any course.
+    pub open: f64,
+    /// What it states, for free electives of which the degree's total needs less.
+    pub reduced_from: Option<f64>,
+}
+
+impl RequirementCredits {
+    /// The four classes added up.
+    #[must_use]
+    pub fn total(&self) -> f64 {
+        super::rounded(self.fixed + self.either_or + self.pool + self.open)
+    }
+
+    /// The credits of every requirement of `program`, by id. They add up to the classes of
+    /// [`super::DocumentMetrics`] with the same `elective_min_options`.
+    #[must_use]
+    pub fn of(program: &DegreeProgram, elective_min_options: usize) -> Vec<Self> {
+        let reader = PoolReader::new(&program.courses, &program.requirements);
+        let total = program.degree.total_credits.map(f64::from);
+        let parts = laid_out(&reader, &program.requirements, total, elective_min_options);
+        let mut credits: Vec<Self> = parts
+            .iter()
+            .map(|part| {
+                let whole = of_requirement(&reader, part.req, elective_min_options, f64::INFINITY);
+                let is_reduced = whole.total() > part.credits.total();
+                let shown = part.credits.rounded();
+                Self {
+                    requirement: part.id.to_string(),
+                    is_major: super::in_category(part.req, &super::MAJOR),
+                    fixed: shown.fixed,
+                    either_or: shown.either_or,
+                    pool: shown.pool,
+                    open: shown.open,
+                    reduced_from: is_reduced.then(|| super::rounded(whole.total())),
+                }
+            })
+            .collect();
+        credits.sort_by(|a, b| a.requirement.cmp(&b.requirement));
+        credits
+    }
 }
 
 /// [`Requirement::stated_credits`], to add to the credits of courses.
