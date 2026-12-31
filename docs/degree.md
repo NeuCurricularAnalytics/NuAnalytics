@@ -470,7 +470,8 @@ need have the same share. Read it with the totals and the longest delay. In the 
 `total_delay` is not the longest delay (`delay`), which is that of the longest single chain.
 They are there for each selected plan too, with the course that holds up the most in it
 (`highest_blocking_course`), and in the school report for each program. A run stored before 0.9
-has none of these, and the plans of a stored run never have them, so they are null.
+has none of these: they are null. The plans of a stored run never have them, so there they are
+left out.
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle
 it had to break, plan generation, the selected plans and a check of the shortest plan:
@@ -514,7 +515,9 @@ One page that needs no network, to open or to print. It has, in this order:
   a stored program has them too. Gray is what is required, and a color is a choice.
 - **Metric Distributions**: a box plot for each metric, and one chart of complexity, longest delay
   and credits by their difference from the mean. That shows which of them a student's choices
-  change most, as their [coefficient of variation](#output) does.
+  change most, as their [coefficient of variation](#output) does. Another chart splits the
+  complexity of each selected plan into delay and blocking. A stored run does not keep that for
+  its plans, so its report says so in place of the chart.
 - **Per-Course Statistics**: a table to sort.
 - **Plans**: each selected plan's schedule and curriculum graph.
 

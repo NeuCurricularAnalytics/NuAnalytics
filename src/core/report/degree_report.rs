@@ -5,11 +5,12 @@
 
 use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
+use crate::core::metrics::ComplexityParts;
 use crate::core::models::{Degree, DegreeProgram, School};
 use crate::core::report::charts;
 use crate::core::report::choice_section;
 use crate::core::report::markup::{escape_html, fill_template};
-use crate::core::report::plan_charts;
+use crate::core::report::plan_charts::{self, RunOrigin};
 use crate::core::report::plan_export::sanitize_filename;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::statistics::aggregator::AggregatedDegreeStats;
@@ -40,6 +41,8 @@ pub struct DegreeReportContext<'a> {
     pub selected_plans: &'a SelectedPlans,
     /// Map from course key to equivalent courses
     pub equivalences: &'a std::collections::HashMap<String, std::collections::HashSet<String>>,
+    /// Where the plans and the statistics come from.
+    pub origin: RunOrigin<'a>,
 }
 
 impl<'a> DegreeReportContext<'a> {
@@ -62,7 +65,16 @@ impl<'a> DegreeReportContext<'a> {
             stats,
             selected_plans,
             equivalences,
+            origin: RunOrigin::Fresh,
         }
+    }
+
+    /// The report of a run read from the database, which `version` of the analyzer made. Such a
+    /// run does not have all that a fresh one has, and the report says so.
+    #[must_use]
+    pub const fn of_stored_run(mut self, version: Option<&'a str>) -> Self {
+        self.origin = RunOrigin::Stored { version };
+        self
     }
 
     /// Get major subject codes from the degree configuration
@@ -167,10 +179,7 @@ impl DegreeReportGenerator {
                     choice_section::render(ctx.program, ctx.document),
                 ),
                 ("box_plots", Self::render_box_plots(degree_stats)),
-                (
-                    "plan_charts",
-                    charts::group(&[plan_charts::spread(degree_stats)]),
-                ),
+                ("plan_charts", Self::render_plan_charts(ctx, degree_stats)),
                 ("course_stats_table", Self::render_course_stats_table(ctx)),
                 // One tab per selected plan (named plans + each random sample)
                 ("plan_tabs_section", Self::render_plan_tabs(ctx)),
@@ -237,6 +246,17 @@ impl DegreeReportGenerator {
         );
 
         html
+    }
+
+    /// The charts about the plans, below the box plots.
+    fn render_plan_charts(ctx: &DegreeReportContext, stats: &AggregatedDegreeStats) -> String {
+        let plans = collect_tabbed_plans(ctx.selected_plans);
+        let plans = plans.iter().map(|tab| (tab.tab_label.as_str(), tab.plan));
+        let plans: Vec<_> = plans.collect();
+        charts::group(&[
+            plan_charts::spread(stats),
+            plan_charts::blocking(&plans, stats, ctx.origin),
+        ])
     }
 
     /// Render SVG box plots for degree metrics
@@ -500,6 +520,10 @@ impl DegreeReportGenerator {
     <div class=\"value\">{course_count}</div>\n\
 </div>"
         );
+        let share = plan.score.parts.as_ref();
+        if let Some(share) = share.and_then(ComplexityParts::blocking_share) {
+            html += &charts::stat_card("Blocking Share", &charts::percent(share), &[]);
+        }
         let _ = writeln!(html, "</div>"); // end plan-overview
 
         // Critical path

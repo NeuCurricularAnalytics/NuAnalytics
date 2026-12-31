@@ -28,7 +28,7 @@ use crate::core::report::plan_export::{
 use crate::mcp::tools::shared::{
     deliver_output, write_output, DegreeSourceArgs, FileKind, WriteRefusal,
 };
-use crate::mcp::tools::view::AnalysisView;
+use crate::mcp::tools::view::{AnalysisView, Run};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
@@ -365,7 +365,7 @@ struct WrittenPaths {
 /// template, fed the same school and equivalences (`build_report_inputs`).
 fn render_html(view: &AnalysisView<'_>) -> Result<String, Box<dyn std::error::Error>> {
     let document = DocumentMetrics::of(view.program, DEFAULT_ELECTIVE_MIN_OPTIONS);
-    let ctx = DegreeReportContext::new(
+    let mut ctx = DegreeReportContext::new(
         view.school,
         view.program,
         &document,
@@ -373,6 +373,9 @@ fn render_html(view: &AnalysisView<'_>) -> Result<String, Box<dyn std::error::Er
         view.selected,
         view.equivalences,
     );
+    if let Run::Stored { run, .. } = view.run {
+        ctx = ctx.of_stored_run(run.analyzer_version.as_deref());
+    }
     DegreeReportGenerator::new().render(&ctx)
 }
 
