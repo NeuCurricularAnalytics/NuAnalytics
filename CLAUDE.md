@@ -14,8 +14,8 @@ in a unit test uses `crate::test_util::assert_empty`, which `clippy::assert_is_e
 
 Default features: `log-info`, `log-debug`, `verbose`, `file-logging`, `database`, `mcp`.
 
-    cargo test --all-features                       # 1954 tests, clean
-    cargo test --no-default-features --features database   # 1691 — the CLI's feature set
+    cargo test --all-features                       # 2012 tests, clean
+    cargo test --no-default-features --features database   # 1748 — the CLI's feature set
     cargo build --features database
 
 **Three feature sets are tested in CI, and the middle one is load-bearing.** The query
@@ -300,6 +300,14 @@ is charged (`Counter::spend`) or bounded by size, and a list cut short sets
 `effective_choice_cut`. `tests/assets/effective-choice-cases.json` holds small degrees answered
 by a separate program that lists every way. After changing a rule, get new answers from such a
 program and not from this code.
+
+**The charts of the HTML report add no number of their own.** `src/core/report/charts/` draws
+(static SVG, and `Ledger`, a table with a bar in each row, for what can be long),
+`choice_section/` has the charts made from `DocumentMetrics`, so a stored run has them, and
+`plan_charts/` those about the plans. A chart's title states its result, so read the title in
+every case after a change, and look at the page, wide, narrow and printed. A stored run does not
+keep a plan's delay and blocking, and `RunOrigin` lets the page say so. The report reads
+`elective_min_options` from the configuration on the command line and always takes 5 over MCP.
 
 **Two chain lengths are reported, and they differ on purpose.** The audit's `deep_chains`
 counts every course that a course needs before it, and the `long_chain` finding counts courses
