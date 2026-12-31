@@ -190,7 +190,9 @@ fn row_end(y: f64, value: &str) -> String {
 fn missing(y: f64, why: &str) -> String {
     let why = format!("not available: {why}");
     let why = fitted(&why, WIDTH - LABELS);
-    text(LABELS, y, Anchor::Start, MUTED, &why)
+    // A white edge, as lines of the plot go through it.
+    let line = text(LABELS, y, Anchor::Start, MUTED, &why);
+    format!("<g stroke=\"#ffffff\" stroke-width=\"5\" paint-order=\"stroke\">{line}</g>\n")
 }
 
 /// A horizontal axis across the plot, from `low` to `high`.

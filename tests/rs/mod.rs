@@ -3,6 +3,8 @@
 /// What the eight Colorado State calculus-ready fixtures promise the tests that use them.
 pub mod calc_ready_fixtures;
 pub mod cli_degree;
+#[cfg(feature = "database")]
+pub mod cli_graduates;
 pub mod course_graph;
 pub mod course_syntax;
 pub mod cross_listing;

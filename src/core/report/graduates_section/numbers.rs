@@ -34,8 +34,11 @@ pub struct Graduates {
     pub years: Vec<GraduateYear>,
     /// Where the program was filed under another CIP than the year before.
     pub cip_changes: Vec<CipChange>,
-    /// The names of the school's other programs in the same numbers.
+    /// The names of the school's other programs that the database has under the same code.
     pub shared_with: Vec<String>,
+    /// What else there is to know of who is counted, as sentences.
+    #[serde(default)]
+    pub remarks: Vec<String>,
     /// The groups that the group `URM` adds up.
     pub urm_groups: Vec<String>,
     /// Where fewer than this many graduates are expected, a ratio says little.
@@ -57,8 +60,6 @@ pub struct GraduateYear {
     pub total: i64,
     /// How many graduates the school has in all fields at this award level.
     pub school_total: i64,
-    /// The rate at which men choose the field over that of women. `None` when no woman did.
-    pub uptake_ratio_men_women: Option<f64>,
     /// Women and men, then the races and ethnicities, then the pooled `URM`.
     pub groups: Vec<GraduateGroup>,
 }
@@ -102,6 +103,15 @@ impl GraduateYear {
     #[must_use]
     pub fn group(&self, name: &str) -> Option<&GraduateGroup> {
         self.groups.iter().find(|group| group.group == name)
+    }
+
+    /// The rate at which men choose the field over that of women. `None` when no woman did, or
+    /// when the school has no men.
+    #[must_use]
+    pub fn uptake_men_over_women(&self) -> Option<f64> {
+        let uptake = |name: &str| self.group(name)?.uptake;
+        let women = uptake("Women").filter(|rate| *rate > 0.0)?;
+        Some(uptake("Men")? / women)
     }
 
     /// How many of the graduates would be of `group` at the school's rate.

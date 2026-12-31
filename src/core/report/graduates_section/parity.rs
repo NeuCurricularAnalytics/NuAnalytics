@@ -1,6 +1,8 @@
 //! How each racial and ethnic group is represented, with the underrepresented ones together.
 
-use super::{people, GraduateGroup, GraduateYear, Graduates, MEN, WOMEN};
+use super::{
+    graduates_in_words, people, short, GraduateGroup, GraduateYear, Graduates, MEN, WOMEN,
+};
 use crate::core::report::charts::{
     and, Axis, Chart, Color, Dot, DotFill, DotRow, Dots, LegendEntry, Reference, Table,
 };
@@ -48,7 +50,8 @@ pub fn chart(graduates: &Graduates) -> Option<Chart> {
             says: "1.0: as in the school".to_string(),
         }),
     };
-    let title = pooled.first().and_then(|of| of.ratio).map_or_else(
+    let telling = pooled.first().filter(|of| !graduates.is_small(latest, of));
+    let title = telling.and_then(|of| of.ratio).map_or_else(
         || {
             format!(
                 "How each group is represented, compared with the school ({})",
@@ -117,8 +120,8 @@ fn row(graduates: &Graduates, year: &GraduateYear, of: &GraduateGroup, is_part: 
             value,
             fill,
             says: format!(
-                "{} graduates, {expected:.1} expected at the school's rate, ratio {}",
-                people(of.count),
+                "{}, {expected:.1} expected at the school's rate, ratio {}",
+                graduates_in_words(of.count),
                 ratio(value)
             ),
         }]
@@ -127,7 +130,7 @@ fn row(graduates: &Graduates, year: &GraduateYear, of: &GraduateGroup, is_part: 
         name: if of.is_pooled {
             pooled_name(of)
         } else {
-            of.group.clone()
+            short(&of.group)
         },
         is_part,
         dots: dots.ok_or_else(|| "the school has no graduates of this group".to_string()),

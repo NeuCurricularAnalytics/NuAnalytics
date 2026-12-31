@@ -298,7 +298,7 @@ pub enum DegreeSubcommand {
         #[arg(
             long,
             value_name = "UNITID",
-                        num_args = 0..=1,
+            num_args = 0..=1,
             require_equals = true,
             default_missing_value = "own",
             value_parser = school_code,

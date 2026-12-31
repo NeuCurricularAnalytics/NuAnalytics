@@ -384,7 +384,7 @@ pub fn stored_report_json(
             "variant": run.variant,
             "created_at": run.created_at,
             "analyzer_version": run.analyzer_version,
-                        "variations_run": run.variations_run,
+            "variations_run": run.variations_run,
         },
     });
     if let Some(warning) = &rendered.demographics_warning {
@@ -938,6 +938,33 @@ courses:
             html: "<!DOCTYPE html><p>ʻāina</p>".into(),
             demographics_warning: None,
         }
+    }
+
+    #[test]
+    fn the_school_of_the_graduates_is_the_own_unless_another_is_given() {
+        let of = |include_demographics, demographics_unitid| DemographicsArgs {
+            include_demographics,
+            demographics_unitid,
+        };
+        assert_eq!(of(Some(true), None).wanted(), Ok(Some(AtSchool::Own)));
+        assert_eq!(
+            of(Some(true), Some(5)).wanted(),
+            Ok(Some(AtSchool::Code(5)))
+        );
+        assert_eq!(of(None, None).wanted(), Ok(None));
+        assert!(of(Some(false), Some(5)).wanted().is_err());
+    }
+
+    #[test]
+    fn a_stored_report_says_whose_graduates_it_has() {
+        let mut report = rendered();
+        let said = |report: &_| {
+            let said = stored_report_json(report, None, false);
+            serde_json::from_str::<serde_json::Value>(&said).unwrap()
+        };
+        assert!(said(&report).get("demographics_warning").is_none());
+        report.demographics_warning = Some("another school".into());
+        assert_eq!(said(&report)["demographics_warning"], "another school");
     }
 
     #[test]

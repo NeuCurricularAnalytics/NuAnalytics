@@ -194,7 +194,7 @@ impl DegreeReportGenerator {
                 ("plan_charts", Self::render_plan_charts(ctx, degree_stats)),
                 (
                     "graduates_section",
-                    // Not one byte of a report without it is different.
+                    // Without it there is nothing, not even an empty line.
                     ctx.graduates.map_or_else(String::new, |graduates| {
                         format!(
                             "\n\n        {}",

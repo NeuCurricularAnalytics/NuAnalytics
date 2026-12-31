@@ -21,8 +21,8 @@ pub fn chart(graduates: &Graduates) -> Chart {
     };
     let points: Vec<Option<Point>> = years.iter().map(of).collect();
     let newest = years.iter().zip(&points).rev();
-    let newest = newest.filter_map(|(year, point)| Some((year.year, (*point)?.value)));
-    let Some((year, value)) = newest.into_iter().next() else {
+    let newest = newest.filter_map(|(year, point)| Some((year.year, (*point)?)));
+    let Some((year, last)) = newest.into_iter().next() else {
         let why = "Not available: there is no year with graduates of the field and women among \
                    the school's.";
         return Chart::new("Women's representation", Body::Sentence(why.to_string()));
@@ -46,16 +46,21 @@ pub fn chart(graduates: &Graduates) -> Chart {
         write: percent,
     };
     let mut chart = Chart::new(
-        format!(
-            "Women's representation: {} in {year} (50% matches the school)",
-            percent(value)
-        ),
+        if last.is_weak {
+            "Women's representation by year (50% matches the school)".to_string()
+        } else {
+            format!(
+                "Women's representation: {} in {year} (50% matches the school)",
+                percent(last.value)
+            )
+        },
         lines.draw(),
     );
     chart.notes = vec![
         "This is the normalized percentage of women, which takes out how many women the school \
          has. At 50% women are as common among this field's graduates as among all of the \
-         school's. Below that they are underrepresented."
+         school's. Below that they are underrepresented. It is an index and not a share, so it can \
+         pass 100%."
             .to_string(),
     ];
     chart.notes.extend(graduates.about_breaks());

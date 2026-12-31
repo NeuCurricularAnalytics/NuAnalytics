@@ -162,13 +162,7 @@ impl Chart {
     #[must_use]
     pub fn render(&self) -> String {
         let mut html = format!(
-            "<figure class=\"chart{}\">\n<figcaption><h3>{}</h3>",
-            // One with many rows may break across two pages, and a drawing may not.
-            if matches!(self.body, Body::Rows(_)) {
-                " chart-long"
-            } else {
-                ""
-            },
+            "<figure class=\"chart\">\n<figcaption><h3>{}</h3>",
             escape_html(&self.title)
         );
         for note in &self.notes {

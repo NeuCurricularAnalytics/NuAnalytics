@@ -26,6 +26,8 @@ pub enum Color {
     Delay,
     /// Blocking.
     Blocking,
+    /// The whole school, beside a field of it.
+    School,
     /// Women.
     Women,
     /// Men.
@@ -41,7 +43,7 @@ impl Color {
     #[must_use]
     pub const fn hex(self) -> &'static str {
         match self {
-            Self::Fixed | Self::OtherRequired => "#7d8791",
+            Self::Fixed | Self::OtherRequired | Self::School => "#7d8791",
             Self::EitherOr => "#f2a600",
             Self::Pool | Self::Delay => "#257de0",
             Self::Open | Self::Men => "#00b894",

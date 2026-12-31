@@ -59,7 +59,7 @@ pub enum CipSource {
     Confirmed,
     /// No row does; the stored program's own CIP, usually a guess.
     Guessed,
-    /// The program is not in the database; the CIP its document states.
+    /// No row does; the CIP that the document of the degree in question states.
     Document,
 }
 
@@ -73,15 +73,25 @@ struct YearCip {
 }
 
 /// The CIP for IPEDS survey year `year`: confirmed if a registry row covers its academic
-/// year, else the guess of the stored program nearest that year — the latest one not
-/// after it, else the earliest after it. Nearest-earlier first because a later catalog
-/// may already carry a recode the earlier year did not have.
-fn cip_for_year(rows: &[ProgramCip], stored: &[StoredProgram], year: i32) -> Option<YearCip> {
+/// year, else the one `stated` by the document of the degree in question, else the guess of the
+/// stored program nearest that year — the latest one not after it, else the earliest after it.
+/// Nearest-earlier first because a later catalog may already carry a recode the earlier year
+/// did not have.
+fn cip_for_year(
+    rows: &[ProgramCip],
+    stated: Option<&str>,
+    stored: &[StoredProgram],
+    year: i32,
+) -> Option<YearCip> {
     let academic = cips::ipeds_academic_year(year);
     let (cip_code, cip_source) = if let Some(row) = cips::resolve(rows, Some(academic)) {
         (row.cip_code.clone(), CipSource::Confirmed)
+    } else if let Some(stated) = stated {
+        (stated.to_string(), CipSource::Document)
     } else {
-        let with_cip = || stored.iter().filter(|p| p.cip_code.is_some());
+        // A blank one would ask for every CIP.
+        let has_one = |p: &&StoredProgram| p.cip_code.as_deref().is_some_and(cips::is_cip);
+        let with_cip = || stored.iter().filter(has_one);
         let guess = with_cip()
             .filter(|p| p.year().is_some_and(|y| y <= academic))
             .max_by_key(|p| p.year())
@@ -156,36 +166,35 @@ fn refuse_arguments(req: &CompletionDemographicsRequest) -> Result<(&str, i32), 
     Ok((degree_id, unitid))
 }
 
-/// What the program's kind means for the answer: `Err` with the whole answer when there
-/// is nothing to count (a minor), else the notes to attach.
-fn kind_notes(
-    degree_id: &str,
-    unitid: i32,
-    rows: &[ProgramCip],
-    stored: &[StoredProgram],
-) -> Result<Vec<String>, String> {
-    let kind = stored.iter().find_map(|p| p.program_kind.as_deref());
-    let registered_minor = rows
-        .iter()
-        .any(|r| program_kinds::is_minor(r.degree_type.as_deref()));
-    if kind == Some(program_kinds::MINOR) || registered_minor {
-        return Err(to_json_pretty(&serde_json::json!({
-            "degree_id": degree_id,
-            "unitid": unitid,
-            "years": [],
-            "notes": ["a minor is not an IPEDS award: there is no completions line for it"],
-        })));
+/// The kind of the program. Its degree type says whether it is a minor before the stored kind
+/// does, which is made from the name: a "Bachelor of Science with Minor" is a degree.
+fn kind_of(rows: &[ProgramCip], stored: &[StoredProgram]) -> Option<String> {
+    let types = rows.iter().map(|row| row.degree_type.as_deref());
+    let mut types = types.chain(stored.iter().map(|p| p.degree_type.as_deref()));
+    if types.clone().any(program_kinds::is_minor) {
+        return Some(program_kinds::MINOR.to_string());
     }
-    Ok(kind
-        .filter(|k| program_kinds::COUNTED_UNDER_PARENT.contains(k))
-        .map(|k| {
-            format!(
-                "a {k} is not an IPEDS award of its own: these are the numbers of the major it \
-                 belongs to, filed under the same CIP"
-            )
-        })
-        .into_iter()
-        .collect())
+    let kind = stored.iter().find_map(|p| p.program_kind.clone());
+    let is_degree = types.any(|t| t.and_then(cips::default_award_level).is_some());
+    if program_kinds::is_minor(kind.as_deref()) && is_degree {
+        return Some(program_kinds::MAJOR.to_string());
+    }
+    kind
+}
+
+/// Whether programs of this `kind` are counted under the major they belong to.
+pub(super) fn is_part_of_a_major(kind: &str) -> bool {
+    program_kinds::COUNTED_UNDER_PARENT.contains(&kind)
+}
+
+/// An answer for a program, and what it says only in words.
+pub(super) struct Answered {
+    /// The whole answer.
+    pub payload: serde_json::Value,
+    /// The kind of the program, where the database has it.
+    pub kind: Option<String>,
+    /// The IPEDS years that were asked for, whether the program has a CIP for them or not.
+    pub survey_years: usize,
 }
 
 /// The award level to count: the one asked for, else the confirmed row's, else what the
@@ -293,15 +302,40 @@ async fn yearly_answers(
 ///
 /// Called by [`completions::execute_json`] whenever `degree_id` is set.
 pub async fn execute_json(client: &DbClient, req: &CompletionDemographicsRequest) -> String {
-    match answer(client, req).await {
-        Ok(json) | Err(json) => json,
+    match answer(client, req, None).await {
+        Ok(answered) => to_json_pretty(&answered.payload),
+        Err(json) => json,
     }
 }
 
-async fn answer(client: &DbClient, req: &CompletionDemographicsRequest) -> Result<String, String> {
+/// Answer `req`, where the document of the degree in question states the CIP `stated`.
+async fn answer(
+    client: &DbClient,
+    req: &CompletionDemographicsRequest,
+    stated: Option<&str>,
+) -> Result<Answered, String> {
     let (degree_id, unitid) = refuse_arguments(req)?;
     let (rows, stored) = load(client, unitid, degree_id).await?;
-    let mut notes = kind_notes(degree_id, unitid, &rows, &stored)?;
+    let kind = kind_of(&rows, &stored);
+    if kind.as_deref() == Some(program_kinds::MINOR) {
+        return Ok(Answered {
+            payload: serde_json::json!({
+                "degree_id": degree_id,
+                "unitid": unitid,
+                "years": [],
+                "notes": ["a minor is not an IPEDS award: there is no completions line for it"],
+            }),
+            kind,
+            survey_years: 0,
+        });
+    }
+    let mut notes = Vec::new();
+    if let Some(kind) = kind.as_deref().filter(|kind| is_part_of_a_major(kind)) {
+        notes.push(format!(
+            "a {kind} is not an IPEDS award of its own: these are the numbers of the major it \
+             belongs to, filed under the same CIP"
+        ));
+    }
     let award_level = award_level_for(req, &rows, &stored)?;
 
     let survey_years = match req.year {
@@ -310,7 +344,7 @@ async fn answer(client: &DbClient, req: &CompletionDemographicsRequest) -> Resul
             .await
             .map_err(|e| e.to_json("reading the IPEDS years on file"))?,
     };
-    let years = years_with_a_cip(&rows, &stored, &survey_years, &mut notes);
+    let years = years_with_a_cip(&rows, stated, &stored, &survey_years, &mut notes);
     let answers = yearly_answers(client, req, unitid, award_level, &years).await?;
 
     let used: BTreeSet<&str> = years.iter().map(|y| y.cip_code.as_str()).collect();
@@ -325,7 +359,7 @@ async fn answer(client: &DbClient, req: &CompletionDemographicsRequest) -> Resul
         );
     }
 
-    Ok(to_json_pretty(&serde_json::json!({
+    let payload = serde_json::json!({
         "degree_id": degree_id,
         "unitid": unitid,
         "award_level": award_level,
@@ -341,34 +375,41 @@ async fn answer(client: &DbClient, req: &CompletionDemographicsRequest) -> Resul
         "cip_changes": cip_changes(&years),
         "shared_cip": shared,
         "notes": notes,
-    })))
+    });
+    Ok(Answered {
+        payload,
+        kind,
+        survey_years: survey_years.len(),
+    })
 }
 
-/// The answer for one stored program with `major_num` majors, in the field and the school.
-pub(super) async fn first_majors(
+/// The answer for one stored program with `major_num` majors, in the field and the school. Where
+/// no CIP is confirmed for it, the one `stated` by its document counts.
+pub(super) async fn for_stored(
     client: &DbClient,
     unitid: i32,
     degree_id: &str,
+    stated: Option<&str>,
     major_num: i32,
-) -> Result<String, String> {
+) -> Result<Answered, String> {
     let req = CompletionDemographicsRequest {
         degree_id: Some(degree_id.to_string()),
         unitid: Some(unitid),
         major_num: Some(major_num),
         ..CompletionDemographicsRequest::default()
     };
-    answer(client, &req).await
+    answer(client, &req, stated).await
 }
 
 /// The same for a program that is not in the database: every year on file under the one `cip`
 /// its document states.
-pub(super) async fn first_majors_of_cip(
+pub(super) async fn under_cip(
     client: &DbClient,
     unitid: i32,
     cip: &str,
     award_level: i32,
     major_num: i32,
-) -> Result<String, String> {
+) -> Result<Answered, String> {
     let survey_years = ipeds_years(client, unitid)
         .await
         .map_err(|e| e.to_json("reading the IPEDS years on file"))?;
@@ -390,24 +431,29 @@ pub(super) async fn first_majors_of_cip(
     let shared = shared_with(client, unitid, "", &BTreeSet::from([cip]), award_level)
         .await
         .map_err(|e| e.to_json("reading the school's other programs"))?;
-    Ok(to_json_pretty(&serde_json::json!({
-        "unitid": unitid,
-        "award_level": award_level,
-        "years": answers,
-        "shared_cip": shared,
-    })))
+    Ok(Answered {
+        payload: serde_json::json!({
+            "unitid": unitid,
+            "award_level": award_level,
+            "years": answers,
+            "shared_cip": shared,
+        }),
+        kind: None,
+        survey_years: years.len(),
+    })
 }
 
 /// Each survey year that has a CIP — confirmed or guessed — and a note when some do not.
 fn years_with_a_cip(
     rows: &[ProgramCip],
+    stated: Option<&str>,
     stored: &[StoredProgram],
     survey_years: &[i32],
     notes: &mut Vec<String>,
 ) -> Vec<YearCip> {
     let years: Vec<YearCip> = survey_years
         .iter()
-        .filter_map(|&y| cip_for_year(rows, stored, y))
+        .filter_map(|&y| cip_for_year(rows, stated, stored, y))
         .collect();
     if years.len() < survey_years.len() {
         notes.push(
@@ -476,6 +522,23 @@ async fn shared_with(
     ))
 }
 
+/// Whether a program of this `kind` or `degree_type` can be counted at `award_level`. Of one
+/// whose level is not known it is only known that a certificate is no degree.
+fn can_be_at(kind: Option<&str>, degree_type: Option<&str>, award_level: i32) -> bool {
+    if let Some(level) = degree_type.and_then(cips::default_award_level) {
+        return level == award_level;
+    }
+    if program_kinds::is_minor(kind) || program_kinds::is_minor(degree_type) {
+        return false;
+    }
+    let is = |name: &str| {
+        let of = |text: Option<&str>| text.is_some_and(|t| t.trim().eq_ignore_ascii_case(name));
+        of(kind) || of(degree_type)
+    };
+    let is_certificate = is(program_kinds::CERTIFICATE) || is(program_kinds::MICRO);
+    !is_certificate || cips::is_certificate_level(award_level)
+}
+
 /// Of the school's stored and registered programs, those IPEDS counts with this one: the
 /// same CIP and award level, not itself, not a minor, each once.
 fn shared_programs(
@@ -491,9 +554,12 @@ fn shared_programs(
         let Some(id) = p.degree_id.as_deref() else {
             continue;
         };
-        let level = p.degree_type.as_deref().and_then(cips::default_award_level);
-        let minor = p.program_kind.as_deref() == Some(program_kinds::MINOR);
-        if id == degree_id || minor || level.is_some_and(|l| l != award_level) || !seen.insert(id) {
+        let counts = can_be_at(
+            p.program_kind.as_deref(),
+            p.degree_type.as_deref(),
+            award_level,
+        );
+        if id == degree_id || !counts || !seen.insert(id) {
             continue;
         }
         out.push(serde_json::json!({
@@ -502,9 +568,11 @@ fn shared_programs(
     }
     for r in registered {
         if r.degree_id == degree_id
-            || program_kinds::is_minor(r.degree_type.as_deref())
             || !cips_used.contains(r.cip_code.as_str())
-            || r.award_level.is_some_and(|l| l != award_level)
+            || !r.award_level.map_or_else(
+                || can_be_at(None, r.degree_type.as_deref(), award_level),
+                |level| level == award_level && !program_kinds::is_minor(r.degree_type.as_deref()),
+            )
             || !seen.insert(r.degree_id.as_str())
         {
             continue;
@@ -730,14 +798,19 @@ mod tests {
         let mut no_cip = stored("2024-2025", "x");
         no_cip.cip_code = None;
         let undated = stored("TBD", "11.0701");
-        let y = cip_for_year(&[], &[no_cip.clone(), undated], 2025).unwrap();
+        let y = cip_for_year(&[], None, &[no_cip.clone(), undated], 2025).unwrap();
         assert_eq!(
             (y.cip_code.as_str(), y.cip_source),
             ("11.0701", CipSource::Guessed)
         );
-        assert_eq!(cip_for_year(&[], &[no_cip], 2025), None);
+        assert_eq!(cip_for_year(&[], None, &[no_cip], 2025), None);
+        // Nor is a blank one a CIP: it would ask for all of them.
+        assert_eq!(
+            cip_for_year(&[], None, &[stored("2024-2025", " ")], 2025),
+            None
+        );
         let mut notes = Vec::new();
-        let years = years_with_a_cip(&[], &[], &[2024, 2025], &mut notes);
+        let years = years_with_a_cip(&[], None, &[], &[2024, 2025], &mut notes);
         crate::test_util::assert_empty(&years);
         assert!(notes[0].contains("left out"), "{notes:?}");
     }
@@ -760,12 +833,26 @@ mod tests {
     fn test_a_registered_minor_has_no_ipeds_line() {
         let mut minor = registered(None, "11.0701");
         minor.degree_type = Some("MINOR".into());
-        let answer = kind_notes("cs", 1, &[minor], &[]).unwrap_err();
-        assert!(answer.contains("not an IPEDS award"), "{answer}");
+        assert_eq!(kind_of(&[minor], &[]).as_deref(), Some("minor"));
         let mut track = stored("2024-2025", "11.0701");
         track.program_kind = Some("track".into());
-        let notes = kind_notes("cs", 1, &[], &[track]).unwrap();
-        assert!(notes[0].contains("numbers of the major"), "{notes:?}");
+        let kind = kind_of(&[registered(None, "11.0701")], &[track]);
+        assert_eq!(kind.as_deref(), Some("track"));
+        // By its type, whatever kind its name made of it.
+        for (degree_type, kind, want) in [
+            ("minor", "major", "minor"),
+            ("BS", "minor", "major"),
+            ("MIN", "minor", "minor"),
+        ] {
+            let mut of = stored("2024-2025", "11.0701");
+            (of.degree_type, of.program_kind) = (Some(degree_type.into()), Some(kind.into()));
+            assert_eq!(
+                kind_of(&[], &[of]).as_deref(),
+                Some(want),
+                "{degree_type}, {kind}"
+            );
+        }
+        assert!(is_part_of_a_major("track") && !is_part_of_a_major("major"));
     }
 
     #[test]
@@ -802,17 +889,24 @@ mod tests {
             {"degree_id": "cs-minor", "name": "CS minor", "cip_code": "11.0701",
              "degree_type": "MINOR", "program_kind": "minor"},
             {"degree_id": "cs-ms", "name": "CS MS", "cip_code": "11.0701", "degree_type": "MS"},
+            {"degree_id": "cs-cert", "name": "CS certificate", "cip_code": "11.0701",
+             "degree_type": "UCert", "program_kind": "certificate"},
+            {"degree_id": "cs-odd", "name": "CS, odd type", "cip_code": "11.0701",
+             "degree_type": "BXY", "program_kind": "major"},
         ])
         .to_string();
         let mut unbuilt = registered(None, "11.0701");
         unbuilt.degree_id = "cs-new".into();
         let mut elsewhere = registered(None, "11.0102");
         elsewhere.degree_id = "ai".into();
+        let mut badge = registered(None, "11.0701");
+        (badge.degree_id, badge.award_level) = ("cs-badge".into(), None);
+        badge.degree_type = Some("Certificate".into());
         let backend = crate::core::database::test_backend::routed(vec![
             ("/rest/v1/programs", programs),
             (
                 "/rest/v1/program_cips",
-                serde_json::to_string(&[unbuilt, elsewhere]).unwrap(),
+                serde_json::to_string(&[unbuilt, elsewhere, badge]).unwrap(),
             ),
         ])
         .await;
@@ -824,7 +918,16 @@ mod tests {
             .iter()
             .map(|v| v["degree_id"].as_str().unwrap())
             .collect();
-        assert_eq!(ids, ["cs-ba", "cs-new"]);
+        // One whose level cannot be told may be inside. A certificate is not among bachelor's.
+        assert_eq!(ids, ["cs-ba", "cs-odd", "cs-new"]);
+        let of_certificates = shared_with(&backend.client, 1, "cs", &used, 2)
+            .await
+            .unwrap();
+        let ids = of_certificates.iter().map(|v| v["degree_id"].as_str());
+        assert!(
+            ids.flatten().eq(["cs-cert", "cs-odd", "cs-badge"]),
+            "{of_certificates:?}"
+        );
         // With no CIP in use there is nothing to share — and no request that would read
         // every program at the school.
         let none = shared_with(
@@ -849,7 +952,7 @@ mod tests {
         ];
         let years: Vec<YearCip> = [2023, 2024, 2025, 2026]
             .iter()
-            .filter_map(|&y| cip_for_year(&rows, &programs, y))
+            .filter_map(|&y| cip_for_year(&rows, None, &programs, y))
             .collect();
         let got: Vec<(i32, &str, CipSource)> = years
             .iter()
@@ -865,6 +968,16 @@ mod tests {
             ]
         );
         assert_eq!(years[2].academic_year, "2024-2025");
+        // What a document states comes before a stored guess, and after what is confirmed.
+        let stated = [2023, 2025].map(|y| cip_for_year(&rows, Some("11.0103"), &programs, y));
+        let stated = stated.map(|y| y.map(|y| (y.cip_code, y.cip_source)));
+        assert_eq!(
+            stated,
+            [
+                Some(("11.0103".to_string(), CipSource::Document)),
+                Some(("11.0102".to_string(), CipSource::Confirmed)),
+            ]
+        );
         let changes = cip_changes(&years);
         assert_eq!(changes.len(), 1);
         assert_eq!(changes[0]["from_year"], 2025);
@@ -873,12 +986,12 @@ mod tests {
     #[test]
     fn test_an_unbuilt_program_needs_only_the_registry() {
         let rows = [registered(None, "11.0102")];
-        let y = cip_for_year(&rows, &[], 2024).unwrap();
+        let y = cip_for_year(&rows, None, &[], 2024).unwrap();
         assert_eq!(
             (y.cip_code.as_str(), y.cip_source),
             ("11.0102", CipSource::Confirmed)
         );
-        assert_eq!(cip_for_year(&[], &[], 2024), None);
+        assert_eq!(cip_for_year(&[], None, &[], 2024), None);
     }
 
     #[test]
@@ -887,7 +1000,7 @@ mod tests {
             stored("2022-2023", "11.0701"),
             stored("2025-2026", "11.0103"),
         ];
-        let guess = |y| cip_for_year(&[], &programs, y).unwrap().cip_code;
+        let guess = |y| cip_for_year(&[], None, &programs, y).unwrap().cip_code;
         assert_eq!(guess(2023), "11.0701", "its own year");
         assert_eq!(
             guess(2025),

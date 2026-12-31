@@ -16,8 +16,8 @@ use nu_analytics::database::DbClient;
 /// How to say which school it is, where the degree does not.
 const GIVE_A_CODE: &str = "Give the code with --include-demographics=UNITID.";
 
-/// The graduates of the degree in each of `files`, at `school`. Prints an error and exits when they cannot be looked up. A file that cannot be
-/// read is left out: its analysis says why.
+/// The graduates of the degree in each of `files`, at `school`. Prints an error and exits when
+/// they cannot be looked up. A file that cannot be read is left out: its analysis says why.
 pub fn of_files(
     files: &[&Path],
     school: AtSchool,
@@ -37,7 +37,7 @@ pub fn of_files(
         school == AtSchool::Own && degree.unitid.is_none() && degree.institution_ref.is_none()
     });
     let unplaced: Vec<String> = unplaced
-        .map(|(file, _)| format!("  • {}", super::one_line(&file.display().to_string())))
+        .map(|(file, _)| format!("  • {}", shown(file)))
         .collect();
     if !unplaced.is_empty() {
         eprintln!(
@@ -47,14 +47,40 @@ pub fn of_files(
         );
         process::exit(1);
     }
-    if degrees.len() > 1 {
+    let several = degrees.len() > 1;
+    if several {
         eprintln!("Looking up the graduates of {} programs…", degrees.len());
     }
     let found = degrees.into_iter().map(|(file, degree)| {
-        let answer = of_degree(&rt, &client, &degree, school, None);
+        let of_file = several.then(|| shown(&file));
+        let answer = look_up(&rt, &client, (&degree, None), school, of_file.as_deref());
         (file, answer)
     });
     found.collect()
+}
+
+/// A path as text for the terminal.
+fn shown(file: &Path) -> String {
+    super::one_line(&file.display().to_string())
+}
+
+/// Prints an error and exits when a school's code was given without the `=` sign, which makes it
+/// one of the `files`.
+pub fn refuse_a_code_among(files: &[PathBuf], school: AtSchool) {
+    if let Some(code) = code_among(files).filter(|_| school == AtSchool::Own) {
+        eprintln!(
+            "✗ there is no file {code}. A school's code needs the = sign: \
+             --include-demographics={code}"
+        );
+        process::exit(1);
+    }
+}
+
+/// The name of a file that is not there and looks like a school's code.
+fn code_among(files: &[PathBuf]) -> Option<&str> {
+    let names = files.iter().filter(|file| !file.exists());
+    let mut names = names.filter_map(|file| file.to_str());
+    names.find(|name| name.len() == 6 && name.bytes().all(|letter| letter.is_ascii_digit()))
 }
 
 /// The graduates of one `degree`, which is stored under `program_key` when that is given. Prints an
@@ -66,6 +92,17 @@ pub fn of_degree(
     school: AtSchool,
     program_key: Option<&str>,
 ) -> GraduatesAnswer {
+    look_up(rt, client, (degree, program_key), school, None)
+}
+
+/// [`of_degree`], with an error naming the `file` when it is one of several.
+fn look_up(
+    rt: &tokio::runtime::Runtime,
+    client: &DbClient,
+    (degree, program_key): (&Degree, Option<&str>),
+    school: AtSchool,
+    file: Option<&str>,
+) -> GraduatesAnswer {
     match rt.block_on(graduates::for_degree(client, degree, school, program_key)) {
         Ok(asked) => {
             if let Some(warning) = asked.warning {
@@ -75,7 +112,8 @@ pub fn of_degree(
             asked.answer
         }
         Err(error) => {
-            eprintln!("✗ {}", explained(&error));
+            let file = file.map_or_else(String::new, |file| format!("{file}: "));
+            eprintln!("✗ {file}{}", explained(&error));
             process::exit(1);
         }
     }
@@ -104,6 +142,13 @@ pub fn from_pool(files: &[PathBuf]) -> HashMap<PathBuf, GraduatesAnswer> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_code_given_as_a_file_is_noticed() {
+        let files = |names: &[&str]| names.iter().map(PathBuf::from).collect::<Vec<_>>();
+        assert_eq!(code_among(&files(&["a.yaml", "126818"])), Some("126818"));
+        assert_eq!(code_among(&files(&["a.yaml", "2024", "126818.json"])), None);
+    }
 
     #[test]
     fn a_missing_school_says_how_to_give_and_to_find_one() {

@@ -4,8 +4,6 @@
 //! first majors only, in the types that a report draws. A program that is not in the database is
 //! counted under the CIP its document states.
 
-use std::fmt::Write as _;
-
 use serde::Deserialize;
 
 use super::completions::{CompletionDemographicsRequest, DemographicsGroupBy};
@@ -36,7 +34,7 @@ pub enum GraduatesError {
 impl std::fmt::Display for GraduatesError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-                        Self::NoSchool => f.write_str(
+            Self::NoSchool => f.write_str(
                 "the degree does not say which school it is of: it has no unitid, the school's \
                  IPEDS code. Find it with: nuanalytics db query schools --name \"part of the name\"",
             ),
@@ -139,13 +137,16 @@ pub async fn for_degree(
         return Err(GraduatesError::NoSchool);
     };
     let school = school(client, unitid).await?;
-    let warning = own.filter(|own| *own != unitid).map(|own| {
+    // A school outside the United States has a name for itself and no code.
+    let own = own.map(|own| own.to_string());
+    let own = own.or_else(|| degree.institution_ref.clone());
+    let warning = own.filter(|own| *own != unitid.to_string()).map(|own| {
         format!(
             "the graduates are those of {} ({unitid}), and the degree is of the school {own}",
             school.name
         )
     });
-    let answer = load(client, degree, &school).await?;
+    let answer = load(client, degree, &school, warning.is_none()).await?;
     Ok(Asked { answer, warning })
 }
 
@@ -164,7 +165,8 @@ async fn stored_for(client: &DbClient, program_key: &str) -> Result<Option<i32>,
     Ok(rows.into_iter().next().and_then(|row| row.unitid))
 }
 
-/// The graduates of `degree` at `school`, one of the database's or not.
+/// The graduates of `degree` at `school`, one of the database's or not. The CIP of its document
+/// is a guess about its own school only, so `at_own` says whether this is it.
 ///
 /// # Errors
 /// When the backend does not answer. A degree without any numbers is an answer.
@@ -172,48 +174,56 @@ async fn load(
     client: &DbClient,
     degree: &Degree,
     school: &SchoolFound,
+    at_own: bool,
 ) -> Result<GraduatesAnswer, GraduatesError> {
     let degree_id = degree.degree_id();
+    if degree_id.trim().is_empty() {
+        return of_document(client, degree, school).await;
+    }
+    let stated = stated_cip(degree).ok().flatten().filter(|_| at_own);
     let found =
-        program_demographics::first_majors(client, school.unitid, &degree_id, FIRST_MAJORS).await;
-    match found.map_err(|payload| (Refusal::of(&payload), payload)) {
-        Ok(answer) => settled(client, school, read(&answer, school, true)?).await,
-        // The answer for a minor, which is early and not an error.
-        Err((refusal, answer)) if refusal.message.is_empty() => {
-            settled(client, school, read(&answer, school, true)?).await
-        }
-        Err((refusal, _)) if refusal.code == error_code::SOURCE_NOT_FOUND => {
+        program_demographics::for_stored(client, school.unitid, &degree_id, stated, FIRST_MAJORS);
+    match found.await.map_err(|payload| Refusal::of(&payload)) {
+        Ok(answered) => read(client, school, answered, true).await,
+        Err(refusal) if refusal.code == error_code::SOURCE_NOT_FOUND => {
             of_document(client, degree, school).await
         }
-        // The only thing about this request that can be wrong. A certificate spans several levels.
-        Err((refusal, _)) if refusal.code == error_code::BAD_ARGUMENTS => Ok(unknown_level(degree)),
-        Err((refusal, _)) => Err(GraduatesError::Refused(refusal.message)),
+        // The only thing about this request that can be wrong.
+        Err(refusal) if refusal.code == error_code::BAD_ARGUMENTS => Ok(unknown_level(degree)),
+        Err(refusal) => Err(GraduatesError::Refused(refusal.message)),
     }
+}
+
+/// The CIP code that the document of `degree` states, if any.
+///
+/// # Errors
+/// What it states, where that is no single whole code. One that is blank or a list would count
+/// other programs.
+fn stated_cip(degree: &Degree) -> Result<Option<&str>, &str> {
+    let stated = degree.cip_code.as_deref().map(str::trim);
+    match stated.filter(|code| !code.is_empty()) {
+        Some(code) if !cips::is_cip(code) => Err(code),
+        code => Ok(code),
+    }
+}
+
+fn unknown(why: impl Into<String>) -> GraduatesAnswer {
+    GraduatesAnswer::Unknown(why.into())
+}
+
+/// Of a minor.
+fn no_award() -> GraduatesAnswer {
+    unknown("A minor is not an IPEDS award, so its graduates are not counted.")
 }
 
 /// That IPEDS counts by award level, and which one this is cannot be told.
 fn unknown_level(degree: &Degree) -> GraduatesAnswer {
-    GraduatesAnswer::Unknown(format!(
+    unknown(format!(
         "IPEDS counts by award level, and which one this is cannot be told from the degree type \
-         \"{}\". A certificate, for one, can be of several.",
+         \"{}\". A certificate, for one, can be of several. For a program of the database the \
+         level can be recorded with nuanalytics db cip set --award-level.",
         degree.degree_type
     ))
-}
-
-/// What was read, with the reason where it is that there are none.
-async fn settled(
-    client: &DbClient,
-    school: &SchoolFound,
-    read: Read,
-) -> Result<GraduatesAnswer, GraduatesError> {
-    match read {
-        Read::Answer(answer) => Ok(answer),
-        Read::NoneUnder {
-            cip,
-            year,
-            award_level,
-        } => none_under(client, school, &cip, year, award_level).await,
-    }
 }
 
 /// The graduates under the CIP the document states, at the award level of its degree type.
@@ -222,30 +232,33 @@ async fn of_document(
     degree: &Degree,
     school: &SchoolFound,
 ) -> Result<GraduatesAnswer, GraduatesError> {
-    let unknown = |reason: String| Ok(GraduatesAnswer::Unknown(reason));
     if program_kinds::is_minor(Some(&degree.degree_type)) {
-        return unknown("A minor is not an IPEDS award, so its graduates are not counted.".into());
+        return Ok(no_award());
     }
-    let Some(cip) = degree.cip_code.as_deref().map(str::trim) else {
-        return unknown(format!(
-            "The database has no program \"{}\" at {}, and the document states no CIP code to \
-             count under.",
-            degree.degree_id(),
-            school.name
-        ));
+    let cip = match stated_cip(degree) {
+        Ok(Some(cip)) => cip,
+        Ok(None) => {
+            return Ok(unknown(format!(
+                "The database has no program \"{}\" at {}, and the document states no CIP code to \
+                 count under.",
+                degree.degree_id(),
+                school.name
+            )));
+        }
+        Err(stated) => {
+            return Ok(unknown(format!(
+                "The document's CIP code \"{stated}\" is not one whole code, such as 11.0701, so \
+                 there is nothing to count under."
+            )));
+        }
     };
     let Some(award_level) = cips::default_award_level(&degree.degree_type) else {
         return Ok(unknown_level(degree));
     };
-    let answer = program_demographics::first_majors_of_cip(
-        client,
-        school.unitid,
-        cip,
-        award_level,
-        FIRST_MAJORS,
-    );
-    match answer.await {
-        Ok(answer) => settled(client, school, read(&answer, school, false)?).await,
+    let answered =
+        program_demographics::under_cip(client, school.unitid, cip, award_level, FIRST_MAJORS);
+    match answered.await {
+        Ok(answered) => read(client, school, answered, false).await,
         Err(payload) => Err(GraduatesError::Refused(Refusal::of(&payload).message)),
     }
 }
@@ -277,8 +290,6 @@ struct ProgramAnswer {
     cip_changes: Vec<CipChange>,
     #[serde(default)]
     shared_cip: Vec<Named>,
-    #[serde(default)]
-    notes: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -309,7 +320,6 @@ struct CipAnswer {
 struct CipRow {
     cip_title: Option<String>,
     total: i64,
-    uptake_ratio_men_women: Option<f64>,
     demographics: Vec<GroupRow>,
 }
 
@@ -317,9 +327,7 @@ struct CipRow {
 struct GroupRow {
     group: String,
     count: i64,
-    cip_pct: f64,
     baseline_completions: Option<i64>,
-    baseline_pct: Option<f64>,
     representation_ratio: Option<f64>,
     uptake_pct: Option<f64>,
     normalized_pct: Option<f64>,
@@ -327,125 +335,201 @@ struct GroupRow {
     pooled: bool,
 }
 
-/// An answer in the types of a report.
-fn read(
-    answer: &str,
+/// An answer in the types of a report, with what it leaves out in words.
+async fn read(
+    client: &DbClient,
     school: &SchoolFound,
+    answered: program_demographics::Answered,
     is_stored_program: bool,
-) -> Result<Read, GraduatesError> {
-    let answer: ProgramAnswer = serde_json::from_str(answer)
+) -> Result<GraduatesAnswer, GraduatesError> {
+    let kind = answered.kind.as_deref();
+    if program_kinds::is_minor(kind) {
+        return Ok(no_award());
+    }
+    let answer: ProgramAnswer = serde_json::from_value(answered.payload)
         .map_err(|e| GraduatesError::Refused(format!("reading the graduates: {e}")))?;
+    let Some(newest) = answer.years.last() else {
+        return Ok(unknown(if answered.survey_years > 0 {
+            "IPEDS counts by CIP code, and neither the database nor the document has one for \
+             this program. It can be recorded with nuanalytics db cip set."
+                .to_string()
+        } else {
+            format!("IPEDS has no graduates of {} on file.", school.name)
+        }));
+    };
+    let near = Near {
+        client,
+        school,
+        award_level: answer.award_level,
+    };
+    let (newest, cip) = (newest.year, newest.cip_code.clone());
     // One CIP, award level and year is one row.
     let counted = |of: &CipAnswer| of.rows.first().is_some_and(|row| row.total > 0);
-    let labels = answer.years.iter().map(|year| &year.demographics);
-    let labels = labels.rev().find(|of| counted(of));
-    let Some((urm_groups, small_n_cutoff)) =
-        labels.map(|of| (of.urm_groups.clone(), of.small_n_cutoff))
-    else {
-        // Without a year there is a note, as for a minor.
-        return Ok(match (answer.years.last(), answer.notes.first()) {
-            (Some(year), _) => Read::NoneUnder {
-                cip: year.cip_code.clone(),
-                year: year.year,
-                award_level: answer.award_level,
-            },
-            (None, Some(note)) => {
-                Read::Answer(GraduatesAnswer::Unknown(format!("Not counted: {note}.")))
-            }
-            (None, None) => Read::Answer(GraduatesAnswer::Unknown(format!(
-                "IPEDS has no graduates of {} on file.",
-                school.name
-            ))),
-        });
+    let known = answer.years.iter().rev();
+    let known = known
+        .map(|year| (year, &year.demographics))
+        .find(|(_, of)| counted(of));
+    let Some((latest, labels)) = known else {
+        return near.none_under(&cip, newest).await;
     };
-    Ok(Read::Answer(GraduatesAnswer::Known(Graduates {
+
+    let mut remarks = Vec::new();
+    if let Some(kind) = kind.filter(|kind| program_demographics::is_part_of_a_major(kind)) {
+        remarks.push(format!(
+            "IPEDS does not count a {kind} by itself, so these are the graduates of the major it \
+             belongs to."
+        ));
+    }
+    if latest.year < newest {
+        let codes = near.codes_with_graduates(&cip, newest).await?;
+        let instead = if codes.is_empty() {
+            String::new()
+        } else {
+            format!(
+                " It has some under these codes of the same field, so the program may be filed \
+                 under one of them now: {codes}."
+            )
+        };
+        remarks.push(format!(
+            "IPEDS has no graduates under CIP {cip} in {newest}, so the newest numbers are those \
+             of {}.{instead}",
+            latest.year
+        ));
+    }
+    let second = near.second_majors(&latest.cip_code, latest.year).await?;
+    if second > 0 {
+        remarks.push(format!(
+            "{} completed the field as a second major in {} and {} not counted here.",
+            if second == 1 {
+                "One more student".to_string()
+            } else {
+                format!("Another {second}")
+            },
+            latest.year,
+            if second == 1 { "is" } else { "are" }
+        ));
+    }
+    let (urm_groups, small_n_cutoff) = (labels.urm_groups.clone(), labels.small_n_cutoff);
+    Ok(GraduatesAnswer::Known(Graduates {
         school: school.clone(),
         is_stored_program,
         award_level: answer.award_level,
         years: answer.years.into_iter().map(year_of).collect(),
         cip_changes: answer.cip_changes,
         shared_with: answer.shared_cip.into_iter().map(|of| of.name).collect(),
+        remarks,
         urm_groups,
         small_n_cutoff,
-    })))
-}
-
-/// What was read.
-enum Read {
-    /// An answer for a report.
-    Answer(GraduatesAnswer),
-    /// No graduates in any year, the last of which was asked for under this CIP.
-    NoneUnder {
-        cip: String,
-        year: i32,
-        award_level: i32,
-    },
+    }))
 }
 
 /// The most codes to name beside one that has no graduates.
 const MOST_CODES: usize = 3;
 
-/// Why there are no graduates under a CIP: which codes of the same field have some there. A CIP is
-/// often a guess, and one of these the right one.
-async fn none_under(
-    client: &DbClient,
-    school: &SchoolFound,
-    cip: &str,
-    year: i32,
+/// Second majors, which the numbers of a report leave out.
+const SECOND_MAJORS: i32 = 2;
+
+/// What is counted near a program: at its school and award level.
+struct Near<'a> {
+    client: &'a DbClient,
+    school: &'a SchoolFound,
     award_level: i32,
-) -> Result<GraduatesAnswer, GraduatesError> {
-    #[derive(Deserialize)]
-    struct Row {
-        cip_code: String,
-        cip_title: Option<String>,
-        total: i64,
+}
+
+/// The graduates under one code in one year.
+#[derive(Deserialize)]
+struct UnderCode {
+    cip_code: String,
+    cip_title: Option<String>,
+    total: i64,
+}
+
+impl Near<'_> {
+    /// Each code that `codes` asks for and has graduates in `year`, the largest first.
+    async fn under(
+        &self,
+        year: i32,
+        major_num: i32,
+        codes: CompletionDemographicsRequest,
+    ) -> Result<Vec<UnderCode>, GraduatesError> {
+        #[derive(Default, Deserialize)]
+        struct Rows {
+            #[serde(default)]
+            rows: Vec<UnderCode>,
+        }
+        let request = CompletionDemographicsRequest {
+            group_by: Some(DemographicsGroupBy::Cip),
+            unitid: Some(self.school.unitid),
+            award_level: Some(self.award_level),
+            major_num: Some(major_num),
+            year: Some(year),
+            include_representation: Some(false),
+            ..codes
+        };
+        let answer = super::completions::execute(self.client, &request).await;
+        let answer = answer.map_err(|error| GraduatesError::Refused(error.to_string()))?;
+        let answer = serde_json::to_value(answer).unwrap_or_default();
+        let answer: Rows = serde_json::from_value(answer).unwrap_or_default();
+        let mut rows = answer.rows;
+        rows.retain(|row| row.total > 0);
+        rows.sort_by(|a, b| {
+            b.total
+                .cmp(&a.total)
+                .then_with(|| a.cip_code.cmp(&b.cip_code))
+        });
+        Ok(rows)
     }
-    #[derive(Default, Deserialize)]
-    struct Rows {
-        #[serde(default)]
-        rows: Vec<Row>,
+
+    /// How many completed the field as a second major.
+    async fn second_majors(&self, cip: &str, year: i32) -> Result<i64, GraduatesError> {
+        let code = CompletionDemographicsRequest {
+            cip_codes: Some(cip.to_string()),
+            ..CompletionDemographicsRequest::default()
+        };
+        let rows = self.under(year, SECOND_MAJORS, code).await?;
+        Ok(rows.iter().map(|row| row.total).sum())
     }
-    let mut why = format!(
-        "IPEDS has no graduates of {} under CIP {cip} at this award level, first majors.",
-        school.name
-    );
-    let field = cip.split('.').next().unwrap_or(cip);
-    let request = CompletionDemographicsRequest {
-        group_by: Some(DemographicsGroupBy::Cip),
-        unitid: Some(school.unitid),
-        cip_prefix: Some(format!("{field}.")),
-        award_level: Some(award_level),
-        major_num: Some(FIRST_MAJORS),
-        year: Some(year),
-        include_representation: Some(false),
-        ..CompletionDemographicsRequest::default()
-    };
-    let answer = super::completions::execute(client, &request).await;
-    let answer = answer.map_err(|error| GraduatesError::Refused(error.to_string()))?;
-    let answer = serde_json::to_value(answer).unwrap_or_default();
-    let mut rows = serde_json::from_value::<Rows>(answer)
-        .unwrap_or_default()
-        .rows;
-    rows.retain(|row| row.total > 0);
-    rows.sort_by(|a, b| {
-        b.total
-            .cmp(&a.total)
-            .then_with(|| a.cip_code.cmp(&b.cip_code))
-    });
-    let codes = rows.iter().take(MOST_CODES).map(|row| {
-        let title = row.cip_title.as_deref().unwrap_or("untitled");
-        format!("{} {title} ({})", row.cip_code, row.total)
-    });
-    let codes: Vec<String> = codes.collect();
-    if !codes.is_empty() {
-        let _ = write!(
-            why,
-            " In {year} it had some under these codes of the same field, so the program may be \
-             filed under one of them: {}.",
-            codes.join("; ")
+
+    /// The codes of the same field as `cip` with the most graduates, as text. A CIP is often a
+    /// guess, and one of these the right one.
+    async fn codes_with_graduates(&self, cip: &str, year: i32) -> Result<String, GraduatesError> {
+        let field = cip.split('.').next().unwrap_or(cip);
+        let field = CompletionDemographicsRequest {
+            cip_prefix: Some(format!("{field}.")),
+            ..CompletionDemographicsRequest::default()
+        };
+        let rows = self.under(year, FIRST_MAJORS, field).await?;
+        let codes = rows.iter().take(MOST_CODES).map(|row| {
+            let title = row.cip_title.as_deref().unwrap_or("untitled");
+            format!("{} {title} ({})", row.cip_code, row.total)
+        });
+        Ok(codes.collect::<Vec<_>>().join("; "))
+    }
+
+    /// Why there are no graduates under a CIP in any year, the newest being `year`.
+    async fn none_under(&self, cip: &str, year: i32) -> Result<GraduatesAnswer, GraduatesError> {
+        let none = format!(
+            "IPEDS has no graduates of {} under CIP {cip} at this award level, first majors.",
+            self.school.name
         );
+        let second = self.second_majors(cip, year).await?;
+        // Then the code is the right one.
+        if second > 0 {
+            return Ok(unknown(format!(
+                "{none} In {year} {second} completed it as a second major, which is not counted \
+                 here."
+            )));
+        }
+        let codes = self.codes_with_graduates(cip, year).await?;
+        Ok(unknown(if codes.is_empty() {
+            format!("{none} The program may be too new to have any.")
+        } else {
+            format!(
+                "{none} In {year} it had some under these codes of the same field: {codes}. The \
+                 program may be filed under one of them, or be too new to have graduates."
+            )
+        }))
     }
-    Ok(GraduatesAnswer::Unknown(why))
 }
 
 fn year_of(answer: YearAnswer) -> GraduateYear {
@@ -458,29 +542,47 @@ fn year_of(answer: YearAnswer) -> GraduateYear {
         .iter()
         .filter(|of| matches!(of.group.as_str(), "Women" | "Men"));
     let genders = genders.filter_map(|of| of.baseline_completions);
+    let (total, school_total) = (row.as_ref().map_or(0, |row| row.total), genders.sum());
     GraduateYear {
         year: answer.year,
         cip_code: answer.cip_code,
         cip_title: row.as_ref().and_then(|row| row.cip_title.clone()),
         is_confirmed: answer.cip_source == program_demographics::CipSource::Confirmed,
-        total: row.as_ref().map_or(0, |row| row.total),
-        school_total: genders.sum(),
-        uptake_ratio_men_women: row.as_ref().and_then(|row| row.uptake_ratio_men_women),
+        total,
+        school_total,
         groups: groups
             .iter()
-            .map(|of| GraduateGroup {
-                group: of.group.clone(),
-                count: of.count,
-                share: of.cip_pct,
-                school_share: of.baseline_pct,
-                school_count: of.baseline_completions,
-                ratio: of.representation_ratio,
-                uptake: of.uptake_pct,
-                normalized: of.normalized_pct,
-                is_pooled: of.pooled,
-            })
+            .map(|of| group_of(of, total, school_total))
             .collect(),
     }
+}
+
+/// A group with its shares worked out from the people. The answer has them rounded to two
+/// decimals, and rounded again for a page some would be off in the last digit.
+fn group_of(of: &GroupRow, total: i64, school_total: i64) -> GraduateGroup {
+    let school_count = of.baseline_completions;
+    let own_share = share(of.count, total).unwrap_or_default();
+    let school_share = school_count.and_then(|count| share(count, school_total));
+    let uptake = school_count.and_then(|count| share(of.count, count));
+    // Where the answer has none, there is nothing to divide by.
+    let normalized = school_share.map(|school| 50.0 * own_share / school);
+    GraduateGroup {
+        group: of.group.clone(),
+        count: of.count,
+        share: own_share,
+        school_share,
+        school_count,
+        ratio: of.representation_ratio,
+        uptake: of.uptake_pct.and(uptake),
+        normalized: of.normalized_pct.and(normalized),
+        is_pooled: of.pooled,
+    }
+}
+
+/// `part` of `whole` in percent, unless there is none.
+#[allow(clippy::cast_precision_loss)] // No school has so many graduates.
+fn share(part: i64, whole: i64) -> Option<f64> {
+    (whole > 0).then(|| part as f64 / whole as f64 * 100.0)
 }
 
 #[cfg(test)]
@@ -549,7 +651,7 @@ mod tests {
     #[tokio::test]
     async fn a_program_of_the_database_is_found_by_its_id() {
         let backend = routed(school_with(STORED, "[]", true)).await;
-        let graduates = known(&backend, &degree("BS", Some("99.9999"), Some(5))).await;
+        let graduates = known(&backend, &degree("BS", None, Some(5))).await;
         assert!(graduates.is_stored_program);
         assert_eq!(graduates.school.name, "Example University");
         assert_eq!((graduates.award_level, graduates.years.len()), (5, 2));
@@ -559,7 +661,7 @@ mod tests {
             (latest.year, latest.total, latest.school_total),
             (2025, 10, 100)
         );
-        // The CIP is the stored one, not the document's, and a guess.
+        // The CIP is the stored one, and a guess.
         assert_eq!(
             (latest.cip_code.as_str(), latest.is_confirmed),
             ("11.0701", false)
@@ -569,14 +671,17 @@ mod tests {
             (women.count, women.share, women.school_share),
             (9, 90.0, Some(60.0))
         );
+        assert_eq!(women.normalized, Some(75.0));
         assert_eq!((women.ratio, women.uptake), (Some(1.5), Some(15.0)));
         assert!(latest.group("URM").expect("pooled").is_pooled);
         assert_eq!(latest.expected(women), Some(6.0));
-        // First majors, in the field and the school.
-        assert!(backend
+        // First majors, in the field and the school, and then who is left out.
+        let majors: Vec<_> = backend
             .params_sent()
             .iter()
-            .all(|sent| sent["major_num"] == 1));
+            .map(|sent| sent["major_num"].clone())
+            .collect();
+        assert_eq!(majors, [1, 1, 2]);
     }
 
     #[tokio::test]
@@ -589,8 +694,7 @@ mod tests {
         assert!(sent
             .iter()
             .all(|sent| sent["cip_codes"] == serde_json::json!(["11.0701"])
-                && sent["award_level"] == 5
-                && sent["major_num"] == 1));
+                && sent["award_level"] == 5));
         assert_eq!(backend.write_count(), 0, "nothing is ever written");
     }
 
@@ -640,7 +744,7 @@ mod tests {
         .await
         .expect("answers");
         assert!(
-            matches!(&asked.answer, GraduatesAnswer::Unknown(said) if said.starts_with("IPEDS counts by award level") && !said.contains("pass "))
+            matches!(&asked.answer, GraduatesAnswer::Unknown(said) if said.starts_with("IPEDS counts by award level") && said.contains("db cip set --award-level"))
         );
         // A minor of the database says so as well.
         let stored = r#"[{"degree_id":"cs","name":"CS","program_kind":"minor","unitid":5}]"#;
@@ -654,7 +758,7 @@ mod tests {
         .await
         .expect("answers");
         assert!(
-            matches!(&asked.answer, GraduatesAnswer::Unknown(said) if said.starts_with("Not counted: a minor"))
+            matches!(&asked.answer, GraduatesAnswer::Unknown(said) if said.starts_with("A minor is not an IPEDS award"))
         );
     }
 
@@ -681,6 +785,19 @@ mod tests {
         );
         let other = of(Some(7), Some(5), None).await.expect("answers").warning;
         assert_eq!(other.as_deref(), Some("the graduates are those of Example University (5), and the degree is of the school 7"));
+        // Whichever code is the larger, and for a school abroad.
+        let other = of(Some(3), Some(5), None).await.expect("answers").warning;
+        assert!(other.expect("another").ends_with("the school 3"));
+        let abroad = Degree {
+            institution_ref: Some("ca:example".to_string()),
+            ..degree("BS", None, None)
+        };
+        let abroad = for_degree(&backend.client, &abroad, AtSchool::Code(5), None).await;
+        assert!(abroad
+            .expect("answers")
+            .warning
+            .expect("another")
+            .ends_with("the school ca:example"));
         // A stored program can have a school that its document does not name.
         assert!(of(None, None, Some("prog:5|x")).await.is_ok());
         assert!(matches!(
@@ -707,41 +824,221 @@ mod tests {
         assert!(matches!(down, Err(GraduatesError::Backend(_))));
     }
 
-    #[tokio::test]
-    async fn a_code_without_graduates_names_those_of_the_field_that_have_some() {
-        let row = |cip: &str, total: i64| {
+    /// Who graduated from the school: year, CIP, award level, first or second major, women, men.
+    const GRADUATED: [(i64, &str, i64, i64, i64, i64); 13] = [
+        (2024, "11.0701", 5, 1, 3, 7),
+        (2025, "11.0701", 5, 1, 3, 348),
+        (2025, "11.0701", 5, 2, 1, 3),
+        (2025, "11.0701", 7, 1, 40, 50),
+        // Went over to another code.
+        (2024, "11.0201", 5, 1, 1, 0),
+        (2024, "11.0201", 5, 2, 1, 0),
+        (2025, "11.0202", 5, 1, 2, 7),
+        (2025, "11.0203", 5, 1, 4, 5),
+        (2025, "11.0204", 5, 1, 1, 0),
+        // Bigger, at another level, as second majors, and in another field.
+        (2025, "11.0205", 7, 1, 900, 0),
+        (2025, "11.0206", 5, 2, 800, 0),
+        (2025, "52.0201", 5, 1, 700, 0),
+        (2025, "11.0301", 5, 2, 62, 0),
+    ];
+
+    /// What the per-CIP query answers over [`GRADUATED`], with all of the school as the baseline.
+    fn counted(params: &serde_json::Value) -> serde_json::Value {
+        let is = |key: &str, value: i64| params[key].is_null() || params[key] == value;
+        let codes = params["cip_codes"].as_array();
+        let prefix = params["cip_prefix"].as_str().unwrap_or_default();
+        let counts = |women: i64, men: i64| {
             let mut counts =
                 serde_json::to_value(super::super::completions::empty_counts()).unwrap();
-            counts["cip_code"] = cip.into();
-            counts["cip_title"] = "Title".into();
-            counts["total"] = total.into();
+            for (key, value) in [
+                ("total", women + men),
+                ("total_women", women),
+                ("total_men", men),
+            ] {
+                counts[key] = value.into();
+            }
             counts
         };
-        // Years of zeros are as good as none.
-        let rows = [
-            row("11.0701", 0),
-            row("11.0101", 7),
-            row("11.0103", 9),
-            row("11.0104", 9),
-            row("11.0201", 1),
-        ];
-        let envelope = |rows: &[serde_json::Value]| {
-            serde_json::json!([{ "unitid": 5, "name": "Example University", "year": 2025, "rows": rows, "baseline": row("x", 0) }]).to_string()
-        };
-        for (rows, says) in [
-            (&rows[..], "under CIP 11.0701 at this award level, first majors. In 2025 it had some under these codes of the same field, so the program may be filed under one of them: 11.0103 Title (9); 11.0104 Title (9); 11.0101 Title (7)."),
-            (&rows[..1], "under CIP 11.0701 at this award level, first majors."),
-        ] {
-            let mut routes = school_with(STORED, "[]", true);
-            routes.pop();
-            routes.push(("/rpc/", envelope(rows)));
-            let backend = routed(routes).await;
-            let asked = for_degree(&backend.client, &degree("BS", None, Some(5)), AtSchool::Own, None).await.expect("answers");
-            let GraduatesAnswer::Unknown(said) = asked.answer else { panic!("there are none") };
-            assert!(said.ends_with(says), "{said}");
-            let sent = backend.params_sent();
-            assert_eq!(sent.last().expect("a query")["cip_prefix"], "11.");
+        let asked = GRADUATED.iter().filter(|(year, _, level, major, ..)| {
+            is("year", *year) && is("award_level", *level) && is("major_num", *major)
+        });
+        let all = asked
+            .clone()
+            .fold((0, 0), |all, of| (all.0 + of.4, all.1 + of.5));
+        let rows = asked.filter(|(_, cip, ..)| {
+            cip.starts_with(prefix)
+                && codes.is_none_or(|codes| codes.iter().any(|code| code == cip))
+        });
+        let rows = rows.map(|(_, cip, _, _, women, men)| {
+            let mut row = counts(*women, *men);
+            row["cip_code"] = (*cip).into();
+            row["cip_title"] = "Title".into();
+            row
+        });
+        serde_json::json!([{
+            "unitid": 5, "name": "Example University", "year": params["year"],
+            "rows": rows.collect::<Vec<_>>(), "baseline": counts(all.0, all.1),
+        }])
+    }
+
+    /// The answer for `degree` at the school of [`GRADUATED`], where these `programs` are stored.
+    async fn asked(
+        programs: &str,
+        degree: &Degree,
+        school: AtSchool,
+    ) -> (GraduatesAnswer, Backend) {
+        use crate::core::database::test_backend::computed;
+        let backend = computed(school_with(programs, "[]", true), counted).await;
+        let asked = for_degree(&backend.client, degree, school, None).await;
+        (asked.expect("answers").answer, backend)
+    }
+
+    /// Why there are no numbers for a degree that only its document has.
+    async fn reason(degree: &Degree) -> String {
+        match asked("[]", degree, AtSchool::Own).await.0 {
+            GraduatesAnswer::Unknown(why) => why,
+            GraduatesAnswer::Known(known) => panic!("{known:?}"),
         }
+    }
+
+    async fn numbers(programs: &str, degree: &Degree, school: AtSchool) -> Graduates {
+        match asked(programs, degree, school).await.0 {
+            GraduatesAnswer::Known(known) => known,
+            GraduatesAnswer::Unknown(why) => panic!("{why}"),
+        }
+    }
+
+    #[tokio::test]
+    async fn only_first_majors_at_the_award_level_count_and_the_others_are_mentioned() {
+        let graduates = numbers(
+            "[]",
+            &degree("BS", Some(" 11.0701 "), Some(5)),
+            AtSchool::Own,
+        )
+        .await;
+        let totals: Vec<(i32, i64)> = graduates.years.iter().map(|y| (y.year, y.total)).collect();
+        assert_eq!(totals, [(2024, 10), (2025, 351)]);
+        assert_eq!(
+            graduates.remarks,
+            ["Another 4 completed the field as a second major in 2025 and are not counted here."]
+        );
+        let latest = graduates.latest().expect("a year");
+        assert!(!latest.is_confirmed && graduates.cip_changes.is_empty());
+        // From the counts: 0.85 of the answer would be written as 0.8%, or as 0.9%.
+        let women = latest.group("Women").expect("women");
+        assert!(
+            (women.share - 300.0 / 351.0).abs() < 1e-9,
+            "{}",
+            women.share
+        );
+        let school = women.school_share.expect("known") / 100.0;
+        // 710 women and 360 men at this level.
+        assert!((school - 710.0 / 1070.0).abs() < 1e-9, "{school}");
+        let normalized = women.normalized.expect("known");
+        assert!(
+            (normalized - women.share / 2.0 / school).abs() < 1e-9,
+            "{normalized}"
+        );
+        assert!((women.uptake.expect("known") - 300.0 / 710.0).abs() < 1e-9);
+    }
+
+    #[tokio::test]
+    async fn the_code_of_the_own_document_comes_before_a_stored_guess() {
+        let versions = r#"[{"degree_id":"cs","name":"CS","cip_code":"11.0202","degree_type":"BS","unitid":5,"catalog_year":"2025-2026","program_kind":"track"},{"degree_id":"cs","name":"CS","cip_code":"11.0701","degree_type":"BS","unitid":5,"catalog_year":"2026-2027","program_kind":"track"}]"#;
+        let own = degree("BS", Some("11.0701"), Some(5));
+        let graduates = numbers(versions, &own, AtSchool::Own).await;
+        assert!(graduates.is_stored_program);
+        assert_eq!(graduates.latest().expect("a year").cip_code, "11.0701");
+        assert!(graduates.remarks[0].starts_with("IPEDS does not count a track by itself"));
+        // At another school the document says nothing, and neither does a blank code.
+        let elsewhere = degree("BS", Some("11.0701"), Some(7));
+        let graduates = numbers(versions, &elsewhere, AtSchool::Code(5)).await;
+        assert_eq!(graduates.latest().expect("a year").cip_code, "11.0202");
+        let graduates = numbers(versions, &degree("BS", Some(" "), Some(5)), AtSchool::Own).await;
+        assert_eq!(graduates.latest().expect("a year").cip_code, "11.0202");
+    }
+
+    #[tokio::test]
+    async fn a_code_whose_newest_years_are_empty_says_so() {
+        let graduates = numbers("[]", &degree("BS", Some("11.0201"), Some(5)), AtSchool::Own).await;
+        assert_eq!(graduates.latest().expect("a year").year, 2024);
+        assert_eq!(
+            graduates.remarks,
+            [
+                "IPEDS has no graduates under CIP 11.0201 in 2025, so the newest numbers are those \
+                 of 2024. It has some under these codes of the same field, so the program may be \
+                 filed under one of them now: 11.0701 Title (351); 11.0202 Title (9); 11.0203 \
+                 Title (9).",
+                "One more student completed the field as a second major in 2024 and is not counted \
+                 here.",
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_code_without_graduates_says_what_can_be_wrong_with_it() {
+        let under =
+            |cip: &'static str| async move { reason(&degree("BS", Some(cip), Some(5))).await };
+        let said = under("11.0999").await;
+        assert!(
+            said.ends_with("under CIP 11.0999 at this award level, first majors. In 2025 it had some under these codes of the same field: 11.0701 Title (351); 11.0202 Title (9); 11.0203 Title (9). The program may be filed under one of them, or be too new to have graduates."),
+            "{said}"
+        );
+        // Second majors show that the code is right.
+        let said = under("11.0301").await;
+        assert!(said.ends_with("first majors. In 2025 62 completed it as a second major, which is not counted here."), "{said}");
+        let said = under("30.0801").await;
+        assert!(
+            said.ends_with("The program may be too new to have any."),
+            "{said}"
+        );
+    }
+
+    #[tokio::test]
+    async fn nothing_is_counted_under_what_is_not_one_code() {
+        for (cip, why) in [
+            (None, "states no CIP code"),
+            (Some(""), "states no CIP code"),
+            (Some("  "), "states no CIP code"),
+            (Some(","), "\",\" is not one whole code"),
+            (Some("11"), "\"11\" is not one whole code"),
+            (Some("11.0701,52.0201"), "is not one whole code"),
+        ] {
+            let (answer, backend) = asked("[]", &degree("BS", cip, Some(5)), AtSchool::Own).await;
+            assert!(
+                matches!(&answer, GraduatesAnswer::Unknown(said) if said.contains(why)),
+                "{cip:?}: {answer:?}"
+            );
+            crate::test_util::assert_empty(&backend.params_sent());
+        }
+        // Stored without one, and without an id to look for.
+        let stored = r#"[{"degree_id":"cs","name":"CS","degree_type":"BS","unitid":5,"program_kind":"track"}]"#;
+        let (answer, _) = asked(stored, &degree("BS", None, Some(5)), AtSchool::Own).await;
+        assert!(
+            matches!(&answer, GraduatesAnswer::Unknown(said) if said.contains("neither the database nor the document")),
+            "{answer:?}"
+        );
+        let blank = Degree {
+            id: Some(" ".into()),
+            ..degree("BS", Some("11.0701"), Some(5))
+        };
+        assert!(
+            !numbers(STORED, &blank, AtSchool::Own)
+                .await
+                .is_stored_program
+        );
+    }
+
+    #[tokio::test]
+    async fn a_program_beside_it_under_the_same_code_is_named_for_a_document_too() {
+        let other = r#"[{"degree_id":"cs-ba","name":"CS, BA","cip_code":"11.0701","degree_type":"BA","unitid":5}]"#;
+        let blank = Degree {
+            id: Some(" ".into()),
+            ..degree("BS", Some("11.0701"), Some(5))
+        };
+        let graduates = numbers(other, &blank, AtSchool::Own).await;
+        assert_eq!(graduates.shared_with, ["CS, BA"]);
     }
 
     #[test]
