@@ -427,8 +427,8 @@ Degree: BS Bachelor of Science in Computer Science - Computer Science Concentrat
 Plans analyzed: 200
 
 Degree Statistics (across all plans):
-  Complexity: median 208.0, range 153.0-394.0
-  Longest Delay: median 6.0, range 5.0-10.0
+  Complexity: median 208.0, range 153.0-394.0, coefficient of variation 17.4%
+  Longest Delay: median 6.0, range 5.0-10.0, coefficient of variation 17.2%
 
 Degree Requirements:
   Credits: 20 fixed, 32.5 either/or, 24 from pools, 33.5 open
@@ -440,6 +440,17 @@ Degree Requirements:
     Every way needs at least 1 extra course. With no more than that: about 36 billion ways, 35.1 bits, 5.5% of them
       Cannot be filled without one: math_calculus
 ```
+
+The **coefficient of variation** is the standard deviation over the mean. It says how much a
+student's choices change the difficulty of the degree. The standard deviation alone grows with
+complexity, so it does not compare between programs; this does. Near 0%, every path is about
+as complex as the others. The higher it is, the more the choice of courses matters, and advice
+about them. It says nothing of how many choices there are: many options that are equally
+complex leave it near 0%, which is what
+[nominal choice](#how-many-ways-to-fill-the-major) is for. Choices among `supporting` courses,
+such as two calculus sequences, do not count, since
+[plans do not vary them](#which-plans). It is left out for a single plan. The report JSON has
+it as `cv`, a part of 1, under `complexity`, `delay` and `credits`.
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle
 it had to break, plan generation, the selected plans and a check of the shortest plan:

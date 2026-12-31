@@ -2243,23 +2243,36 @@ fn print_analysis_summary(
     let degree_stats = aggregator.degree_stats();
     println!();
     println!("Degree Statistics (across all plans):");
+    let plans = degree_stats.plan_count;
     println!(
-        "  Complexity: median {:.1}, range {:.1}-{:.1}",
-        degree_stats.total_complexity.median,
-        degree_stats.total_complexity.min,
-        degree_stats.total_complexity.max
+        "{}",
+        statistics_line("Complexity", &degree_stats.total_complexity, plans)
     );
     println!(
-        "  Longest Delay: median {:.1}, range {:.1}-{:.1}",
-        degree_stats.longest_delay.median,
-        degree_stats.longest_delay.min,
-        degree_stats.longest_delay.max
+        "{}",
+        statistics_line("Longest Delay", &degree_stats.longest_delay, plans)
     );
     println!();
     println!("Degree Requirements:");
     for line in document_summary(&ctx.document) {
         println!("  {line}");
     }
+}
+
+/// A metric over the plans: its median, its range and, where plans can differ, how much they
+/// do.
+fn statistics_line(
+    name: &str,
+    stats: &nu_analytics::core::statistics::aggregator::MetricStats,
+    plans: usize,
+) -> String {
+    let varies = stats.cv(plans).map_or_else(String::new, |cv| {
+        format!(", coefficient of variation {:.1}%", cv * 100.0)
+    });
+    format!(
+        "  {name}: median {:.1}, range {:.1}-{:.1}{varies}",
+        stats.median, stats.min, stats.max
+    )
 }
 
 /// A degree's type and name, on one line.

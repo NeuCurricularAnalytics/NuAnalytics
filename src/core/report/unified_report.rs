@@ -136,9 +136,9 @@ pub fn build_degree_report(
                     "analyzer_version": env!("CARGO_PKG_VERSION"),
                 },
                 "metrics": {
-                    "complexity": degree_stats.total_complexity,
-                    "delay": degree_stats.longest_delay,
-                    "credits": degree_stats.total_credits,
+                    "complexity": degree_stats.varied(&degree_stats.total_complexity),
+                    "delay": degree_stats.varied(&degree_stats.longest_delay),
+                    "credits": degree_stats.varied(&degree_stats.total_credits),
                     // Computed by the aggregator since PR #24 and dropped here until
                     // 2026-09-22: the per-course block below picks up new fields
                     // automatically because it serialises the whole stats struct, but

@@ -11,6 +11,7 @@ use std::sync::Arc;
 use super::degrees::resolve_program_key;
 use crate::core::database::{tables, DbClient, QueryFilters};
 use crate::core::json::{parse_json_array, to_json_pretty};
+use crate::core::statistics::aggregator::MetricStats;
 use serde::{Deserialize, Serialize};
 
 /// Columns worth returning for a run. `degree_metrics` is the full JSONB block; the
@@ -248,12 +249,51 @@ pub async fn latest_run_summary(
     let value = client
         .select(tables::ANALYSIS_RUNS, SUMMARY_COLS, &filters, Some(1))
         .await?;
-    Ok(value.as_array().and_then(|rows| rows.first()).cloned())
+    let newest = value.as_array().and_then(|rows| rows.first());
+    Ok(newest.cloned().map(in_brief))
 }
 
-/// A run in brief: identity, provenance, headline means.
+/// A run in brief: identity, provenance, headline means and, from `degree_metrics`, how much
+/// each varies.
 const SUMMARY_COLS: &str = "run_key,variant,created_at,analyzer_version,variations_run,\
-complexity_mean,delay_mean,credits_mean";
+complexity_mean,delay_mean,credits_mean,degree_metrics";
+
+/// A row of [`SUMMARY_COLS`] with the coefficients of variation in place of the full metrics.
+fn in_brief(mut row: serde_json::Value) -> serde_json::Value {
+    let plans = row["variations_run"].as_u64().unwrap_or(0);
+    if let Some(row) = row.as_object_mut() {
+        let metrics = row.remove("degree_metrics").unwrap_or_default();
+        for metric in VARIED_METRICS {
+            row.insert(
+                format!("{metric}_cv"),
+                stored_cv(&metrics[metric], plans).into(),
+            );
+        }
+    }
+    row
+}
+
+/// The metrics of a run whose coefficient of variation is given.
+const VARIED_METRICS: [&str; 3] = ["complexity", "delay", "credits"];
+
+/// The coefficient of variation of a stored metric over `plans` plans. Worked out when it is
+/// read, so that a run stored without one has it too.
+fn stored_cv(metric: &serde_json::Value, plans: u64) -> Option<f64> {
+    let stats: MetricStats = serde_json::from_value(metric.clone()).ok()?;
+    stats.cv(usize::try_from(plans).ok()?)
+}
+
+/// Add the coefficient of variation to each metric of `degree_metrics`.
+fn add_cv(degree_metrics: &mut serde_json::Value, plans: u64) {
+    for metric in VARIED_METRICS {
+        if let Some(stats) = degree_metrics
+            .get_mut(metric)
+            .filter(|stats| stats.is_object())
+        {
+            stats["cv"] = stored_cv(stats, plans).into();
+        }
+    }
+}
 
 /// Drop all but the newest run of each variant.
 ///
@@ -296,6 +336,12 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetDegreeMetricsRequest) 
     }
 
     for run in &mut runs {
+        if let Some(metrics) = &mut run.degree_metrics {
+            let plans = run
+                .variations_run
+                .and_then(|plans| u64::try_from(plans).ok());
+            add_cv(metrics, plans.unwrap_or(0));
+        }
         if let Err(payload) = attach_children(client, run, &req).await {
             return payload;
         }
@@ -334,6 +380,43 @@ mod tests {
         let mut object = serde_json::json!({"plan_index": 3});
         sort_by_key_field(&mut object, "plan_index");
         assert_eq!(object, serde_json::json!({"plan_index": 3}));
+    }
+
+    /// A run from before the coefficient was written has it all the same.
+    #[test]
+    fn a_stored_run_is_given_its_coefficients_of_variation_when_it_is_read() {
+        let stats = |mean: f64, std_dev: f64| {
+            serde_json::json!({"min": 1.0, "max": 9.0, "mean": mean, "std_dev": std_dev,
+                "median": 5.0, "q1": 3.0, "q3": 7.0})
+        };
+        let metrics = serde_json::json!({
+            "complexity": stats(200.0, 30.0), "delay": stats(8.0, 0.0),
+            "credits": {"mean": 120.0}, "avg_chain_length": stats(2.0, 1.0)
+        });
+        let mut read = metrics.clone();
+        add_cv(&mut read, 50);
+        assert_eq!(read["complexity"]["cv"], 0.15);
+        assert_eq!(read["complexity"]["mean"], 200.0);
+        assert_eq!(read["delay"]["cv"], 0.0);
+        assert!(read["credits"]["cv"].is_null(), "an incomplete summary");
+        assert!(read["avg_chain_length"].get("cv").is_none());
+
+        let row = |plans: serde_json::Value, metrics: &serde_json::Value| {
+            in_brief(serde_json::json!({"run_key": "r", "complexity_mean": 200.0,
+                "variations_run": plans, "degree_metrics": metrics}))
+        };
+        let brief = row(50.into(), &metrics);
+        assert_eq!(
+            (&brief["complexity_cv"], &brief["delay_cv"]),
+            (&0.15.into(), &0.0.into())
+        );
+        assert!(brief["credits_cv"].is_null());
+        assert_eq!(brief["complexity_mean"], 200.0);
+        assert!(brief.get("degree_metrics").is_none(), "{brief}");
+        // One plan cannot vary, and neither can a run that says nothing of itself.
+        assert!(row(1.into(), &metrics)["complexity_cv"].is_null());
+        let empty = row(serde_json::Value::Null, &serde_json::Value::Null);
+        assert!(empty["complexity_cv"].is_null());
     }
 
     fn run(variant: &str, created: &str, complexity: f64) -> RunRow {

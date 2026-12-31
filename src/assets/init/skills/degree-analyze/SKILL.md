@@ -29,6 +29,10 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   prerequisite chain through it) plus its *blocking* (how many courses depend on it),
   summed over the plan. Each figure is a five-number summary across the plans
   enumerated.
+- **`cv`**, the coefficient of variation, is the standard deviation over the mean: how much a
+  student's choices change the figure. Unlike `std_dev` it compares between degrees. For
+  complexity, near 0 means every path is about as hard, and higher that the choice of courses
+  matters. Say how many plans it is over (`plans_analyzed`). Null for a single plan.
 - **Plans differ only in their `major` and `elective` choices.** `supporting` and `gen_ed`
   requirements use one fixed choice in every plan. Say so when a user asks about every
   path a student could take.
