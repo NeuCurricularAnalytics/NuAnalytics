@@ -32,6 +32,9 @@ struct Expected {
     classes: [f64; 4],
     /// The major's elective credits, and all of its credits.
     major: [f64; 2],
+    /// Free electives: what the degree still needs after everything else, not what its
+    /// document states.
+    free: f64,
 }
 
 const EXPECTED: [Expected; 8] = [
@@ -39,41 +42,49 @@ const EXPECTED: [Expected; 8] = [
         name: "computer science",
         classes: [23.0, 24.0, 31.0, 42.0],
         major: [33.0, 77.0],
+        free: 22.0,
     },
     Expected {
         name: "artificial intelligence",
         classes: [26.0, 40.0, 20.0, 34.0],
         major: [17.0, 80.0],
+        free: 19.0,
     },
     Expected {
         name: "computing for creatives",
         classes: [30.0, 23.5, 27.0, 39.5],
         major: [21.0, 71.5],
+        free: 27.5,
     },
     Expected {
         name: "computer science education",
         classes: [45.0, 32.0, 18.0, 25.0],
         major: [15.0, 89.0],
+        free: 13.0,
     },
     Expected {
         name: "human-centered computing",
         classes: [26.0, 36.0, 23.0, 35.0],
         major: [20.0, 79.0],
+        free: 20.0,
     },
     Expected {
         name: "networks and security",
         classes: [34.0, 28.0, 20.0, 38.0],
         major: [17.0, 76.0],
+        free: 23.0,
     },
     Expected {
         name: "software engineering",
         classes: [40.0, 24.0, 18.0, 38.0],
         major: [15.0, 76.0],
+        free: 23.0,
     },
     Expected {
         name: "computing systems",
         classes: [23.0, 28.0, 32.0, 37.0],
         major: [29.0, 77.0],
+        free: 22.0,
     },
 ];
 
@@ -102,5 +113,16 @@ fn the_majors_own_electives_match_the_values_worked_out_separately() {
         assert_close(metrics.major_credits, all, name);
         let share = metrics.major_elective_share.expect(name);
         assert_close(share, elective / all, name);
+    }
+}
+
+#[test]
+fn free_electives_match_the_values_worked_out_separately() {
+    for Expected { name, free, .. } in EXPECTED {
+        let metrics = metrics_of(name);
+        assert_close(metrics.free_elective_credits.expect(name), free, name);
+        let share = metrics.free_elective_share.expect(name);
+        assert_close(share, free / 120.0, name);
+        assert_eq!(metrics.undecided_elective_blocks, [""; 0], "{name}");
     }
 }

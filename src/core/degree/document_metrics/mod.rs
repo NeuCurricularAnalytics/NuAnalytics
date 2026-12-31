@@ -24,8 +24,8 @@ use serde::Serialize;
 
 use crate::core::models::degree::Requirement;
 use crate::core::models::DegreeProgram;
-use credits::Credits;
-use pool::PoolReader;
+use credits::{Credits, Part};
+use pool::{is_open, PoolReader};
 
 /// How many options a pool needs for its credits to count as elective. A choice from fewer
 /// is an either/or, which rarely lets a student shape the degree.
@@ -45,6 +45,16 @@ pub struct DocumentMetrics {
     pub major_elective_credits: f64,
     /// Credits of the requirements whose category is `major` or `supporting`.
     pub major_credits: f64,
+    /// The part of the degree any course at all can fill: `free_elective_credits` over the
+    /// same total as `elective_share`. `None` with them.
+    pub free_elective_share: Option<f64>,
+    /// Credits of the open slots in the `elective` category, so without general education.
+    /// `None` when the degree has no such slot and its requirements fall short of its stated
+    /// total: something is missing, and it may be this.
+    pub free_elective_credits: Option<f64>,
+    /// Ids of the free-elective slots that do not say whether they are there only to reach the
+    /// total (`fills_to_total`). Their credits are taken as stated, which may be too many.
+    pub undecided_elective_blocks: Vec<String>,
     /// Credits with nothing to choose: named courses, and lists with no more options than are
     /// taken.
     pub fixed_credits: f64,
@@ -81,17 +91,31 @@ impl DocumentMetrics {
         let whole: Credits = parts.iter().map(|part| part.credits).sum();
         let major: Credits = parts
             .iter()
-            .filter(|part| is_major(part.req))
+            .filter(|part| in_category(part.req, &MAJOR))
             .map(|part| part.credits)
             .sum();
+        let free: Vec<&Part> = parts
+            .iter()
+            .filter(|part| in_category(part.req, &["elective"]) && is_open(part.req))
+            .collect();
         let degree = degree_credits(stated_credits, whole.total());
         // The classes as given, so that they add up to the total as given.
         let (shown, shown_major) = (whole.rounded(), major.rounded());
+        let falls_short = whole.total() < degree;
+        let free_electives = (!free.is_empty() || !falls_short)
+            .then(|| free.iter().map(|part| part.credits.open).sum::<f64>());
         Self {
             elective_share: share(whole.elective(), degree),
             major_elective_share: share(major.elective(), major.total()),
             major_elective_credits: rounded(shown_major.elective()),
             major_credits: rounded(shown_major.total()),
+            free_elective_share: free_electives.and_then(|credits| share(credits, degree)),
+            free_elective_credits: free_electives.map(rounded),
+            undecided_elective_blocks: free
+                .iter()
+                .filter(|part| part.req.fills_to_total.is_none())
+                .map(|part| part.id.to_string())
+                .collect(),
             fixed_credits: shown.fixed,
             either_or_credits: shown.either_or,
             pool_credits: shown.pool,
@@ -110,13 +134,16 @@ impl DocumentMetrics {
     }
 }
 
-/// Whether a requirement belongs to the major, with the courses that support it. What is nested
-/// in a requirement belongs where it does.
-fn is_major(req: &Requirement) -> bool {
-    req.category.as_deref().is_some_and(|category| {
-        ["major", "supporting"]
+/// The categories of the major, with the courses that support it.
+const MAJOR: [&str; 2] = ["major", "supporting"];
+
+/// Whether a requirement is in one of `categories`. What is nested in a requirement belongs
+/// where it does.
+fn in_category(req: &Requirement, categories: &[&str]) -> bool {
+    req.category.as_deref().is_some_and(|own| {
+        categories
             .iter()
-            .any(|major| category.eq_ignore_ascii_case(major))
+            .any(|category| own.eq_ignore_ascii_case(category))
     })
 }
 

@@ -101,6 +101,9 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `major_elective_share` | the same within the major: `major_elective_credits` over `major_credits`. Null when the major has no credits, as when no requirement is tagged for it |
 | `major_elective_credits` | credits of the major chosen from a pool or an open slot |
 | `major_credits` | credits of the requirements whose `category` is `major` or `supporting` |
+| `free_elective_share` | the part of the degree any course at all can fill, which is the room for a minor, a second major or transfer credit: `free_elective_credits` over the same total as `elective_share` |
+| `free_elective_credits` | credits of the open slots whose `category` is `elective`, so without general education. Null when there is no such slot and the requirements fall short of the stated total: the document leaves something out, and it may be this |
+| `undecided_elective_blocks` | ids of the free-elective slots with no [`fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total). Their credits count as stated, which may be more than the degree needs. Set it to true or false to settle them |
 | `fixed_credits` | credits with nothing to choose |
 | `either_or_credits` | credits of a small choice: a `select` from fewer than `elective_min_options` options, such as "MATH 156 or MATH 160", a `{A, B}` in an `all`, and everything the options of a `one_of` fix |
 | `pool_credits` | credits chosen from a list of at least `elective_min_options` options |
@@ -116,6 +119,10 @@ Read the two shares together. General education and free electives are often the
 every program at a school, so the whole-degree share can hide how its programs differ, and
 `major_elective_share` shows it. That one relies on the categories: a technical-elective
 requirement tagged `elective` counts outside the major.
+
+Two degrees with the same elective share can differ in freedom: one spends it on general
+education, the other leaves it open. `free_elective_share` shows which. Compare schools by
+the share and not the credits, since a quarter credit is smaller than a semester one.
 
 How the credits of a requirement are counted:
 
@@ -254,6 +261,8 @@ Degree Statistics (across all plans):
 Degree Requirements:
   Credits: 20 fixed, 32.5 either/or, 24 from pools, 33.5 open
   Elective: 47.9% of 120 credits, 38.1% of the major's 80
+  Free electives: 8 credits, 6.7%
+    As stated, since fills_to_total is not set: free_electives
 ```
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle

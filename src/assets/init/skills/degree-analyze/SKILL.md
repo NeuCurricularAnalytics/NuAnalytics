@@ -43,8 +43,11 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   other credits laid out are `either_or_credits`, a smaller choice such as "MATH 156 or 160"
   or one of a few paths, and `fixed_credits`, no choice at all. `major_elective_share` is
   the same within the requirements tagged `major` or `supporting`; give both, since general
-  education is often alike across a school's programs. The values depend on how the degree
-  was written down, so compare degrees that were written the same way.
+  education is often alike across a school's programs. `free_elective_share` is the part any
+  course can fill, the room for a minor; null means the document does not say, not that
+  there is none. Slots in `undecided_elective_blocks` count as stated and may be too large.
+  The values depend on how the degree was written down, so compare degrees that were written
+  the same way.
 - **Placeholders:** `FE01`, `ELEC001` and similar courses stand in for electives no
   specific course was chosen for. They are not real courses; say so when one shows up
   in a schedule.

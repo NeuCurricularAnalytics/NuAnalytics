@@ -659,3 +659,85 @@ fn a_major_without_credits_has_no_share() {
         );
     }
 }
+
+/// Issue 30's two degrees with 48 elective credits each, of which 3 and 24 are free.
+#[test]
+fn free_electives_are_counted_apart_from_the_other_open_slots() {
+    let degree = |gen_ed: u32, picks: u32, free: u32| {
+        metrics(
+            TOTAL_120,
+            &format!(
+                "  core: {{ type: all, category: major, courses: {} }}
+  gen_ed: {{ type: select, category: gen_ed, credits: {gen_ed}, from: {{ include: ['*:*'] }} }}
+  major: {{ type: select, category: major, count: {picks}, from: {{ courses: {} }} }}
+  open_major: {{ type: select, category: major, credits: 0, from: {{ include: ['*:*'] }} }}
+  free: {{ type: select, category: elective, credits: {free}, from: {{ include: ['*:*'] }}, fills_to_total: true }}
+",
+                courses(1, 24),
+                courses(25, 40),
+            ),
+        )
+    };
+    for (gen_ed, picks, free, share) in [(30, 5, 3, 0.025), (15, 3, 24, 0.2)] {
+        let m = degree(gen_ed, picks, free);
+        assert_eq!(m.elective_share, Some(0.4));
+        assert_eq!(m.free_elective_credits, Some(f64::from(free)));
+        assert_eq!(m.free_elective_share, Some(share));
+    }
+}
+
+#[test]
+fn a_block_that_says_it_does_not_fill_the_total_is_still_free_and_not_undecided() {
+    let degree = |flag: &str| {
+        metrics(
+            "  total_credits: 30\n",
+            &format!(
+                "  core: {{ type: all, category: major, courses: {} }}
+  second_field: {{ type: select, category: elective, credits: 20, from: {{ include: ['*:*'] }}{flag} }}\n",
+                courses(1, 8)
+            ),
+        )
+    };
+    // 24 required and 20 stated: 44 laid out, more than the 30 the degree states.
+    let decided = degree(", fills_to_total: false");
+    assert_eq!(decided.free_elective_credits, Some(20.0));
+    assert_eq!(decided.free_elective_share, Some(20.0 / 44.0));
+    assert_eq!(decided.undecided_elective_blocks, [""; 0]);
+    let undecided = degree("");
+    assert_eq!(
+        undecided.free_elective_credits,
+        Some(20.0),
+        "taken as stated"
+    );
+    assert_eq!(undecided.undecided_elective_blocks, ["second_field"]);
+    let fills = degree(", fills_to_total: true");
+    assert_eq!(fills.free_elective_credits, Some(6.0));
+    assert_eq!(fills.undecided_elective_blocks, [""; 0]);
+}
+
+#[test]
+fn free_electives_nobody_wrote_down_are_unknown_and_not_zero() {
+    let core = |last| {
+        format!(
+            "  core: {{ type: all, category: major, courses: {} }}\n",
+            courses(1, last)
+        )
+    };
+    let short = metrics(TOTAL_120, &core(30));
+    assert_eq!(
+        (short.free_elective_credits, short.free_elective_share),
+        (None, None)
+    );
+    let full = metrics(TOTAL_120, &core(40));
+    assert_eq!(
+        (full.free_elective_credits, full.free_elective_share),
+        (Some(0.0), Some(0.0))
+    );
+    // An open slot of general education, or a pool, does not say what is free.
+    let other = metrics(
+        TOTAL_120,
+        &format!("{}  gen_ed: {{ type: select, category: gen_ed, credits: 6, from: {{ include: ['*:*'] }} }}
+  picks: {{ type: select, category: elective, count: 1, from: {{ courses: {} }} }}\n", core(20), courses(21, 30)),
+    );
+    assert_eq!(other.free_elective_credits, None);
+}

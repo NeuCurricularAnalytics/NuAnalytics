@@ -2276,7 +2276,7 @@ fn document_summary(
     let Some(elective) = document.elective_share else {
         return vec!["No credits are laid out".to_string()];
     };
-    vec![
+    let mut lines = vec![
         format!(
             "Credits: {} fixed, {} either/or, {} from pools, {} open",
             document.fixed_credits,
@@ -2297,7 +2297,23 @@ fn document_summary(
                 )
             )
         ),
-    ]
+    ];
+    lines.push(
+        match (document.free_elective_credits, document.free_elective_share) {
+            (Some(credits), Some(share)) => {
+                format!("Free electives: {credits} credits, {:.1}%", share * 100.0)
+            }
+            _ => "Free electives: not stated, and the requirements fall short of the total"
+                .to_string(),
+        },
+    );
+    if !document.undecided_elective_blocks.is_empty() {
+        lines.push(format!(
+            "  As stated, since fills_to_total is not set: {}",
+            document.undecided_elective_blocks.join(", ")
+        ));
+    }
+    lines
 }
 
 /// Validate selected plans and report any issues
@@ -2790,6 +2806,9 @@ courses:
             major_elective_share: Some(33.0 / 77.0),
             major_elective_credits: 33.0,
             major_credits: 77.0,
+            free_elective_share: Some(22.0 / 120.0),
+            free_elective_credits: Some(22.0),
+            undecided_elective_blocks: Vec::new(),
             fixed_credits: 23.0,
             either_or_credits: 23.5,
             pool_credits: 31.0,
@@ -2803,23 +2822,32 @@ courses:
             [
                 "Credits: 23 fixed, 23.5 either/or, 31 from pools, 42 open",
                 "Elective: 60.8% of 120 credits, 42.9% of the major's 77",
+                "Free electives: 22 credits, 18.3%",
             ]
         );
-        let untagged = DocumentMetrics {
-            major_elective_share: None,
-            major_elective_credits: 0.0,
-            major_credits: 0.0,
-            ..document
+        let with = |change: fn(&mut DocumentMetrics)| {
+            let mut changed = document.clone();
+            change(&mut changed);
+            document_summary(&changed)
         };
+        let undecided = with(|d| d.undecided_elective_blocks = vec!["free".into(), "open".into()]);
         assert_eq!(
-            document_summary(&untagged)[1],
+            undecided[3],
+            "  As stated, since fills_to_total is not set: free, open"
+        );
+        let unknown = with(|d| (d.free_elective_share, d.free_elective_credits) = (None, None));
+        assert!(
+            unknown[2].starts_with("Free electives: not stated"),
+            "{unknown:?}"
+        );
+        assert_eq!(
+            with(|d| (d.major_elective_share, d.major_credits) = (None, 0.0))[1],
             "Elective: 60.8% of 120 credits, and no credits tagged major or supporting"
         );
-        let nothing = DocumentMetrics {
-            elective_share: None,
-            ..document
-        };
-        assert_eq!(document_summary(&nothing), ["No credits are laid out"]);
+        assert_eq!(
+            with(|d| d.elective_share = None),
+            ["No credits are laid out"]
+        );
     }
 
     #[test]

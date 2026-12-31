@@ -79,6 +79,7 @@ impl Sum for Credits {
 
 /// One requirement of the degree and the credits it lays out.
 pub(super) struct Part<'a> {
+    pub id: &'a str,
     pub req: &'a Requirement,
     pub credits: Credits,
 }
@@ -95,7 +96,8 @@ pub(super) fn laid_out<'a>(
     by_id.sort_by_key(|(id, _)| *id);
     let mut parts: Vec<Part> = by_id
         .into_iter()
-        .map(|(_, req)| Part {
+        .map(|(id, req)| Part {
+            id,
             req,
             credits: of_requirement(reader, req, elective_min_options),
         })
