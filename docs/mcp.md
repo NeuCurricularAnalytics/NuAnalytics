@@ -97,7 +97,8 @@ writes beside the report.
 
 ### Passing a degree
 
-Every tool that takes a degree takes exactly one of three arguments:
+Every tool that takes one degree takes exactly one of three arguments. `compare_degrees` takes
+a list of them, `sources=[{"degree": "sample:csu"}, {"path": "degree.yaml"}]`.
 
 - **`degree`**, a reference. There are three kinds:
   - `sample:csu` is a bundled sample (`list_sample_degrees` lists them).

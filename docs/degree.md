@@ -4,7 +4,8 @@
 prerequisites, written in YAML or the unified JSON format. It validates and audits them,
 analyzes the plans their major and elective choices allow, and converts and trims them.
 
-- [Analyze](#analyze-analyze): plans, metrics and a report
+- [Analyze](#analyze-analyze): plans, metrics and a report, and
+  [what the requirements leave open](#what-the-requirements-leave-open)
 - [Validate](#validate-validate), [audit](#audit-audit) and
   [print the graph](#print-the-graph-print-graph)
 - [Trim](#trim-trim), [convert](#convert-convert) and [schema](#schema-schema)
@@ -100,10 +101,10 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `elective_share` | the part of the degree's credits a student chooses from a pool or an open slot: `pool_credits` plus `open_credits`, over the stated total. When the requirements add up to more than the total, over what they add up to. Null when there are no credits at all |
 | `major_elective_share` | the same within the major: `major_elective_credits` over `major_credits`. Null when the major has no credits, as when no requirement is tagged for it |
 | `major_elective_credits` | credits of the major chosen from a pool or an open slot |
-| `major_credits` | credits of the requirements whose `category` is `major` or `supporting` |
+| `major_credits` | credits of the requirements whose `category` is `major` or `supporting`, with everything inside them: what a `one_of` holds takes the category of the `one_of` |
 | `free_elective_share` | the part of the degree any course can fill, outside general education and the major. It is the room for a minor, a second major or transfer credit: `free_elective_credits` over the same total as `elective_share` |
 | `free_elective_credits` | credits of the open slots whose `category` is `elective`. One inside a `one_of` is not counted, as only some students have it. Null when there is no such slot and the requirements fall short of the stated total, or none is stated: the document leaves something out, and it may be this |
-| `undecided_elective_blocks` | ids of the free-elective slots that do not say whether they fill the total. Their credits count as stated, which may be more than the degree needs. [Set `fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total) on each |
+| `undecided_elective_blocks` | ids of the free-elective slots that do not say whether they fill the total. Their credits count as stated, which may be more or fewer than the degree needs. [Set `fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total) on each, and if credits are also not modeled, raise its `credits` to what the catalog gives |
 | `credit_composition` | the whole degree in five parts that add up to 1, [below](#the-composition). Null when there are no credits |
 | `fixed_credits` | credits with nothing to choose |
 | `either_or_credits` | credits of a small choice: a `select` from fewer than `elective_min_options` options, such as "MATH 156 or MATH 160", a `{A, B}` in an `all`, and everything the options of a `one_of` fix |
@@ -122,7 +123,9 @@ Which one to look at:
   General education and free electives are often the same for every program at a school, so
   the whole-degree share can hide how its programs differ, and the major's shows it.
 - **Is there room for a minor?** `free_elective_share`. Two degrees with the same elective
-  share can differ here: one spends it on general education, the other leaves it open.
+  share can differ here: one spends it on general education, the other leaves it open. A
+  minor offered as an option inside the major is not in this figure; look for it in the
+  requirements.
 - **How do two degrees differ at a glance?** `credit_composition`.
 
 Compare schools by the shares and not the credits, since a quarter credit is smaller than a
@@ -140,7 +143,7 @@ category included, so if `major_credits` is 0 these parts say nothing about the 
 | `major_elective` | the major's credits from pools and open slots |
 | `other_elective` | the same for the rest: general education and free electives |
 | `other_required` | fixed and either/or credits of the rest |
-| `not_modeled` | credits the degree states and its requirements do not lay out. A large part means the document leaves something out, and the other parts are not the whole degree. A small one can come from counting a choice at its smallest or its median. Always 0 when no total is stated |
+| `not_modeled` | credits the degree states and its requirements do not lay out. A credit or two can come from counting a choice at its smallest or its median. More means the document leaves something out, and the other parts are not the whole degree: check the free electives first, then for a missing requirement. Always 0 when no total is stated |
 
 `major_elective` and `major_elective_share` count the same credits: the first as a part of
 the degree, the second as a part of the major.
@@ -154,14 +157,16 @@ the degree, the second as a part of the major.
   instead of credits.
 - `one_of`: the median over its options, worked out separately for each kind of credit.
 - free electives marked [`fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total):
-  only what is needed to reach the total, however many they state. Inside a `one_of` the
+  what is needed to reach the total, and never more than they state. Inside a `one_of` the
   mark has no effect.
 
 These figures depend on how the degree was written down:
 
 - They follow the categories. A technical-elective requirement tagged `elective` counts
   outside the major.
-- A list of four options counts as either/or and a list of five as elective.
+- A list of four options counts as either/or and a list of five as elective. With the
+  constraint `exclude_used: true`, courses the degree already requires are not options, so a
+  list can be shorter than it looks.
 - A list given only as `*:*` counts as open.
 - A list the document gives as a pattern but defines no course of, such as `CS:5000+` with
   no 5000-level course under `courses`, has no options to count, so its credits count as
@@ -220,7 +225,8 @@ Given several files, `analyze` runs each in its own process, `-j/--jobs` at a ti
 8). A file that crashes or runs out of memory stops only its own process. It is recorded in
 `<metrics-dir>/failures.log` as `path<TAB>status` — running out of memory shows as
 `signal: 9 (SIGKILL)` — and the rest carry on. You see a progress line and a summary, not
-each file's own output.
+each file's own output. The [requirement figures](#what-the-requirements-leave-open) are then
+in each degree's report JSON, and not in `index.csv`.
 
 ```bash
 # Analyze a directory of degrees, 12 at a time
