@@ -1312,7 +1312,14 @@ impl Config {
     pub fn set(&mut self, key: &str, value: &str) -> Result<(), String> {
         let key = Self::normalize_key(key);
         match key {
-            "level" => self.logging.level = value.to_string(),
+            "level" => {
+                if !["error", "warn", "info", "debug"].contains(&value.to_lowercase().as_str()) {
+                    return Err(format!(
+                        "Invalid level '{value}': it is error, warn, info or debug"
+                    ));
+                }
+                self.logging.level = value.to_string();
+            }
             "file" => self.logging.file = value.to_string(),
             "verbose" => {
                 self.logging.verbose = value
@@ -1406,7 +1413,7 @@ impl Config {
     /// let mut config = Config::load_user_file(&path)?;
     /// let defaults = Config::from_defaults();
     ///
-    /// config.set("level", "trace")?;
+    /// config.set("level", "debug")?;
     /// config.unset("level", &defaults)?;  // Resets to the default
     /// config.save_to(&path)?;
     /// ```
@@ -1797,7 +1804,11 @@ mod tests {
         let mut config = Config::default();
         let defaults = Config::from_defaults();
 
-        config.set("level", "trace").unwrap();
+        config.set("level", "Error").unwrap();
+        for wrong in ["trace", "bogus", ""] {
+            let refused = config.set("level", wrong).unwrap_err();
+            assert!(refused.contains("error, warn, info or debug"), "{refused}");
+        }
         config.unset("level", &defaults).unwrap();
 
         assert_eq!(config.logging.level, defaults.logging.level);

@@ -139,6 +139,10 @@ pub struct TrimResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_path: Option<String>,
 
+    /// What the trimmed degree leaves out, or was asked to include and does not define.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+
     /// Structured summary of the trim's protected-subject decision and the
     /// orphans it pruned.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -211,6 +215,13 @@ pub fn execute(
         trimmed_yaml: Some(yaml),
         trimmed_degree: Some(handle),
         output_path: written_path,
+        notes: [
+            program.grades_left_out(trimmed.minimum_grades()),
+            program.undefined_includes(include),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         report: Some(report.into()),
         tool_followups: followups,
     }
@@ -267,6 +278,7 @@ const fn empty_response() -> TrimResponse {
         code: None,
         trimmed_degree: None,
         output_path: None,
+        notes: Vec::new(),
         report: None,
         tool_followups: Vec::new(),
     }

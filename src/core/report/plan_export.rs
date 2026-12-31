@@ -393,13 +393,14 @@ pub fn scored_plan_to_model(
     plan
 }
 
-/// Replace the characters of `s` that a path would read as something else, and spaces, with
-/// `_`, so it can be used as a filename component.
+/// Replace the characters of `s` that a path would read as something else, spaces and control
+/// characters with `_`, so it can be used as a filename component.
 #[must_use]
 pub fn sanitize_filename(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ' ' => '_',
+            c if c.is_control() => '_',
             _ => c,
         })
         .collect()

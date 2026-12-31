@@ -21,7 +21,21 @@ use std::path::{Path, PathBuf};
 ///
 /// Parses command-line arguments, loads configuration, sets up logging,
 /// and dispatches to the appropriate subcommand handler.
+/// End quietly once nobody reads the output any more, as with `| head`. A print to a closed pipe
+/// is a panic otherwise. 141 is what a shell reports for a program that such a pipe stopped.
+fn end_when_nobody_reads() {
+    let report = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |panic| {
+        let what = panic.payload_as_str().unwrap_or_default();
+        if what.starts_with("failed printing to std") && what.contains("Broken pipe") {
+            std::process::exit(141);
+        }
+        report(panic);
+    }));
+}
+
 fn main() {
+    end_when_nobody_reads();
     let args = Cli::parse();
 
     // Load configuration once at startup and apply CLI overrides to it. The sources are

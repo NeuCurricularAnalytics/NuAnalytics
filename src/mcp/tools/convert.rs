@@ -270,7 +270,10 @@ pub fn execute(text: &str, opts: &ConvertOptions<'_>) -> ConvertResponse {
         conversion_warnings: warnings,
         programs: Vec::new(),
         cache_id,
-        note: None,
+        note: program.grades_left_out(match opts.format {
+            OutputFormat::Json => 0,
+            OutputFormat::Yaml => program.minimum_grades(),
+        }),
         tool_followups: followups,
     }
 }

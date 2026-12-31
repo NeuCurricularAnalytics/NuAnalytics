@@ -1396,6 +1396,18 @@ fn trim_one(
     save_degree_auto(&trimmed, out_path)?;
 
     println!("✓ Trimmed degree written to: {}", out_path.display());
+    let kept = if is_json_path(out_path) {
+        0
+    } else {
+        trimmed.minimum_grades()
+    };
+    report_left_out(program.grades_left_out(kept));
+    let included = include.unwrap_or_default();
+    report_left_out(
+        program
+            .undefined_includes(included)
+            .map(|what| super::one_line(&what)),
+    );
     if verbose {
         let scope = if report.protected_subjects_derived {
             "derived"
@@ -1498,6 +1510,9 @@ fn analyze_program(
     use nu_analytics::core::degree::analysis::analyze;
     let verbose = options.verbose;
     let analysis_config = analysis_config(options, config);
+    if let Some(what) = program.undefined_includes(&analysis_config.include_courses) {
+        eprintln!("⚠ {}", super::one_line(&what));
+    }
     let progress_interval = (analysis_config.max_plans / 20).max(100);
     let analysis = analyze(program.clone(), &analysis_config, &mut |event| {
         report_analysis_event(&event, verbose, progress_interval);
@@ -1936,9 +1951,21 @@ fn convert_single(
     )?;
 
     println!("✓ Converted {} -> {}", input.display(), out_path.display());
+    let kept = match out_format {
+        DegreeFormat::Json => 0,
+        DegreeFormat::Yaml => program.minimum_grades(),
+    };
+    report_left_out(program.grades_left_out(kept));
     report_fill_flags(&flagged);
     report_warnings(&warnings, verbose);
     Ok(())
+}
+
+/// Say what a written degree does not have of the one it was made from.
+fn report_left_out(what: Option<String>) {
+    if let Some(what) = what {
+        println!("  ⚠ {what}");
+    }
 }
 
 /// Say which requirements conversion marked as fill-to-total.

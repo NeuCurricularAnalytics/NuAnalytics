@@ -1396,7 +1396,7 @@ fn no_control_character_of_a_degree_reaches_the_terminal() {
     let dir = tempfile::tempdir().expect("a directory");
     let file = dir.path().join("hostile.json");
     let text = r#"{
-      "degree": { "id": "h", "name": "N%", "degree_type": "BS%", "system_type": "s%",
+      "degree": { "id": "h%", "name": "N%", "degree_type": "BS%", "system_type": "s%",
         "institution": "I%", "total_credits": 120, "major_subjects": ["A%"] },
       "requirements": {
         "r%": { "name": "R%", "type": "all", "category": "major", "courses": ["A%1", "A%2", "Z%9"] },
@@ -1413,9 +1413,15 @@ fn no_control_character_of_a_degree_reaches_the_terminal() {
           "prerequisites": "B%3" }
       }
     }"#;
-    std::fs::write(&file, text.replace('%', HOSTILE)).expect("writes");
+    let text = text.replace('%', HOSTILE);
+    std::fs::write(&file, &text).expect("writes");
+    // The message about a file that cannot be read quotes it.
+    let broken = dir.path().join("broken.json");
+    let unknown = text.replace(r#""type": "all""#, &format!(r#""type": "all{HOSTILE}""#));
+    assert_ne!(unknown, text);
+    std::fs::write(&broken, unknown).expect("writes");
     let out = dir.path().join("out");
-    for command in [
+    let commands = [
         &["validate"][..],
         &["audit"],
         &["print-graph"],
@@ -1428,13 +1434,14 @@ fn no_control_character_of_a_degree_reaches_the_terminal() {
             "--no-metrics",
             "--report-dir",
         ],
-    ] {
+    ];
+    for (command, file) in commands.iter().flat_map(|c| [(*c, &file), (*c, &broken)]) {
         let mut run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"));
         run.args(["-v", "degree"]).args(command);
         if command.len() > 1 {
             run.arg(&out);
         }
-        let output = run.arg(&file).output().expect("runs");
+        let output = run.arg(file).output().expect("runs");
         let said = [output.stdout, output.stderr].concat();
         let said = String::from_utf8_lossy(&said);
         let found = said
@@ -1447,4 +1454,67 @@ fn no_control_character_of_a_degree_reaches_the_terminal() {
         );
         let _ = std::fs::remove_dir_all(&out).or_else(|_| std::fs::remove_file(&out));
     }
+}
+
+/// A copy that has less than its original says so, and so does a course that is not there.
+#[test]
+fn what_a_copy_leaves_out_and_an_unknown_include_are_said() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("grades.yaml");
+    let text = "degree: {id: g, institution: E, program: G, total_credits: 6}\n\
+                requirements:\n  core: {name: C, type: all, category: major, courses: [CS1, CS2]}\n\
+                courses:\n  CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+                CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+    std::fs::write(&file, text).expect("writes");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+            .current_dir(dir.path())
+            .arg("degree")
+            .args(args)
+            .output()
+            .expect("runs");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let grades = "1 minimum grade in prerequisites";
+    let unknown = "included, but not defined in the document: NOPE1.";
+    assert!(run(&["convert", "grades.yaml"]).contains(grades));
+    let as_yaml = run(&[
+        "convert",
+        "grades.yaml",
+        "--format",
+        "yaml",
+        "-o",
+        "copy.yaml",
+    ]);
+    assert!(!as_yaml.contains("minimum grade"), "{as_yaml}");
+    let copy = std::fs::read_to_string(dir.path().join("copy.yaml")).expect("the copy");
+    assert!(copy.contains("CS1[C]"), "{copy}");
+    let trimmed = run(&["trim", "grades.yaml", "--include", "NOPE1"]);
+    assert!(
+        trimmed.contains(grades) && trimmed.contains(unknown),
+        "{trimmed}"
+    );
+    let analyze = ["analyze", "grades.yaml", "--no-report", "--no-metrics"];
+    assert!(run(&[&analyze[..], &["--include", "CS1,NOPE1"]].concat()).contains(unknown));
+    assert!(!run(&analyze).contains("not defined"));
+}
+
+/// `| head` closes the pipe while there is more to print.
+#[test]
+#[cfg(unix)]
+fn output_that_nobody_reads_ends_the_command_quietly() {
+    use std::process::Stdio;
+
+    let mut run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "schema"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("starts");
+    drop(run.stdout.take());
+    let out = run.wait_with_output().expect("ends");
+    assert_eq!(out.status.code(), Some(141), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains("panicked"), "{said}");
 }

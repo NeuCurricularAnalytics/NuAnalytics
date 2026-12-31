@@ -154,6 +154,9 @@ fn the_titles_of_a_small_program_state_no_result() {
     assert!(html.contains("The field had 1 graduate, so one more or less"));
     assert!(html.contains("This field (1 graduate)</li>"));
     assert!(html.contains("<title>1 graduate, 0.1 expected") && !html.contains("1 graduates"));
+    // Nor does the text under one.
+    assert!(html.contains("The numbers of 2025 are too small to compare the two."));
+    assert!(!html.contains("graduated in it") && !html.contains("times as often"));
     // Nine are few, and ten are not.
     for (men, few) in [(8, true), (9, false)] {
         let of = self::graduates(vec![year(2025, 1, men, 0)]);

@@ -51,7 +51,7 @@ pub fn chart(graduates: &Graduates) -> Chart {
         "Of all women who earned one of the school's {} in a year, the part that earned it in this \
          field, and the same for men. {}",
         award(graduates.award_level),
-        compared(year)
+        compared(graduates, year)
     )];
     chart.notes.extend(graduates.about_breaks());
     chart.legend = vec![
@@ -104,14 +104,22 @@ fn has_none_of(year: &GraduateYear, name: &str) -> bool {
     group.is_some_and(|group| group.school_count == Some(0))
 }
 
-/// The rate of men over that of women in one year, in a sentence.
-fn compared(year: &GraduateYear) -> String {
+/// The rate of men over that of women in one year, in a sentence. Where so few are expected that
+/// it says little, that is what is said, as the title then states nothing either.
+fn compared(graduates: &Graduates, year: &GraduateYear) -> String {
     let when = year.year;
     if has_none_of(year, WOMEN) {
         return format!("In {when} no woman graduated from the school.");
     }
     if has_none_of(year, MEN) {
         return format!("In {when} no man graduated from the school.");
+    }
+    let says_little = |name: &str| {
+        let group = year.group(name);
+        group.is_some_and(|group| graduates.is_small(year, group))
+    };
+    if says_little(WOMEN) || says_little(MEN) {
+        return format!("The numbers of {when} are too small to compare the two.");
     }
     match year.uptake_men_over_women() {
         None => format!("In {when} no woman graduated in it."),

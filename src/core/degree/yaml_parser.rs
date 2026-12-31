@@ -54,12 +54,16 @@ impl DegreeParseError {
 }
 
 impl std::fmt::Display for DegreeParseError {
+    /// A message can quote the document, whose text could steer a terminal, so without the
+    /// control characters.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::IoError(msg) => write!(f, "IO Error: {msg}"),
-            Self::YamlError { message, .. } => write!(f, "YAML Parse Error: {message}"),
-            Self::JsonError(msg) => write!(f, "JSON Parse Error: {msg}"),
-        }
+        let (kind, message) = match self {
+            Self::IoError(message) => ("IO", message),
+            Self::YamlError { message, .. } => ("YAML Parse", message),
+            Self::JsonError(message) => ("JSON Parse", message),
+        };
+        let message = message.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}");
+        write!(f, "{kind} Error: {message}")
     }
 }
 

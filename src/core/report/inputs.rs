@@ -13,8 +13,8 @@ use crate::core::models::School;
 
 /// The courses that stand in for each other, by course.
 ///
-/// A group is kept once however many courses it has: a copy for each of them is the square of
-/// its size, and took 1.3 GB for one entry of 4,000 names.
+/// A group is kept once, however many courses it has and however often it is named: a copy for
+/// each of them is the square of its size, and took 1.3 GB for one entry of 4,000 names.
 #[derive(Debug, Clone, Default)]
 pub struct Equivalences {
     groups: Vec<HashSet<String>>,
@@ -33,7 +33,13 @@ impl Equivalences {
 
 impl FromIterator<HashSet<String>> for Equivalences {
     fn from_iter<I: IntoIterator<Item = HashSet<String>>>(groups: I) -> Self {
-        let groups: Vec<_> = groups.into_iter().collect();
+        let mut known = HashSet::new();
+        let mut is_new = |group: &HashSet<String>| {
+            let mut courses: Vec<String> = group.iter().cloned().collect();
+            courses.sort_unstable();
+            known.insert(courses)
+        };
+        let groups: Vec<_> = groups.into_iter().filter(|group| is_new(group)).collect();
         let mut of: HashMap<String, Vec<usize>> = HashMap::new();
         for (index, group) in groups.iter().enumerate() {
             for course in group {
@@ -295,6 +301,10 @@ track:
         let group: HashSet<String> = (0..20_000).map(|n| format!("C{n}")).collect();
         let eq: Equivalences = std::iter::once(group).collect();
         assert_eq!((eq.groups.len(), eq.of("C7").count()), (1, 20_000));
+        // And once however often it is named.
+        let named = [set(&["A1", "B1"]), set(&["B1", "A1"]), set(&["B1", "C1"])];
+        let eq: Equivalences = named.into_iter().collect();
+        assert_eq!((eq.groups.len(), eq.of("A1").count()), (2, 2));
     }
 
     /// Two entries sharing `prefix + number` and a key that is not `prefix + number`
