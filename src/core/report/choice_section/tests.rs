@@ -1,7 +1,9 @@
 //! The charts on degrees small enough to work out by hand, read back from the page.
 
 use super::charts_of;
-use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
+use crate::core::degree::document_metrics::{
+    ChoiceMethod, DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS,
+};
 use crate::core::degree::parse_degree_auto;
 use crate::core::models::DegreeProgram;
 use crate::core::report::charts::{Body, Chart};
@@ -374,6 +376,206 @@ mod free_electives {
             "Free electives take 1 credit, 100.0% of the degree"
         );
         assert!(!one[3].render().contains("to graduate"));
+    }
+}
+
+mod effective {
+    use super::*;
+
+    /// The degree of issue 26: one course from each of A, B and C, where B1 needs A1, B2 needs
+    /// A2 and C1 needs A3.
+    fn three_picks(more: &str) -> (DegreeProgram, DocumentMetrics) {
+        let pick = |id: &str, count: usize| {
+            let names: Vec<_> = (1..=count).map(|n| format!("{id}{n}")).collect();
+            format!("  {id}: {{ type: select, category: major, name: Pick {id}, count: 1, from: {{ courses: [{}] }} }}\n", names.join(", "))
+        };
+        let course = |id: &str, n: usize, needs: &str| {
+            format!("  {id}{n}: {{ name: C, prefix: {id}, number: '{n}', credit_hours: 3, prerequisites_raw: '{needs}' }}\n")
+        };
+        let mut courses = String::new();
+        for (id, count) in [("A", 3), ("B", 4), ("C", 5)] {
+            for n in 1..=count {
+                let needs = match (id, n) {
+                    ("B", 1) => "A1",
+                    ("B", 2) => "A2",
+                    ("C", 1) => "A3",
+                    _ => "",
+                };
+                courses += &course(id, n, needs);
+            }
+        }
+        let text = format!(
+            "degree: {{ name: T, degree_type: BS, system_type: semester, total_credits: 9 }}\nrequirements:\n{}{}{}{more}\ncourses:\n{courses}  R1: {{ name: C, prefix: R, number: '1', credit_hours: 3, prerequisites_raw: 'Z1' }}\n  R2: {{ name: C, prefix: R, number: '2', credit_hours: 3, prerequisites_raw: 'R3' }}\n  R3: {{ name: C, prefix: R, number: '3', credit_hours: 3, prerequisites_raw: 'Z2' }}\n",
+            pick("A", 3), pick("B", 4), pick("C", 5)
+        );
+        let (program, _) = parse_degree_auto(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+        let metrics = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+        (program, metrics)
+    }
+
+    fn chart((program, metrics): &(DegreeProgram, DocumentMetrics)) -> Chart {
+        super::super::effective::chart(program, metrics).expect("a chart")
+    }
+
+    #[test]
+    fn each_requirement_has_its_options_by_whether_they_work() {
+        let degree = three_picks("");
+        let chart = chart(&degree);
+        assert_eq!(chart.title, "34 of 60 ways need no extra course (56.7%)");
+        let page = chart.render();
+        // The longest first, on one scale: 5 options are 420 wide.
+        assert_eq!(
+            bars(&page),
+            [
+                ("Always: 4 options".to_string(), 334.0),
+                ("Sometimes: 1 option".to_string(), 82.0),
+                ("Always: 2 options".to_string(), 166.0),
+                ("Sometimes: 2 options".to_string(), 166.0),
+                ("Always: 3 options".to_string(), 250.0),
+            ]
+        );
+        assert!(page.contains("Always: 9</li>") && page.contains("Never: 0</li>"));
+        assert!(page.contains("<summary>The options that do not always work (3)</summary>"));
+        assert_eq!(
+            rows(&chart),
+            [
+                "Pick C | C1 | sometimes | A3",
+                "Pick B | B1 | sometimes | A1",
+                "Pick B | B2 | sometimes | A2"
+            ]
+        );
+        let card = super::super::effective::card(&degree.1);
+        assert!(card.contains(">34 ways<") && card.contains(">5.1 bits<"));
+        assert!(card.contains(">56.7% of the ways on paper<") && !card.contains("extra"));
+    }
+
+    #[test]
+    fn what_every_student_lacks_is_named() {
+        let degree = three_picks(
+            "  core: { type: all, category: major, courses: [R1] }\n  odd: { type: select, category: major, name: Odd, count: 1, from: { courses: [R2, R3] } }",
+        );
+        let chart = chart(&degree);
+        // Z1 for R1, and Z2 for whichever of the pick.
+        assert!(
+            chart
+                .title
+                .starts_with("Every way needs 2 extra courses, and "),
+            "{}",
+            chart.title
+        );
+        let page = chart.render();
+        assert!(page.contains(
+            "Every student is short of a course: R1 needs Z1, which no requirement offers."
+        ));
+        assert!(page.contains("Cannot be filled without an extra course: Odd."));
+        let rows = rows(&chart);
+        assert!(
+            rows.contains(&"Odd | R3 | sometimes | Z2, outside the degree".to_string()),
+            "{rows:?}"
+        );
+        assert!(super::super::effective::card(&degree.1).contains(">with 2 extra courses<"));
+    }
+
+    #[test]
+    fn a_count_can_be_an_estimate_or_unknown() {
+        let mut degree = three_picks("");
+        degree.1.effective_choice_method = Some(ChoiceMethod::Sampled);
+        degree.1.effective_choice_error_bits = Some(0.5);
+        let estimated = chart(&degree);
+        assert_eq!(
+            estimated.title,
+            "About 34 of 60 ways need no extra course (56.7%)"
+        );
+        // 34 over and times the square root of 2.
+        assert!(estimated
+            .render()
+            .contains("most likely between 24 and 48."));
+
+        degree.1.effective_choice_bits = None;
+        degree.1.usable_choice_share = None;
+        degree.1.effective_choice_error_bits = None;
+        degree.1.effective_choice_cut = true;
+        let unknown = chart(&degree);
+        assert_eq!(
+            unknown.title,
+            "How many ways need no extra course could not be worked out"
+        );
+        let page = unknown.render();
+        assert_eq!(bars(&page).len(), 5, "the options are there all the same");
+        assert!(page.contains("Some of what follows is left out"));
+        assert!(super::super::effective::card(&degree.1).contains("too much to work out"));
+    }
+
+    #[test]
+    fn a_major_that_leaves_nothing_to_choose_is_a_sentence_or_nothing() {
+        let core = |courses: &str| {
+            let text = format!("degree: {{ name: T, degree_type: BS, system_type: semester }}\nrequirements:\n  core: {{ type: all, category: major, courses: [{courses}] }}\ncourses:\n  R1: {{ name: C, prefix: R, number: '1', credit_hours: 3, prerequisites_raw: 'Z1' }}\n  R2: {{ name: C, prefix: R, number: '2', credit_hours: 3 }}\n");
+            let (program, _) = parse_degree_auto(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+            let metrics = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+            (program, metrics)
+        };
+        let lacking = chart(&core("R1"));
+        assert_eq!(lacking.title, "Every student needs 1 extra course");
+        let page = lacking.render();
+        assert!(
+            page.contains("R1 needs Z1, which no requirement offers.") && !page.contains("<svg")
+        );
+        let (program, metrics) = core("R2");
+        assert!(super::super::effective::chart(&program, &metrics).is_none());
+    }
+
+    #[test]
+    fn each_reason_is_said_in_words() {
+        use crate::core::degree::document_metrics::{Because, LimitedOption, Works};
+        let said = |because, needs: Option<&str>, outside: &[&str]| {
+            super::super::effective::why(&LimitedOption {
+                option: "X".to_string(),
+                works: Works::No,
+                because,
+                needs: needs.map(str::to_string),
+                outside: outside.iter().map(ToString::to_string).collect(),
+            })
+        };
+        assert_eq!(
+            said(Because::OtherChoice, Some("A | (B & C)"), &[]),
+            "A or (B and C)"
+        );
+        assert_eq!(
+            said(Because::OutsideDegree, Some("Z"), &["Z"]),
+            "Z, outside the degree"
+        );
+        assert_eq!(
+            said(Because::OutsideDegree, Some("B"), &["Y", "Z"]),
+            "B, which takes one or more of Y, Z, outside the degree"
+        );
+        assert_eq!(
+            said(Because::OutsideDegree, Some("Z & (A | B)"), &["Z"]),
+            "Z and (A or B). Z is outside the degree"
+        );
+        assert_eq!(
+            said(Because::OutsideDegree, Some("B"), &["Z"]),
+            "B, which takes Z, outside the degree"
+        );
+        assert_eq!(
+            said(Because::OutsideDegree, None, &["Z"]),
+            "Z, outside the degree"
+        );
+        assert_eq!(
+            said(Because::NotTogether, Some("B"), &[]),
+            "B, which cannot be taken together with it"
+        );
+        assert_eq!(
+            said(Because::NotTogether, None, &[]),
+            "Its requirement has no room for it beside the other picks"
+        );
+        assert_eq!(
+            said(Because::LeavesOutNeeded, Some("B"), &[]),
+            "B. With it another course lacks what that needs"
+        );
+        assert_eq!(
+            said(Because::LeavesOutNeeded, None, &[]),
+            "With it another course lacks what that needs"
+        );
     }
 }
 

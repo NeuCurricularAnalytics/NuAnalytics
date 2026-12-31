@@ -526,6 +526,7 @@ The title of a chart states its result. Point at a part of it for the exact figu
 | Credits by requirement | Every requirement with its credits, by [kind](#what-the-requirements-leave-open): fixed, either/or, pool and open. It shows where the shares above come from. Free electives have the size the degree needs, with a remark where the document states more. With more than 25 requirements the table is closed at first |
 | Free electives | The credits of every other requirement, then the free electives, up to the credits to graduate, a dashed line. Where the document states more free electives than the degree needs, a second bar shows that. Requirements that pass the line on their own leave no room |
 | Choice in the major | [The number of ways](#how-many-ways-to-fill-the-major) to fill each requirement of the major that leaves a choice, the widest first. The bars are bits, which add up to the total. It is also a card under Degree Statistics |
+| Usable choice | [How many of those ways need no extra course](#how-many-of-them-need-no-extra-course), and for each requirement how many of its options always work, sometimes work and never do. Open the list below it for each option that does not always work and what it needs, which helps in advising and in a review of the catalog. The number is a card under Degree Statistics as well |
 
 ## Validate (`validate`)
 
