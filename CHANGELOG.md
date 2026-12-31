@@ -42,6 +42,15 @@ project uses semantic versioning.
   logarithm. `nominal_choice_by_requirement` says where the choice comes from,
   `major_open_credits` what cannot be counted, and `short_pools` which requirements list fewer
   courses than they ask for.
+- **Effective choice**: how many of those ways have every prerequisite in them, so that no
+  course has to be added, as `effective_choice_ways`, `effective_choice_bits` and
+  `usable_choice_share`. Where every way needs an extra course, it counts the ways that need
+  the fewest, and `courses_to_add` says how many. The count is exact for nearly every degree and
+  estimated for the largest. `usable_options` says for each option of a requirement whether it
+  works with every, some or no other choice, what it needs and why it does not always work.
+  `needs_set_aside` and `incomplete_requirements` name the required courses and requirements
+  that need a course no choice gives them. The lists by requirement are in `analyze_degree` and
+  the report JSON, and not in `compare_degrees`.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

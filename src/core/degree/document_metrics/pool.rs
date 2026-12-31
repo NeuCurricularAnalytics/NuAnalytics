@@ -38,6 +38,15 @@ pub(super) struct Groups {
     pub per_group: usize,
 }
 
+impl Groups {
+    /// Whether `picks` options can be taken with enough from enough groups.
+    pub(super) fn can_be_filled(&self, picks: usize) -> bool {
+        let sizes = || self.options.iter().map(Vec::len);
+        let large = sizes().filter(|&size| size >= self.per_group).count();
+        large >= self.required && picks <= sizes().sum::<usize>() + self.others.len()
+    }
+}
+
 /// Reads requirements against one degree's courses.
 pub(super) struct PoolReader<'a> {
     courses: &'a HashMap<String, Course>,
@@ -79,6 +88,11 @@ impl<'a> PoolReader<'a> {
             stated,
             unknown_credits: if counts_courses { 1.0 } else { USUAL_CREDITS },
         }
+    }
+
+    /// The courses every student takes: those the degree's `all` requirements name.
+    pub(super) const fn required(&self) -> &HashSet<String> {
+        &self.required
     }
 
     /// Credits of `count` courses the document does not name.
@@ -136,10 +150,14 @@ impl<'a> PoolReader<'a> {
         }
     }
 
-    /// The groups of a `select` whose `pool` has some.
+    /// The groups of a `select` whose `pool` has some. One cut to fewer options than its groups
+    /// ask for, as there are no more credits to fill, is a pool without groups.
     pub(super) fn groups(&self, req: &Requirement, pool: &Pool) -> Option<Groups> {
         let from = req.from.as_ref()?;
         let (required, per_group) = groups_asked(from)?;
+        if pool.picks < required.saturating_mul(per_group) {
+            return None;
+        }
         let options = from.groups.iter().flatten().map(|group| {
             let mut seen = HashSet::new();
             let options = self
@@ -159,16 +177,30 @@ impl<'a> PoolReader<'a> {
         })
     }
 
-    /// `options` without the courses the degree requires, where `req` says `exclude_used`.
+    /// `options` without the courses the degree requires, where `req` says `exclude_used`: of
+    /// a `{A, B}` those that are left, which can be an option already, and a `[A, B]` unless
+    /// all of it is required.
     fn without_used(
         &self,
         req: &Requirement,
         options: impl Iterator<Item = CourseReference>,
     ) -> Vec<CourseReference> {
         let constraints = req.constraints.as_ref();
-        let exclude_used = constraints.and_then(|c| c.exclude_used).unwrap_or(false);
+        if !constraints.and_then(|c| c.exclude_used).unwrap_or(false) {
+            return options.collect();
+        }
+        let is_left = |key: &str| !self.required.contains(key);
+        let mut seen = HashSet::new();
         options
-            .filter(|option| !(exclude_used && self.is_required(option)))
+            .filter_map(|option| {
+                if option.is_equivalent() {
+                    plain(option, is_left)
+                } else {
+                    let is_any_left = option.courses().into_iter().any(is_left);
+                    is_any_left.then_some(option)
+                }
+            })
+            .filter(|option| seen.insert(option.clone()))
             .collect()
     }
 
@@ -222,14 +254,6 @@ impl<'a> PoolReader<'a> {
             .chain(matched)
             .filter(|option| seen.insert(option.clone()))
             .collect()
-    }
-
-    /// Whether every course of an option is one the degree already requires.
-    fn is_required(&self, option: &CourseReference) -> bool {
-        option
-            .courses()
-            .iter()
-            .all(|key| self.required.contains(*key))
     }
 
     /// How many options a `select` takes: its count, else what its credits come to, a plan

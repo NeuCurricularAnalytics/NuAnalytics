@@ -121,7 +121,7 @@ fn bits_of_groups(groups: &Groups, picks: usize) -> f64 {
         grouped.chain([(groups.others.len(), false)])
     };
     let available: usize = sizes().map(|(size, _)| size).sum();
-    if groups.required > groups.options.len() || picks > available {
+    if !groups.can_be_filled(picks) {
         return f64::NEG_INFINITY;
     }
     // Every group, for each number of groups done with, for each number of picks: from each
@@ -156,7 +156,7 @@ fn bits_of_groups(groups: &Groups, picks: usize) -> f64 {
 }
 
 /// The ways to take `picks` of `options`.
-fn bits_of_picks(options: usize, picks: usize) -> f64 {
+pub(super) fn bits_of_picks(options: usize, picks: usize) -> f64 {
     let Some(left) = options.checked_sub(picks) else {
         return f64::NEG_INFINITY;
     };

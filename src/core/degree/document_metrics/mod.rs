@@ -32,7 +32,16 @@
 
 mod choice;
 mod credits;
+mod effective;
+mod effects;
+mod filling;
+mod lists;
+mod needs;
 mod pool;
+mod reach;
+mod requisites;
+mod usable;
+mod wording;
 
 use serde::Serialize;
 
@@ -41,7 +50,10 @@ use crate::core::models::DegreeProgram;
 use choice::Ways;
 pub use choice::{ways_in_words, RequirementChoice};
 use credits::{Credits, Part};
+pub use effective::ChoiceMethod;
+use effective::EffectiveChoice;
 use pool::{is_open, PoolReader};
+pub use usable::{Because, LimitedOption, SetAside, UsableOptions, Works};
 
 /// How many options a pool needs for its credits to count as elective. A choice from fewer
 /// is an either/or, which rarely lets a student shape the degree.
@@ -99,9 +111,6 @@ pub struct DocumentMetrics {
     pub nominal_choice_ways: Option<f64>,
     /// The base-2 logarithm of that, which compares better: each bit doubles the ways.
     pub nominal_choice_bits: Option<f64>,
-    /// The requirements of the major that leave a choice, the widest first. Their bits add up
-    /// to `nominal_choice_bits`.
-    pub nominal_choice_by_requirement: Vec<RequirementChoice>,
     /// Credits of the major any course can fill. Their choice cannot be counted, so it is not
     /// in `nominal_choice_ways`.
     pub major_open_credits: f64,
@@ -109,6 +118,47 @@ pub struct DocumentMetrics {
     /// pool counts as one way. The document leaves options out, or one course is to be taken
     /// more than once.
     pub short_pools: Vec<String>,
+    /// The number of ways to fill the major in which every course has its requisites, so that
+    /// no course has to be added. Where there is none, the ways that need the fewest courses
+    /// more. `None` when it could not be found.
+    pub effective_choice_ways: Option<f64>,
+    /// The base-2 logarithm of that.
+    pub effective_choice_bits: Option<f64>,
+    /// Whether they were counted or estimated.
+    pub effective_choice_method: Option<ChoiceMethod>,
+    /// The 95% margin of an estimate, in bits. `None` for an exact count.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub effective_choice_error_bits: Option<f64>,
+    /// The part of the ways that can be used: `effective_choice_ways` over
+    /// `nominal_choice_ways`, at most 1.
+    pub usable_choice_share: Option<f64>,
+    /// The fewest courses a student has to add to the degree's, whatever they choose, for every
+    /// course to have its requisites. The ways counted are those that need no more. `None`
+    /// when it could not be found.
+    pub courses_to_add: Option<usize>,
+    /// The needs of courses every student takes that those are for.
+    pub needs_set_aside: Vec<SetAside>,
+    /// Ids of the major's requirements that those are for: no way to fill one of them does
+    /// without a course more.
+    pub incomplete_requirements: Vec<String>,
+    /// Whether something is missing from `needs_set_aside`, `incomplete_requirements` or
+    /// `usable_options`, as it would take too much work or text.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effective_choice_cut: bool,
+    /// The choice of each requirement, for a look at one degree. `None` in
+    /// [`Self::figures_of`].
+    #[serde(flatten)]
+    pub by_requirement: Option<ChoiceByRequirement>,
+}
+
+/// Where the choice of a major is, requirement by requirement.
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct ChoiceByRequirement {
+    /// The requirements of the major that leave a choice, the widest first. Their bits add up
+    /// to `nominal_choice_bits`.
+    pub nominal_choice_by_requirement: Vec<RequirementChoice>,
+    /// For each of them, which options can be used.
+    pub usable_options: Vec<UsableOptions>,
 }
 
 /// A degree's credits in five parts, each a share of the same total as
@@ -147,6 +197,17 @@ impl DocumentMetrics {
     /// is not elective; [`DEFAULT_ELECTIVE_MIN_OPTIONS`] is the usual value.
     #[must_use]
     pub fn of(program: &DegreeProgram, elective_min_options: usize) -> Self {
+        Self::read(program, elective_min_options, true)
+    }
+
+    /// [`Self::of`] without what is said of each requirement, which is long, to compare
+    /// degrees by.
+    #[must_use]
+    pub fn figures_of(program: &DegreeProgram, elective_min_options: usize) -> Self {
+        Self::read(program, elective_min_options, false)
+    }
+
+    fn read(program: &DegreeProgram, elective_min_options: usize, by_requirement: bool) -> Self {
         let stated_credits = program.degree.total_credits;
         let reader = PoolReader::new(&program.courses, &program.requirements);
         let parts = credits::laid_out(
@@ -178,6 +239,15 @@ impl DocumentMetrics {
             .collect();
         let bits = choices.iter().fold(0.0, |sum, (_, ways)| sum + ways.bits);
         let bits = Some(bits).filter(|bits| !choices.is_empty() && bits.is_finite());
+        // Where the ways are too many to count, so are those that can be used.
+        let unknown = || EffectiveChoice {
+            is_cut: !choices.is_empty(),
+            ..EffectiveChoice::default()
+        };
+        let effective = bits.map_or_else(unknown, |bits| {
+            effective::of(program, &reader, &of_major, &others, bits, by_requirement)
+        });
+        let effective_bits = effective.bits.map(|(bits, _)| bits);
         Self {
             elective_share: share(whole.elective(), degree),
             major_elective_share: share(major.elective(), major.total()),
@@ -200,13 +270,27 @@ impl DocumentMetrics {
             elective_min_options,
             nominal_choice_ways: bits.and_then(choice::count_of),
             nominal_choice_bits: bits,
-            nominal_choice_by_requirement: choice::by_requirement(&choices),
             major_open_credits: shown_major.open,
             short_pools: choices
                 .iter()
                 .filter(|(_, ways)| ways.is_short)
                 .map(|(part, _)| part.id.to_string())
                 .collect(),
+            effective_choice_ways: effective_bits.and_then(choice::count_of),
+            effective_choice_bits: effective_bits,
+            effective_choice_method: effective.bits.map(|(_, method)| method),
+            effective_choice_error_bits: effective.error_bits,
+            usable_choice_share: effective_bits
+                .zip(bits)
+                .map(|(effective, nominal)| (effective - nominal).exp2().min(1.0)),
+            courses_to_add: effective.courses_to_add,
+            needs_set_aside: effective.set_aside,
+            incomplete_requirements: effective.incomplete,
+            effective_choice_cut: effective.is_cut,
+            by_requirement: by_requirement.then(|| ChoiceByRequirement {
+                nominal_choice_by_requirement: choice::by_requirement(&choices),
+                usable_options: effective.options,
+            }),
         }
     }
 
@@ -247,3 +331,6 @@ fn share(part: f64, whole: f64) -> Option<f64> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod effective_tests;

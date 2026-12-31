@@ -130,9 +130,10 @@ default), the degree as written, or `trimmed`, the degree
   requirements each time, so a stored program has them whatever version analyzed it.
   [What the requirements leave open](degree.md#what-the-requirements-leave-open) explains
   each. `elective_min_options` changes where a small choice ends and an elective begins.
-  `analyze_degree` reads the degree it reports on, so with `variant="trimmed"` they describe
-  the trimmed degree, which has fewer options. `compare_degrees` always reads the program's
-  full degree.
+  What is said of each requirement (`nominal_choice_by_requirement`, `usable_options`) is only
+  in `analyze_degree`. That tool reads the degree it reports on, so with `variant="trimmed"`
+  they describe the trimmed degree, which has fewer options. `compare_degrees` always reads
+  the program's full degree.
 - **`fresh=true`** analyzes a stored program again instead. For `compare_degrees` it is
   `metrics="fresh"`. The settings that shape a run (`max_plans`, `include_courses`,
   `random_seed`, `analysis_timeout_seconds` and `target_course`) are refused for a stored
