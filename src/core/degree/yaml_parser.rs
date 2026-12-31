@@ -6,6 +6,7 @@
 use crate::core::models::degree::Requirement;
 use crate::core::models::DegreeProgram;
 use crate::core::prerequisite_parser::with_bundles_written_out;
+use crate::core::untrusted::is_steering;
 use std::path::Path;
 
 use super::prerequisite_depth::check_prerequisite_depth;
@@ -62,7 +63,7 @@ impl std::fmt::Display for DegreeParseError {
             Self::YamlError { message, .. } => ("YAML Parse", message),
             Self::JsonError(message) => ("JSON Parse", message),
         };
-        let message = message.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}");
+        let message = message.replace(|c: char| is_steering(c) && c != '\n', "\u{fffd}");
         write!(f, "{kind} Error: {message}")
     }
 }
@@ -106,6 +107,7 @@ impl std::error::Error for DegreeParseError {}
 /// assert_eq!(program.degree.id.unwrap(), "test-degree");
 /// ```
 pub fn parse_degree_yaml(yaml_content: &str) -> Result<DegreeProgram, DegreeParseError> {
+    check_aliases(yaml_content).map_err(DegreeParseError::yaml_message)?;
     let program = serde_yaml::from_str::<DegreeProgram>(yaml_content).map_err(|e| {
         let location = e.location();
         DegreeParseError::YamlError {
@@ -118,6 +120,39 @@ pub fn parse_degree_yaml(yaml_content: &str) -> Result<DegreeProgram, DegreePars
     })?;
 
     ready_to_use(program).map_err(DegreeParseError::yaml_message)
+}
+
+/// The most text that the aliases of a YAML file may stand for.
+const MAX_ALIASED_TEXT: usize = 50_000_000;
+
+/// Refuse a YAML file whose aliases (`*name`, which repeats what `&name` marks) could stand for
+/// more than [`MAX_ALIASED_TEXT`]. Each is written out when the file is read: one list of 15,000
+/// courses repeated 2,000 times took 1.7 GB for 97 KB.
+///
+/// It counts what looks like an alias, also in a comment, and takes each to repeat the whole file.
+/// A file of 100 KB can have 500, and a degree has hardly any.
+fn check_aliases(yaml: &str) -> Result<(), String> {
+    if !yaml.contains('&') {
+        return Ok(());
+    }
+    let mut before = ' ';
+    let mut aliases = 0_usize;
+    let mut letters = yaml.chars().peekable();
+    while let Some(letter) = letters.next() {
+        let starts = before.is_whitespace() || "[{,:-".contains(before);
+        let is_named = letters
+            .peek()
+            .is_some_and(|next| next.is_alphanumeric() || *next == '_');
+        aliases += usize::from(letter == '*' && starts && is_named);
+        before = letter;
+    }
+    if aliases.saturating_mul(yaml.len()) > MAX_ALIASED_TEXT {
+        return Err(format!(
+            "the file has {aliases} YAML aliases (`*name`), too many for its size. Write out what \
+             they repeat"
+        ));
+    }
+    Ok(())
 }
 
 /// What a degree still needs once it is read, whatever its format was.
@@ -156,9 +191,10 @@ fn check_course_credits(program: &DegreeProgram) -> Result<(), String> {
 /// The most credits a degree may state, its total and all its requirements added up.
 ///
 /// Every three credits that no course is named for are a placeholder course in every plan, so
-/// a short file that states four billion of them fills the machine's memory. A real degree
-/// states some hundreds, or some thousands where one course counts as 100.
-const MAX_STATED_CREDITS: u64 = 50_000;
+/// a short file that states four billion of them fills the machine's memory, and one that states
+/// 50,000 takes a second for each plan. A real degree states some hundreds, or up to 7,000 where
+/// one course counts as 100.
+const MAX_STATED_CREDITS: u64 = 20_000;
 
 fn check_stated_credits(program: &DegreeProgram) -> Result<(), String> {
     fn of(req: &Requirement) -> u64 {
@@ -280,6 +316,31 @@ mod tests {
     use std::fs;
     use tempfile::TempDir;
 
+    /// A list of 2,000 courses that 1,000 requirements repeat is two million names from 20 KB.
+    #[test]
+    fn a_file_whose_aliases_stand_for_too_much_is_refused() {
+        let courses = vec!["A1"; 2_000].join(", ");
+        let file = |repeats: usize, note: &str| {
+            let repeated = (0..repeats).map(|n| format!("  r{n}: {{type: all, courses: *all}}\n"));
+            format!(
+                "degree: {{id: t, name: T, degree_type: BS, system_type: semester}}\n\
+                 requirements:\n  first: {{type: all, courses: &all [{courses}]}}\n{}\
+                 courses:\n  A1: {{title: {note}, prefix: A, number: \"1\", credits: 3}}\n",
+                repeated.collect::<String>()
+            )
+        };
+        let read = parse_degree_yaml(&file(5, "C")).expect("a few are fine");
+        assert_eq!(read.requirements.len(), 6);
+        let refused = parse_degree_yaml(&file(2_500, "C")).expect_err("too many");
+        assert!(
+            refused.to_string().contains("2500 YAML aliases"),
+            "{refused}"
+        );
+        // A star that names nothing is none.
+        let stars = "\"* a ** b x*y 3*4 *:*\"";
+        assert!(check_aliases(&format!("&x {}", format!("{stars}, ").repeat(5_000))).is_ok());
+    }
+
     #[test]
     fn a_course_with_only_a_credit_range_counts_its_least() {
         let program = parse_degree_yaml(
@@ -360,8 +421,8 @@ mod tests {
 
     #[test]
     fn what_can_be_read_can_be_saved_and_read_again() {
-        // Five choices of two are 32 options, each with the 1,700 credits: 1,820 as written,
-        // 54,520 as saved.
+        // Five choices of two are 32 options, each with the 700 credits: 820 as written,
+        // 22,520 as saved.
         let choices: Vec<String> = (1..=5)
             .map(|i| format!("'{{[A{i}, B{i}], C{i}}}'"))
             .collect();
@@ -374,10 +435,10 @@ mod tests {
                 choices.join(", ")
             ))
         };
-        let refused = degree(1_700).expect_err("too many").to_string();
-        assert!(refused.contains("states 54520 credits"), "{refused}");
-        let saved = serialize_degree_yaml(&degree(1_500).expect("reads")).expect("saves");
-        assert!(saved.matches("credits: 1500").count() == 32, "{saved}");
+        let refused = degree(700).expect_err("too many").to_string();
+        assert!(refused.contains("states 22520 credits"), "{refused}");
+        let saved = serialize_degree_yaml(&degree(600).expect("reads")).expect("saves");
+        assert!(saved.matches("credits: 600").count() == 32, "{saved}");
         parse_degree_yaml(&saved).expect("reads again");
     }
 
@@ -393,7 +454,7 @@ mod tests {
     fn a_degree_that_states_impossible_credits_is_refused() {
         let nested = |credits: u32| {
             format!(
-                "type: one_of, options: [{{ id: a, name: A, requirements: [{{ type: select, credits: 20000 }}] }}, \
+                "type: one_of, options: [{{ id: a, name: A, requirements: [{{ type: select, credits: 8000 }}] }}, \
                  {{ id: b, name: B, requirements: [{{ type: select, credits: {credits} }}] }}]"
             )
         };
@@ -406,15 +467,15 @@ mod tests {
                     &format!("type: select, credit_range: {{ min: {amount}, max: {amount} }}"),
                 ),
                 stating(120, &format!("type: select, credits: {}", amount - 120)),
-                stating(0, &nested(amount - 20_000)),
+                stating(0, &nested(amount - 8_000)),
             ]
         };
-        for text in each(50_000) {
+        for text in each(20_000) {
             parse_degree_yaml(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
         }
-        for text in each(50_001) {
+        for text in each(20_001) {
             let refused = parse_degree_yaml(&text).expect_err(&text).to_string();
-            assert!(refused.contains("states 50001 credits"), "{refused}");
+            assert!(refused.contains("states 20001 credits"), "{refused}");
         }
         for text in [
             stating(u32::MAX, &format!("type: select, credits: {}", u32::MAX)),
@@ -425,7 +486,7 @@ mod tests {
             let json = serde_json::to_string(&value).expect("json");
             let refused = crate::core::degree::parse_degree_json(&json).expect_err(&json);
             assert!(
-                refused.to_string().contains("50000 is the most"),
+                refused.to_string().contains("20000 is the most"),
                 "{refused}"
             );
         }

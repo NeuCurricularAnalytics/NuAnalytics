@@ -817,10 +817,11 @@ fn print_loaded_program(row: &StoredProgramRow) {
         .map_or_else(|| "unresolved".to_string(), |u| u.to_string());
     // Status, not output: on stderr like the file path's "Loaded degree", so a
     // `--target-course` answer on stdout stays parseable.
-    eprintln!(
+    let what = format!(
         "✓ Loaded stored program: {} (program_key {} · unitid {unitid})",
         row.name, row.program_key
     );
+    eprintln!("{}", super::one_line(&what));
 }
 
 /// Format candidate program rows into one display line each for the ambiguous
@@ -832,10 +833,10 @@ fn format_program_candidates(rows: &[StoredProgramRow]) -> Vec<String> {
         .map(|r| {
             let institution = r.institution_raw.as_deref().unwrap_or("(unknown)");
             let catalog = r.catalog_year.as_deref().unwrap_or("(no catalog year)");
-            format!(
+            super::one_line(&format!(
                 "{}  ·  {}  ·  {institution}  ·  {catalog}",
                 r.program_key, r.name
-            )
+            ))
         })
         .collect()
 }

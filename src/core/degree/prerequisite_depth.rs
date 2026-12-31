@@ -47,23 +47,28 @@ fn needs(course: &Course) -> impl Iterator<Item = String> + '_ {
 fn courses_in_a_row(program: &DegreeProgram) -> usize {
     let ids = program.courses.keys().map(String::as_str);
     let ids: HashMap<&str, usize> = ids.zip(0..).collect();
-    // After the courses, a node for each group of interchangeable ones: a course that needs one
-    // of them can have any.
+    // After the courses, a node for each group of interchangeable ones, and one for each name in
+    // a group: a course that needs that name can have any of them. So a group is written once for
+    // each of its names, and not for each course that needs one.
     let mut follow: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
-    let mut groups_of: HashMap<String, Vec<usize>> = HashMap::new();
+    let mut named: HashMap<String, usize> = HashMap::new();
     for group in equivalence_groups(&program.requirements) {
         let members = group.iter().filter_map(|course| ids.get(course.as_str()));
-        let members = members.copied().collect();
+        let node = follow.len();
+        follow.push(members.copied().collect());
         for course in group {
-            groups_of.entry(course).or_default().push(follow.len());
+            let own = ids.get(course.as_str()).copied();
+            let name = *named.entry(course).or_insert_with(|| {
+                follow.push(own.into_iter().collect());
+                follow.len() - 1
+            });
+            follow[name].push(node);
         }
-        follow.push(members);
     }
     for (key, course) in &program.courses {
         for need in needs(course) {
-            let groups = groups_of.get(&need).into_iter().flatten();
-            let own = ids.get(need.as_str()).into_iter();
-            follow[ids[key.as_str()]].extend(own.chain(groups));
+            let need = named.get(&need).or_else(|| ids.get(need.as_str()));
+            follow[ids[key.as_str()]].extend(need);
         }
     }
     let circles = circles(&follow);
@@ -224,6 +229,21 @@ mod tests {
         assert_eq!(depth("A2, \"{A1, X1}\"", &courses), 3);
         // Also where the one that is needed is not defined itself.
         assert_eq!(depth("A2, \"{A1, X1}\"", &courses[1..]), 3);
+    }
+
+    /// 3,000 courses that each need A1, which is in 3,000 groups: 200 KB. With the groups written
+    /// out for every course these are nine million links, twice.
+    #[test]
+    fn many_groups_and_many_needs_of_one_course_are_not_multiplied() {
+        let entries: Vec<String> = (0..3_000).map(|n| format!("\"{{A1, B{n}}}\"")).collect();
+        let courses = (0..3_000).map(|n| (format!("C{n}"), "prerequisites: A1".to_string()));
+        let courses: Vec<_> = courses.collect();
+        let started = std::time::Instant::now();
+        let (program, _) =
+            parse_degree_auto(&degree(&entries.join(", "), &courses)).expect("reads");
+        assert_eq!(courses_in_a_row(&program), 1);
+        let took = started.elapsed();
+        assert!(took.as_secs() < 5, "{took:?}");
     }
 
     #[test]

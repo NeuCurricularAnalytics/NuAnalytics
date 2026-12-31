@@ -117,12 +117,12 @@ mod tests {
             ),
             ("Duke 2025, women", counts(92, 238, 1295, 2258), 33.70),
             (
-                "Montana State 2022-2025, women",
+                "a state university 2022-2025, women",
                 counts(70, 413, 5326, 10_565),
                 16.81,
             ),
             (
-                "Montana 2022-2025, women",
+                "another one 2022-2025, women",
                 counts(16, 71, 2815, 4751),
                 19.02,
             ),

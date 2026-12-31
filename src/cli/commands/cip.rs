@@ -86,11 +86,12 @@ fn print_reapplied(report: &ReapplyReport, dry_run: bool) {
     );
     for c in &report.changed {
         if c.from.as_deref() == Some(c.to.as_str()) {
-            println!("    {}: {} — now marked confirmed", c.program_key, c.to);
+            let key = super::one_line(&c.program_key);
+            println!("    {key}: {} — now marked confirmed", c.to);
         } else {
             println!(
                 "    {}: {} → {}",
-                c.program_key,
+                super::one_line(&c.program_key),
                 c.from.as_deref().unwrap_or("(none)"),
                 c.to
             );
@@ -102,9 +103,11 @@ fn print_reapplied(report: &ReapplyReport, dry_run: bool) {
         } else {
             ""
         };
+        let key = super::one_line(key);
         println!("    {key}: kept its CIP (no confirmed row covers its year){note}");
     }
     for key in &report.unreadable {
+        let key = super::one_line(key);
         println!("    {key}: left as is (its stored document could not be read)");
     }
 }
@@ -114,8 +117,8 @@ fn print_registration(r: &Registration, dry_run: bool) {
     let state = if r.built { "built" } else { "not built" };
     println!(
         "{mark} {} {} at {}: {} ({}){}",
-        r.row.degree_id,
-        r.row.name,
+        super::one_line(&r.row.degree_id),
+        super::one_line(&r.row.name),
         r.row.institution_ref,
         r.row.cip_code,
         span_label(r.row.from_year),
@@ -133,12 +136,12 @@ fn print_registration(r: &Registration, dry_run: bool) {
     );
     print_reapplied(&r.reapplied, dry_run);
     for w in &r.warnings {
-        println!("  ⚠ {w}");
+        println!("  ⚠ {}", super::one_line(w));
     }
     if !r.built && !r.school_degree_ids.is_empty() {
         println!("  degree_ids stored for this school:");
         for id in r.school_degree_ids.iter().take(SHOWN_DEGREE_IDS) {
-            println!("    {id}");
+            println!("    {}", super::one_line(id));
         }
         if r.school_degree_ids.len() > SHOWN_DEGREE_IDS {
             println!(

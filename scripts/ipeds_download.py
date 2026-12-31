@@ -22,6 +22,7 @@ import csv
 import datetime
 import http.client
 import io
+import lzma
 import os
 import re
 import shlex
@@ -55,7 +56,9 @@ COLUMNS = {
 SECONDS_TO_WAIT = 60
 TRIES = 3
 # Far more than any of these files, which take up to 50 MB unpacked.
-MOST_BYTES = 1_000_000_000
+MOST_BYTES = 500_000_000
+# And than any line of them.
+LONGEST_LINE = 100_000
 
 
 class NotPublished(Exception):
@@ -66,6 +69,33 @@ class Failed(Exception):
     """The file is not here, for another reason."""
 
 
+def shown(text: str) -> str:
+    """Text of a server or a file, without what could steer the terminal."""
+    return "".join(letter if letter.isprintable() else "?" for letter in text)
+
+
+def size_in(header: str | None) -> int | None:
+    """The size that a `Content-Length` gives, if it is a number."""
+    return (
+        int(header) if header and re.fullmatch("[0-9]{1,15}", header.strip()) else None
+    )
+
+
+class SameSite(urllib.request.HTTPRedirectHandler):
+    """Follows an answer that leads elsewhere only on the same server, and never out of https."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        old, new = urlsplit(req.full_url), urlsplit(newurl)
+        is_upgrade = (old.scheme, new.scheme) == ("http", "https")
+        same_place = is_upgrade or (old.scheme, old.port) == (new.scheme, new.port)
+        if old.hostname != new.hostname or not same_place:
+            raise Failed(f"{req.full_url} leads to another site, {newurl}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(SameSite)
+
+
 def names_of(year: int) -> tuple[str, str]:
     """The names of a year's two files, without an ending."""
     return f"HD{year}", f"C{year}_A"
@@ -74,25 +104,27 @@ def names_of(year: int) -> tuple[str, str]:
 @contextlib.contextmanager
 def asked(url: str, method: str = "GET") -> Iterator[addinfourl]:
     """The server's answer, asked for again when it is busy or cannot be reached."""
-    request = urllib.request.Request(url, method=method, headers={"User-Agent": "ipeds-download"})
+    request = urllib.request.Request(
+        url, method=method, headers={"User-Agent": "ipeds-download"}
+    )
     for left in reversed(range(TRIES)):
         try:
-            answer = urllib.request.urlopen(request, timeout=SECONDS_TO_WAIT)
+            answer = OPENER.open(request, timeout=SECONDS_TO_WAIT)
             break
         except urllib.error.HTTPError as error:
             error.close()
             if error.code in (404, 410):
                 raise NotPublished(url) from None
             if error.code < 500 or left == 0:
-                raise Failed(f"the server refused {url}: {error.code} {error.reason}") from None
+                raise Failed(
+                    f"the server refused {url}: {error.code} {error.reason}"
+                ) from None
         except (OSError, http.client.HTTPException) as error:
             if left == 0:
                 reason = getattr(error, "reason", error)
                 raise Failed(f"could not reach {url}: {reason}") from None
         time.sleep(2 ** (TRIES - left))
     with answer:
-        if urlsplit(answer.url).hostname != urlsplit(url).hostname:
-            raise Failed(f"{url} leads to another site, {answer.url}")
         yield answer
 
 
@@ -102,8 +134,7 @@ def size_on_server(base: str, name: str) -> tuple[str, int | None]:
         url = f"{base}/{folder}/{name}.zip"
         try:
             with asked(url, "HEAD") as answer:
-                size = answer.headers.get("Content-Length")
-                return url, int(size) if size and size.isdigit() else None
+                return url, size_in(answer.headers.get("Content-Length"))
         except NotPublished:
             continue
     raise NotPublished(name)
@@ -124,7 +155,7 @@ def newest_year(base: str, today: datetime.date) -> int:
 def download(url: str, to: Path) -> None:
     """Save what is at `url` as `to`, all of it or an error."""
     with asked(url) as answer, to.open("wb") as file:
-        expected = answer.headers.get("Content-Length")
+        expected = size_in(answer.headers.get("Content-Length"))
         received = 0
         try:
             while block := answer.read(1 << 16):
@@ -134,10 +165,18 @@ def download(url: str, to: Path) -> None:
                 file.write(block)
         except (OSError, http.client.HTTPException) as error:
             raise Failed(f"the download of {url} broke off: {error}") from None
-    if expected and expected.isdigit() and int(expected) != received:
+    if expected is not None and expected != received:
         raise Failed(
-            f"the download of {url} broke off after {received:,} of {int(expected):,} bytes"
+            f"the download of {url} broke off after {received:,} of {expected:,} bytes"
         )
+
+
+def lines_of(text: io.TextIOWrapper) -> Iterator[str]:
+    """The lines of a file, none of which may fill the memory."""
+    while line := text.readline(LONGEST_LINE):
+        if len(line) == LONGEST_LINE and not line.endswith("\n"):
+            raise Failed("a line in it is longer than any of an IPEDS file")
+        yield line
 
 
 def rows_in(archive: Path, name: str) -> dict[str, int]:
@@ -146,24 +185,36 @@ def rows_in(archive: Path, name: str) -> dict[str, int]:
     rows = {}
     try:
         with zipfile.ZipFile(archive) as files:
+            # A small ZIP can unpack to far more than there is memory or time for.
+            if sum(member.file_size for member in files.infolist()) > MOST_BYTES:
+                raise Failed(f"{name}.zip unpacks to more than any IPEDS file")
             damaged = files.testzip()
             if damaged:
                 raise Failed(f"{name}.zip is damaged: {damaged} cannot be unpacked")
             for member in files.namelist():
-                if re.fullmatch(rf"{name}(_rv)?\.csv", Path(member).name, re.IGNORECASE):
+                if re.fullmatch(
+                    rf"{name}(_rv)?\.csv", Path(member).name, re.IGNORECASE
+                ):
                     # Some years are not in UTF-8. The names of the columns and the ends of the
                     # lines are the same in what they are in.
                     text = io.TextIOWrapper(
-                        files.open(member), encoding="utf-8-sig", errors="replace", newline=""
+                        files.open(member),
+                        encoding="utf-8-sig",
+                        errors="replace",
+                        newline="",
                     )
                     with text:
-                        table = csv.reader(text)
+                        table = csv.reader(lines_of(text))
                         header = [column.strip().upper() for column in next(table, [])]
-                        missing = [column for column in COLUMNS[kind] if column not in header]
+                        missing = [
+                            column for column in COLUMNS[kind] if column not in header
+                        ]
                         if missing:
                             raise Failed(f"{member} has no column {', '.join(missing)}")
                         rows[member] = sum(1 for row in table if row)
-    except (zlib.error, RuntimeError) as error:
+    except csv.Error as error:
+        raise Failed(f"{name}.zip has a file that is no table: {error}") from None
+    except (zlib.error, lzma.LZMAError, OSError, RuntimeError) as error:
         # Broken or locked inside. The second has what the module does not support, too.
         raise Failed(f"{name}.zip cannot be unpacked: {error}") from None
     except (zipfile.BadZipFile, EOFError) as error:
@@ -204,7 +255,10 @@ def get(base: str, name: str, folder: Path, force: bool) -> None:
     finally:
         with contextlib.suppress(FileNotFoundError):
             os.unlink(part)
-    read = ", ".join(f"{Path(member).name} with {count:,} rows" for member, count in rows.items())
+    read = ", ".join(
+        f"{shown(Path(member).name)} with {count:,} rows"
+        for member, count in rows.items()
+    )
     print(f"  {name}: saved {target} ({target.stat().st_size:,} bytes), {read}")
     others = [path.name for path in present if path.suffix.lower() == ".csv"]
     if others:
@@ -220,7 +274,9 @@ def year_of(text: str) -> int:
     return int(text)
 
 
-def run(arguments: list[str], base: str = IPEDS, today: datetime.date | None = None) -> int:
+def run(
+    arguments: list[str], base: str = IPEDS, today: datetime.date | None = None
+) -> int:
     """The script. Returns its exit code."""
     parser = argparse.ArgumentParser(
         description=(__doc__ or "").split("\n\n")[0],
@@ -229,15 +285,21 @@ def run(arguments: list[str], base: str = IPEDS, today: datetime.date | None = N
     parser.add_argument(
         "years", nargs="*", type=year_of, metavar="YEAR", help="default: the newest"
     )
-    parser.add_argument("--dir", type=Path, default=Path("ipeds_data"), help="default: ./ipeds_data")
-    parser.add_argument("--force", action="store_true", help="download what is there already too")
+    parser.add_argument(
+        "--dir", type=Path, default=Path("ipeds_data"), help="default: ./ipeds_data"
+    )
+    parser.add_argument(
+        "--force", action="store_true", help="download what is there already too"
+    )
     options = parser.parse_args(arguments)
     folder: Path = options.dir.expanduser()
     failures = 0
     done = []
     try:
         folder.mkdir(parents=True, exist_ok=True)
-        years = sorted(set(options.years)) or [newest_year(base, today or datetime.date.today())]
+        years = sorted(set(options.years)) or [
+            newest_year(base, today or datetime.date.today())
+        ]
         for year in years:
             print(f"IPEDS {year}, degrees awarded in {year - 1}-{year}")
             failed = 0
@@ -249,13 +311,13 @@ def run(arguments: list[str], base: str = IPEDS, today: datetime.date | None = N
                     print(f"  {name}: IPEDS has not published it.", file=sys.stderr)
                 except Failed as error:
                     failed += 1
-                    print(f"  {name}: {error}", file=sys.stderr)
+                    print(f"  {name}: {shown(str(error))}", file=sys.stderr)
             failures += failed
             if not failed:
                 done.append(year)
     except Failed as error:
         failures += 1
-        print(error, file=sys.stderr)
+        print(shown(str(error)), file=sys.stderr)
     except OSError as error:
         failures += 1
         print(f"cannot write to {folder}: {error}", file=sys.stderr)
@@ -264,7 +326,9 @@ def run(arguments: list[str], base: str = IPEDS, today: datetime.date | None = N
     if done:
         print("\nTo import, after `nuanalytics db login`:")
         for year in done:
-            print(f"  nuanalytics db ipeds-import --year {year} --dir {shlex.quote(str(folder))}")
+            print(
+                f"  nuanalytics db ipeds-import --year {year} --dir {shlex.quote(str(folder))}"
+            )
     return 1 if failures else 0
 
 

@@ -356,7 +356,7 @@ fn parse_metadata(lines: &[&str]) -> Result<CurriculumMetadata, Box<dyn Error>> 
 fn parse_csv_line(line: &str) -> Vec<String> {
     csv_format::split_line(line)
         .iter()
-        .map(|field| csv_format::clean(field).to_string())
+        .map(|field| csv_format::unmarked(csv_format::clean(field)).to_string())
         .collect()
 }
 
@@ -538,6 +538,13 @@ mod tests {
     fn test_normalize_course_key_empty() {
         assert_eq!(normalize_course_key(""), "");
         assert_eq!(normalize_course_key("   "), "");
+    }
+
+    /// The mark that keeps a spreadsheet from running a name is not part of the name.
+    #[test]
+    fn a_name_marked_as_text_is_read_without_the_mark() {
+        let fields = parse_csv_line("1,\"'=1+1\", '@x ,'t Hooft");
+        assert_eq!(fields, ["1", "=1+1", "@x", "'t Hooft"]);
     }
 
     #[test]

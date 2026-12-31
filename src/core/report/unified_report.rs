@@ -20,6 +20,7 @@ use crate::core::models::DegreeProgram;
 use crate::core::report::plan_export::sanitize_filename;
 use crate::core::statistics::aggregator::{ComplexityStats, MetricsAggregator, VariedStats};
 use crate::core::statistics::DescriptiveStats;
+use crate::core::untrusted::refuse_link;
 
 /// One term of a selected plan's schedule (mirrors the MCP `analyze_degree`
 /// term shape so consumers can reuse the same rendering).
@@ -235,7 +236,9 @@ pub fn write_degree_report(value: &Value, path: &Path) -> Result<(), Box<dyn Err
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create directory {}: {e}", dir.display()))?;
     }
-    std::fs::write(path, report_value_to_pretty(value)?)
+    let text = report_value_to_pretty(value)?;
+    refuse_link(path)
+        .and_then(|()| std::fs::write(path, text))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(())
 }
@@ -364,6 +367,7 @@ pub fn export_school_report_json(
 
     std::fs::create_dir_all(out_dir)?;
     let path = out_dir.join(format!("{}_school_report.json", sanitize_filename(school)));
+    refuse_link(&path)?;
     std::fs::write(&path, serde_json::to_string_pretty(&report)?)?;
     Ok(path)
 }

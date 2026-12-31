@@ -14,6 +14,7 @@ use crate::core::planner::csv_format::{field, quoted};
 use crate::core::report::inputs::Equivalences;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::statistics::aggregator::{AggregatedDegreeStats, MetricStats};
+use crate::core::untrusted::{is_steering, refuse_link};
 use std::collections::{HashMap, HashSet};
 use std::error::Error;
 use std::fs::{self, File};
@@ -107,6 +108,7 @@ pub fn export_plan_csv(
     category: &PlanCategory,
     output_path: &str,
 ) -> Result<(), Box<dyn Error>> {
+    refuse_link(Path::new(output_path))?;
     let mut file = File::create(output_path)?;
 
     let institution = &school.name;
@@ -400,7 +402,7 @@ pub fn sanitize_filename(s: &str) -> String {
     s.chars()
         .map(|c| match c {
             '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ' ' => '_',
-            c if c.is_control() => '_',
+            c if is_steering(c) => '_',
             _ => c,
         })
         .collect()
@@ -420,6 +422,7 @@ pub fn export_summary_csv(
     selected: &SelectedPlans,
     output_path: &Path,
 ) -> Result<(), Box<dyn Error>> {
+    refuse_link(output_path)?;
     let mut file = File::create(output_path)?;
 
     writeln!(file, "Degree Analysis Summary")?;
@@ -636,6 +639,7 @@ pub fn export_degree_summary_jsonl(
         fs::create_dir_all(parent)?;
     }
 
+    refuse_link(&output_path)?;
     let mut file = File::create(&output_path)?;
     writeln!(file, "{json_line}")?;
 
@@ -675,6 +679,7 @@ pub fn append_degree_summary_jsonl(
 /// The file is locked meanwhile, so that only one writer finds it empty. Everything goes in
 /// one write, which on a local disk keeps rows whole even without the lock.
 fn append_line(path: &Path, header: Option<&str>, line: &str) -> std::io::Result<()> {
+    refuse_link(path)?;
     // Read access as well, because Windows cannot lock a file opened only to append.
     let mut file = std::fs::OpenOptions::new()
         .create(true)
@@ -750,6 +755,7 @@ pub fn write_index_csv_header(output_dir: &Path) -> Result<std::path::PathBuf, B
     if let Some(parent) = output_path.parent() {
         fs::create_dir_all(parent)?;
     }
+    refuse_link(&output_path)?;
     // Emptied under the lock and not on opening: a row added between the two would be
     // overwritten. Not opened to append, because Windows cannot shorten such a file.
     let mut file = std::fs::OpenOptions::new()
@@ -901,6 +907,25 @@ mod tests {
             total_plans_seen: 10,
             calc_ready_suppressed: false,
         }
+    }
+
+    /// A folder that someone else made can have links where the results go.
+    #[test]
+    #[cfg(unix)]
+    fn no_result_is_written_through_a_link() {
+        use std::os::unix::fs::symlink;
+
+        let dir = tempfile::tempdir().expect("a folder");
+        let victim = dir.path().join("victim");
+        std::fs::write(&victim, "mine").expect("writes");
+        let index = dir.path().join("index.csv");
+        symlink(&victim, &index).expect("links");
+        let refused = append_line(&index, Some("header"), "row").expect_err("a link");
+        assert!(refused.to_string().contains("is a link"), "{refused}");
+        assert!(write_index_csv_header(dir.path()).is_err());
+        assert_eq!(std::fs::read_to_string(&victim).expect("reads"), "mine");
+        std::fs::remove_file(&index).expect("removes");
+        write_index_csv_header(dir.path()).expect("writes its own");
     }
 
     #[test]

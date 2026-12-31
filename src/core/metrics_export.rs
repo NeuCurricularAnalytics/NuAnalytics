@@ -268,6 +268,7 @@ pub fn export_metrics_csv_with_summary(
 ) -> Result<(), Box<dyn Error>> {
     use std::fs::File;
 
+    crate::core::untrusted::refuse_link(output_path)?;
     let mut file = File::create(output_path)?;
 
     // Try to find the degree to get degree type and system type

@@ -23,7 +23,7 @@ fn answer(request: &str) -> String {
     if has("/programs") && has("document") {
         let document = degree("Stored", "11.0701", None);
         return format!(
-            r#"[{{"program_key":"prog:5|x","degree_id":"stored","name":"Stored","unitid":5,"document":{document}}}]"#
+            r#"[{{"program_key":"prog:5|x","degree_id":"stored","name":"Sto\u001b[31m\u009b2J\nred","unitid":5,"document":{document}}}]"#
         );
     }
     if has("/programs") && has("select=unitid&") {
@@ -198,6 +198,12 @@ fn a_stored_program_is_counted_at_the_school_it_is_stored_for() {
     let place = Place::new();
     let run = place.analyze(&["--from-db", "prog:5|x", "--include-demographics"]);
     assert!(run.status.success(), "{}", errors(&run));
+    // The name of the row is someone else's text.
+    let said = errors(&run);
+    assert!(said.contains("Loaded stored program: Sto"), "{said}");
+    let steering = said.chars().find(|c| c.is_control() && *c != '\n');
+    assert_eq!(steering, None, "{said:?}");
+    assert!(!said.contains("\nred"), "{said:?}");
     let page = place.report("stored");
     assert!(
         page.contains("no graduates of Example University under CIP 11.0701"),
