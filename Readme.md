@@ -38,7 +38,8 @@ changes.
 - **Statistics of a degree's plans** for complexity, longest delay and credits: range, mean and
   standard deviation, for the first two the median and quartiles, and the **coefficient of
   variation**, which says how much a student's choices change the figure and compares between
-  degrees.
+  degrees. The **blocking share** says how much of the complexity is courses holding up others,
+  and which course holds up the most.
 - **Metrics of a degree's requirements**, which need no plans
   ([explained here](docs/degree.md#what-the-requirements-leave-open)):
   - **Elective share**, of the whole degree and of the major: the part of the credits a
