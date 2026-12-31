@@ -1,6 +1,6 @@
 # NuAnalytics
 
-**Version 0.8.0**
+**Version 0.9.0**
 
 NuAnalytics analyzes degree curricula. It is a Rust command-line tool, and also an MCP
 (Model Context Protocol) server, which lets an AI assistant such as Claude use the same
@@ -101,7 +101,17 @@ From a checkout:
 cargo build --release      # the binary is target/release/nuanalytics
 ```
 
-### Upgrading to 0.8.0
+### Upgrading to 0.9.0
+
+- **A few degree results change.** A bundle in a prerequisite (`[CHEM111, CHEM111L]`) and an
+  expression inside a list (`{"and": ["A", "B | C"]}`) were read wrongly. Analyze and import again
+  any degree that has one; the figures of all others stay the same.
+- **Demographics with `major_num`** compare with the same majors of the school now, so ratios saved
+  from an older version can differ.
+- **The database needs no change.** Runs stored before 0.9 lack the blocking share of their plans.
+  Everything read from a degree's requirements is there for them too.
+
+**From a version before 0.8.0**, also:
 
 - **Degree results change.** Several fixes make plans hold what a degree asks for, required
   general-education courses among them. Analyze a degree again before comparing it with an

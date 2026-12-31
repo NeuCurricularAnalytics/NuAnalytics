@@ -4,7 +4,12 @@ All notable changes to NuAnalytics are recorded here. Format loosely
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/); the
 project uses semantic versioning.
 
-## [Unreleased]
+## [0.9.0] — 2026-12-31
+
+What a degree asks for and leaves open can be read from its requirements, without its plans, and
+the HTML report shows it in charts. Completion demographics have three new measures, and a report
+can show who graduates. The complexity, delay and credits of plans are those of 0.8.0, except for
+degrees that write a prerequisite in one of the two ways under "Fixed".
 
 ### Changed — representation ratios with `major_num`
 - `get_completion_demographics` now applies `major_num` to the baseline too. The baseline

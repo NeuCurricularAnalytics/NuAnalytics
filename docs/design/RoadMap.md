@@ -5,11 +5,13 @@ This roadmap organizes planned features by functional area. Items marked with �
 **Commands shown under items marked 🚧 or 📋 are proposals. They do not work yet, unless the
 item's status says so.** `nuanalytics --help` lists the commands that exist.
 
-## Current status (v0.8.0)
+## Current status (v0.9.0)
 
 ### Implemented ✅
 - **Curriculum CSV analysis** (`planner`): delay, blocking, complexity, centrality and chain length per course; term scheduling; HTML, Markdown and PDF reports.
 - **Degree programs** (`degree`): YAML and unified JSON; validation and audit; plan enumeration with statistics across plans; shortest, longest, calc-ready and sampled plans; `--include`; trim, convert and the JSON Schema.
+- **What a degree leaves open**, read from its requirements: elective share, credit composition, free electives, the ways to fill the major and how many need no extra course; the audit score.
+- **Reports**: charts of all of these, of how much the plans differ and why they are complex, and of who graduates from the program (IPEDS).
 - **Database**: a Supabase backend, cloud or self-hosted — IPEDS institutions and completions, stored degree programs with their analysis runs, the `db` commands, and `db doctor` and `db validate` for checking a deployment and its data.
 - **MCP server**: degree, stored-program and IPEDS tools, read-only SQL, and five Claude Code skills shipped by `nuanalytics init`.
 
@@ -263,7 +265,7 @@ item's status says so.** `nuanalytics --help` lists the commands that exist.
 **Goal**: Improve visual communication of curriculum analysis results.
 
 ### 5.1 Interactive HTML Enhancements
-- **Status**: 📋 Not Started (basic HTML exists ✅)
+- **Status**: 🚧 Partial — the report has static charts with their numbers, which print; the interactive parts below are not started
 - **Features**:
   - Drag-and-drop course reordering with live metric updates
   - Filter courses by subject, level, or complexity
