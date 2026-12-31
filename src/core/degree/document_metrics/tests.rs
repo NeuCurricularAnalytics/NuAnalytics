@@ -1125,6 +1125,16 @@ fn each_kind_of_requirement_has_its_number_of_ways() {
             "type: select, credits: 9, from: { include: ['*:*'] }".to_string(),
             1.0,
         ),
+    ] {
+        let (counted, _, short) = choice(&format!("  r: {{ category: major, {requirement} }}\n"));
+        assert_eq!(counted, ways, "{what}");
+        assert_empty(&short);
+    }
+}
+
+#[test]
+fn a_pool_in_groups_has_the_ways_that_fill_enough_of_them() {
+    for (what, requirement, ways) in [
         (
             // {a, b}: 3 x 4, {a, c}: 3 x 2, {b, c}: 4 x 2.
             "one from each of two of three groups",
