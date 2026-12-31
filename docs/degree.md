@@ -104,6 +104,7 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `free_elective_share` | the part of the degree any course can fill, outside general education and the major. It is the room for a minor, a second major or transfer credit: `free_elective_credits` over the same total as `elective_share` |
 | `free_elective_credits` | credits of the open slots whose `category` is `elective`. One inside a `one_of` is not counted, as only some students have it. Null when there is no such slot and the requirements fall short of the stated total, or none is stated: the document leaves something out, and it may be this |
 | `undecided_elective_blocks` | ids of the free-elective slots that do not say whether they fill the total. Their credits count as stated, which may be more than the degree needs. [Set `fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total) on each |
+| `credit_composition` | the whole degree in five parts that add up to 1, [below](#the-composition). Null when there are no credits |
 | `fixed_credits` | credits with nothing to choose |
 | `either_or_credits` | credits of a small choice: a `select` from fewer than `elective_min_options` options, such as "MATH 156 or MATH 160", a `{A, B}` in an `all`, and everything the options of a `one_of` fix |
 | `pool_credits` | credits chosen from a list of at least `elective_min_options` options |
@@ -115,16 +116,36 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 An either/or is a choice, but one that rarely lets a student shape the degree, so it is
 counted apart from the electives. `--elective-min-options` moves the line between them.
 
-Read `elective_share` and `major_elective_share` together. General education and free electives are often the same for
-every program at a school, so the whole-degree share can hide how its programs differ, and
-`major_elective_share` shows it. That one relies on the categories: a technical-elective
-requirement tagged `elective` counts outside the major.
+Which one to look at:
 
-Two degrees with the same elective share can differ in freedom: one spends it on general
-education, the other leaves it open. `free_elective_share` shows which. Compare schools by
-the share and not the credits, since a quarter credit is smaller than a semester one.
+- **How much can a student choose?** `elective_share`, and `major_elective_share` beside it.
+  General education and free electives are often the same for every program at a school, so
+  the whole-degree share can hide how its programs differ, and the major's shows it.
+- **Is there room for a minor?** `free_elective_share`. Two degrees with the same elective
+  share can differ here: one spends it on general education, the other leaves it open.
+- **How do two degrees differ at a glance?** `credit_composition`.
 
-How the credits of a requirement are counted:
+Compare schools by the shares and not the credits, since a quarter credit is smaller than a
+semester one.
+
+#### The composition
+
+Each part is a share of the same total as `elective_share`. The major here is every
+requirement tagged `major` or `supporting`. Everything else is "other", requirements with no
+category included, so if `major_credits` is 0 these parts say nothing about the major.
+
+| Part | Credits |
+|---|---|
+| `major_required` | the major's fixed and either/or credits |
+| `major_elective` | the major's credits from pools and open slots |
+| `other_elective` | the same for the rest: general education and free electives |
+| `other_required` | fixed and either/or credits of the rest |
+| `not_modeled` | credits the degree states and its requirements do not lay out. A large part means the document leaves something out, and the other parts are not the whole degree. A small one can come from counting a choice at its smallest or its median. Always 0 when no total is stated |
+
+`major_elective` and `major_elective_share` count the same credits: the first as a part of
+the degree, the second as a part of the major.
+
+#### How credits are counted
 
 - `all`: its courses added up. A choice such as `{A, B}` counts the smaller of the two.
 - `select`: the credits it states. If it states none, the number of courses it takes times
@@ -138,6 +159,8 @@ How the credits of a requirement are counted:
 
 These figures depend on how the degree was written down:
 
+- They follow the categories. A technical-elective requirement tagged `elective` counts
+  outside the major.
 - A list of four options counts as either/or and a list of five as elective.
 - A list given only as `*:*` counts as open.
 - A list the document gives as a pattern but defines no course of, such as `CS:5000+` with
@@ -263,6 +286,7 @@ Degree Requirements:
   Elective: 47.9% of 120 credits, 38.1% of the major's 80
   Free electives: 8 credits, 6.7%
     As stated, since fills_to_total is not set: free_electives
+  Composition: 41.2% major required, 25.4% major elective, 22.5% other elective, 2.5% other required, 8.3% not modeled
 ```
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle
@@ -522,7 +546,7 @@ courses:
 
 - `major`: required courses and electives in the major. Its choices vary.
 - `elective`: free electives. Its choices vary.
-- `supporting`: required courses outside the major, such as math and science. Fixed.
+- `supporting`: courses that support the major, such as math and science. Fixed.
 - `gen_ed`: general-education requirements. Fixed.
 
 **Inside a course list:**

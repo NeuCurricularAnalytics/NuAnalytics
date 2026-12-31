@@ -125,6 +125,10 @@ with the program, and compute nothing. The response's `source.run` names the run
 default), the degree as written, or `trimmed`, the degree
 [reduced to one path per course](degree.md#trim-trim).
 
+- **`document_metrics`** in `analyze_degree` and `compare_degrees` come from the degree's
+  requirements and not from a run, so a stored program has them whatever version analyzed it.
+  [What the requirements leave open](degree.md#what-the-requirements-leave-open) explains
+  each. `elective_min_options` changes where a small choice ends and an elective begins.
 - **`fresh=true`** analyzes a stored program again instead. For `compare_degrees` it is
   `metrics="fresh"`. The settings that shape a run (`max_plans`, `include_courses`,
   `random_seed`, `analysis_timeout_seconds` and `target_course`) are refused for a stored

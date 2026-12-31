@@ -126,3 +126,26 @@ fn free_electives_match_the_values_worked_out_separately() {
         assert!(metrics.undecided_elective_blocks.is_empty(), "{name}");
     }
 }
+
+#[test]
+fn every_composition_follows_from_the_credits_worked_out_separately() {
+    for expected in EXPECTED {
+        let name = expected.name;
+        let [fixed, either_or, pool, open] = expected.classes;
+        let [major_elective, major] = expected.major;
+        let composition = metrics_of(name).credit_composition.expect(name);
+        let major_required = major - major_elective;
+        for (part, credits) in [
+            (composition.major_required, major_required),
+            (composition.major_elective, major_elective),
+            (composition.other_elective, pool + open - major_elective),
+            (
+                composition.other_required,
+                fixed + either_or - major_required,
+            ),
+        ] {
+            assert_close(part, credits / 120.0, name);
+        }
+        assert_close(composition.not_modeled, 0.0, name);
+    }
+}

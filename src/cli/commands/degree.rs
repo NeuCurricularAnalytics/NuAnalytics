@@ -2312,7 +2312,31 @@ fn document_summary(
             document.undecided_elective_blocks.join(", ")
         ));
     }
+    if let Some(parts) = &document.credit_composition {
+        lines.push(composition_line(parts));
+    }
     lines
+}
+
+/// The whole degree in its parts, with what the document leaves out only when there is some.
+fn composition_line(
+    parts: &nu_analytics::core::degree::document_metrics::CreditComposition,
+) -> String {
+    let mut named = vec![
+        (parts.major_required, "major required"),
+        (parts.major_elective, "major elective"),
+        (parts.other_elective, "other elective"),
+        (parts.other_required, "other required"),
+    ];
+    // Less would print as 0.0%.
+    if parts.not_modeled >= 0.0005 {
+        named.push((parts.not_modeled, "not modeled"));
+    }
+    let named: Vec<String> = named
+        .into_iter()
+        .map(|(share, name)| format!("{:.1}% {name}", share * 100.0))
+        .collect();
+    format!("Composition: {}", named.join(", "))
 }
 
 /// Validate selected plans and report any issues
@@ -2799,12 +2823,19 @@ courses:
 
     #[test]
     fn test_document_summary_gives_the_classes_and_the_shares() {
-        use nu_analytics::core::degree::document_metrics::DocumentMetrics;
+        use nu_analytics::core::degree::document_metrics::{CreditComposition, DocumentMetrics};
         let document = DocumentMetrics {
             elective_share: Some(73.0 / 120.0),
             major_elective_share: Some(33.0 / 77.0),
             major_elective_credits: 33.0,
             major_credits: 77.0,
+            credit_composition: Some(CreditComposition {
+                major_required: 44.0 / 120.0,
+                major_elective: 33.0 / 120.0,
+                other_elective: 40.0 / 120.0,
+                other_required: 2.5 / 120.0,
+                not_modeled: 0.5 / 120.0,
+            }),
             free_elective_share: Some(22.0 / 120.0),
             free_elective_credits: Some(22.0),
             undecided_elective_blocks: Vec::new(),
@@ -2822,6 +2853,8 @@ courses:
                 "Credits: 23 fixed, 23.5 either/or, 31 from pools, 42 open",
                 "Elective: 60.8% of 120 credits, 42.9% of the major's 77",
                 "Free electives: 22 credits, 18.3%",
+                "Composition: 36.7% major required, 27.5% major elective, 33.3% other elective, \
+                 2.1% other required, 0.4% not modeled",
             ]
         );
         let with = |change: fn(&mut DocumentMetrics)| {
@@ -2839,6 +2872,12 @@ courses:
             unknown[2].starts_with("Free electives: unknown"),
             "{unknown:?}"
         );
+        let whole = with(|d| {
+            if let Some(parts) = &mut d.credit_composition {
+                parts.not_modeled = 0.0004;
+            }
+        });
+        assert!(whole[3].ends_with("2.1% other required"), "{whole:?}");
         assert_eq!(
             with(|d| (d.major_elective_share, d.major_credits) = (None, 0.0))[1],
             "Elective: 60.8% of 120 credits, and no credits tagged major or supporting"

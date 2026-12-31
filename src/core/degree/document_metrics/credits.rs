@@ -24,7 +24,17 @@ pub(super) struct Credits {
 
 impl Credits {
     pub(super) fn total(self) -> f64 {
-        self.fixed + self.either_or + self.pool + self.open
+        settled(self.fixed + self.either_or + self.pool + self.open)
+    }
+
+    /// Credits a student fills from a real pool or an open slot.
+    pub(super) fn elective(self) -> f64 {
+        settled(self.pool + self.open)
+    }
+
+    /// Credits with little or nothing to choose.
+    pub(super) fn required(self) -> f64 {
+        settled(self.fixed + self.either_or)
     }
 
     /// Each class to two decimals.
@@ -51,11 +61,12 @@ impl Credits {
             open: self.open * scale,
         }
     }
+}
 
-    /// Credits a student fills from a real pool or an open slot.
-    pub(super) fn elective(self) -> f64 {
-        self.pool + self.open
-    }
+/// A sum cleared of what adding up fractions leaves behind: twenty courses of 3.3 credits come
+/// to 66 and not to 65.99999999999997, which would fall short of a stated 66.
+fn settled(credits: f64) -> f64 {
+    (credits * 1e6).round() / 1e6
 }
 
 impl Add for Credits {
@@ -72,17 +83,8 @@ impl Add for Credits {
 }
 
 impl Sum for Credits {
-    /// Cleared of what adding up fractions leaves behind: twenty courses of 3.3 credits come to
-    /// 66 and not to 65.99999999999997, which would fall short of a stated 66.
     fn sum<I: Iterator<Item = Self>>(parts: I) -> Self {
-        let sum = parts.fold(Self::default(), Add::add);
-        let settle = |credits: f64| (credits * 1e6).round() / 1e6;
-        Self {
-            fixed: settle(sum.fixed),
-            either_or: settle(sum.either_or),
-            pool: settle(sum.pool),
-            open: settle(sum.open),
-        }
+        parts.fold(Self::default(), Add::add)
     }
 }
 
@@ -113,12 +115,12 @@ pub(super) fn laid_out<'a>(
         .collect();
 
     if let Some(stated) = stated {
-        let rest: f64 = parts
+        let rest: Credits = parts
             .iter()
             .filter(|part| !part.req.is_fill())
-            .map(|part| part.credits.total())
+            .map(|part| part.credits)
             .sum();
-        let mut left = (stated - rest).max(0.0);
+        let mut left = (stated - rest.total()).max(0.0);
         for part in parts.iter_mut().filter(|part| part.req.is_fill()) {
             part.credits = part.credits.at_most(left);
             left -= part.credits.total();
