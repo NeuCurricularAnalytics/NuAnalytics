@@ -77,6 +77,8 @@ impl LegendEntry {
 /// The numbers of a chart.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Table {
+    /// What the reader opens it by.
+    pub name: String,
     /// The name of each column.
     pub columns: Vec<String>,
     /// The rows.
@@ -88,6 +90,7 @@ impl Table {
     #[must_use]
     pub fn new(columns: &[&str]) -> Self {
         Self {
+            name: "Numbers".to_string(),
             columns: columns.iter().map(ToString::to_string).collect(),
             rows: Vec::new(),
         }
@@ -188,7 +191,8 @@ impl Chart {
         if !self.numbers.rows.is_empty() {
             let _ = writeln!(
                 html,
-                "<details class=\"chart-numbers\"><summary>Numbers</summary>\n{}\n</details>",
+                "<details class=\"chart-numbers\"><summary>{}</summary>\n{}\n</details>",
+                escape_html(&self.numbers.name),
                 self.numbers.render()
             );
         }

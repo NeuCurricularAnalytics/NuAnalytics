@@ -4,7 +4,51 @@ use std::collections::HashSet;
 
 use super::reach::Reach;
 use super::requisites::Requisites;
+use super::usable::SetAside;
 use crate::core::prerequisite_parser::PrereqExpr;
+
+impl SetAside {
+    /// The course, what it needs, and why not every student has that: `MATH156 needs MATH118,
+    /// which no requirement offers`. A long list is cut short.
+    #[must_use]
+    pub fn in_words(&self) -> String {
+        let needs = shortened(&all_of(&self.needs));
+        let why = match (self.outside_degree, self.outside.as_slice()) {
+            (true, _) => "which no requirement offers".to_string(),
+            (_, []) => "which not every one of these ways has".to_string(),
+            (_, [one]) => format!("which takes {one}, and no requirement offers that"),
+            (_, several) => {
+                let several = shortened(&several.join(", "));
+                format!("which takes one or more of {several}, and no requirement offers those")
+            }
+        };
+        format!("{} needs {needs}, {why}", self.of)
+    }
+}
+
+/// The most characters of what a course needs to show in a sentence.
+const MOST_SHOWN: usize = 200;
+
+/// Needs that must all be met, as one expression.
+fn all_of(needs: &[String]) -> String {
+    let each = needs.iter().map(|need| {
+        if needs.len() > 1 && need.contains('|') {
+            format!("({need})")
+        } else {
+            need.clone()
+        }
+    });
+    each.collect::<Vec<_>>().join(" & ")
+}
+
+/// `text`, or the start of a long one.
+fn shortened(text: &str) -> String {
+    let mut start: String = text.chars().take(MOST_SHOWN).collect();
+    if start.len() < text.len() {
+        start.push('…');
+    }
+    start
+}
 
 /// Puts needs into words.
 pub(super) struct Wording<'a>(pub &'a Requisites<'a>);

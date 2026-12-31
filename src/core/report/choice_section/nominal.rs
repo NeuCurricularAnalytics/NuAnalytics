@@ -22,7 +22,7 @@ const fn short(bits: f64) -> &'static str {
 }
 
 /// `2 ways`, `about 62 trillion ways`.
-fn ways(bits: f64) -> String {
+pub(super) fn ways(bits: f64) -> String {
     let ways = ways_in_words(bits);
     let unit = if ways == "1" { "way" } else { "ways" };
     format!("{ways} {unit}")
