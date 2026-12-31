@@ -38,19 +38,20 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
 - `selected_plans` holds the shortest and longest plans plus random samples, each with a
   term-by-term schedule.
 - **`document_metrics`** come from the requirements, not the plans, so no sample or cap
-  changes them. `elective_share` is the part of the degree's credits a student chooses from
-  a list of at least five options (`pool_credits`) or an open slot (`open_credits`). The
-  other credits laid out are `either_or_credits`, a smaller choice such as "MATH 156 or 160"
-  or one of a few paths, and `fixed_credits`, no choice at all. `major_elective_share` is
-  the same within the requirements tagged `major` or `supporting`; give both, since general
-  education is often alike across a school's programs. `free_elective_share` is the part any
-  course can fill outside general education and the major, the room for a minor; null means
-  the document does not say, not that there is none. Slots in `undecided_elective_blocks`
-  count as stated and may be too large. `credit_composition` divides the whole degree into
-  `major_required`, `major_elective`, `other_elective` and `other_required`: use it to show
-  at a glance how two degrees differ. When `not_modeled` is above 0 the document leaves
-  credits out; say so. The values depend on how the degree was written down, so compare
-  degrees that were written the same way.
+  changes them. They depend on how the degree was written down, so compare degrees that
+  were written the same way.
+  - *How much can a student choose?* `elective_share`: credits from a list of at least five
+    options (`pool_credits`) or an open slot (`open_credits`). Give `major_elective_share`
+    with it, the same within the requirements tagged `major` or `supporting`, since general
+    education is often alike across a school's programs.
+  - *How much is fixed?* `fixed_credits` leave no choice. `either_or_credits` are a small one:
+    "MATH 156 or 160", or one of a few paths.
+  - *Is there room for a minor?* `free_elective_share`: what any course can fill, outside
+    general education and the major. Null means the document does not say, not that there is
+    none. Slots in `undecided_elective_blocks` count as stated and may be too large.
+  - *How do two degrees differ?* `credit_composition`: `major_required`, `major_elective`,
+    `other_elective`, `other_required` and `not_modeled`, which add up to 1. A large
+    `not_modeled` means the document leaves credits out; say so.
 - **Placeholders:** `FE01`, `ELEC001` and similar courses stand in for electives no
   specific course was chosen for. They are not real courses; say so when one shows up
   in a schedule.

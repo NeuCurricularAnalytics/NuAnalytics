@@ -128,22 +128,6 @@ fn free_electives_match_the_values_worked_out_separately() {
 }
 
 #[test]
-fn the_composition_of_two_concentrations_matches_the_published_example() {
-    // Major required, major elective, other elective and other required, of 120 credits.
-    for (name, parts) in [
-        ("computer science", [44.0, 33.0, 40.0, 3.0]),
-        ("computer science education", [74.0, 15.0, 28.0, 3.0]),
-    ] {
-        let composition = metrics_of(name).credit_composition.expect(name);
-        assert_close(composition.major_required, parts[0] / 120.0, name);
-        assert_close(composition.major_elective, parts[1] / 120.0, name);
-        assert_close(composition.other_elective, parts[2] / 120.0, name);
-        assert_close(composition.other_required, parts[3] / 120.0, name);
-        assert_close(composition.not_modeled, 0.0, name);
-    }
-}
-
-#[test]
 fn every_composition_follows_from_the_credits_worked_out_separately() {
     for expected in EXPECTED {
         let name = expected.name;
@@ -162,5 +146,6 @@ fn every_composition_follows_from_the_credits_worked_out_separately() {
         ] {
             assert_close(part, credits / 120.0, name);
         }
+        assert_close(composition.not_modeled, 0.0, name);
     }
 }

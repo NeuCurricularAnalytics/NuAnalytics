@@ -46,8 +46,7 @@ pub struct DocumentMetrics {
     /// Credits of the requirements whose category is `major` or `supporting`.
     pub major_credits: f64,
     /// The part of the degree any course can fill, outside general education and the major:
-    /// `free_elective_credits` over the
-    /// same total as `elective_share`. `None` with them.
+    /// `free_elective_credits` over the same total as `elective_share`. `None` with them.
     pub free_elective_share: Option<f64>,
     /// Credits of the degree's own open slots in the `elective` category, so without general
     /// education or the major. One inside a `one_of` is not counted, as only some students
@@ -83,16 +82,17 @@ pub struct DocumentMetrics {
 /// [`DocumentMetrics::elective_share`], so that together they are 1.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct CreditComposition {
-    /// The major's fixed and either/or credits.
+    /// Fixed and either/or credits of the major: requirements tagged `major` or `supporting`.
     pub major_required: f64,
     /// The major's credits chosen from a pool or an open slot.
     pub major_elective: f64,
     /// The same outside the major: general education and free electives.
     pub other_elective: f64,
-    /// Fixed and either/or credits outside the major.
+    /// Fixed and either/or credits of every other requirement, untagged ones included.
     pub other_required: f64,
-    /// Credits the degree states and its requirements do not lay out. Not 0 means the document
-    /// leaves something out.
+    /// Credits the degree states and its requirements do not lay out. A large part means the
+    /// document leaves something out. A small one can come from counting a choice at its
+    /// smallest or its median. Always 0 when no total is stated.
     pub not_modeled: f64,
 }
 

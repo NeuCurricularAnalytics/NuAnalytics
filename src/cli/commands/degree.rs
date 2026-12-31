@@ -2298,9 +2298,6 @@ fn document_summary(
             )
         ),
     ];
-    if let Some(parts) = &document.credit_composition {
-        lines.push(composition_line(parts));
-    }
     lines.push(
         match (document.free_elective_credits, document.free_elective_share) {
             (Some(credits), Some(share)) => {
@@ -2315,6 +2312,9 @@ fn document_summary(
             document.undecided_elective_blocks.join(", ")
         ));
     }
+    if let Some(parts) = &document.credit_composition {
+        lines.push(composition_line(parts));
+    }
     lines
 }
 
@@ -2328,7 +2328,8 @@ fn composition_line(
         (parts.other_elective, "other elective"),
         (parts.other_required, "other required"),
     ];
-    if parts.not_modeled > 0.0 {
+    // Less would print as 0.0%.
+    if parts.not_modeled >= 0.0005 {
         named.push((parts.not_modeled, "not modeled"));
     }
     let named: Vec<String> = named
@@ -2851,9 +2852,9 @@ courses:
             [
                 "Credits: 23 fixed, 23.5 either/or, 31 from pools, 42 open",
                 "Elective: 60.8% of 120 credits, 42.9% of the major's 77",
+                "Free electives: 22 credits, 18.3%",
                 "Composition: 36.7% major required, 27.5% major elective, 33.3% other elective, \
                  2.1% other required, 0.4% not modeled",
-                "Free electives: 22 credits, 18.3%",
             ]
         );
         let with = |change: fn(&mut DocumentMetrics)| {
@@ -2863,20 +2864,20 @@ courses:
         };
         let undecided = with(|d| d.undecided_elective_blocks = vec!["free".into(), "open".into()]);
         assert_eq!(
-            undecided[4],
+            undecided[3],
             "  As stated, since fills_to_total is not set: free, open"
         );
         let unknown = with(|d| (d.free_elective_share, d.free_elective_credits) = (None, None));
         assert!(
-            unknown[3].starts_with("Free electives: unknown"),
+            unknown[2].starts_with("Free electives: unknown"),
             "{unknown:?}"
         );
         let whole = with(|d| {
             if let Some(parts) = &mut d.credit_composition {
-                parts.not_modeled = 0.0;
+                parts.not_modeled = 0.0004;
             }
         });
-        assert!(whole[2].ends_with("2.1% other required"), "{whole:?}");
+        assert!(whole[3].ends_with("2.1% other required"), "{whole:?}");
         assert_eq!(
             with(|d| (d.major_elective_share, d.major_credits) = (None, 0.0))[1],
             "Elective: 60.8% of 120 credits, and no credits tagged major or supporting"

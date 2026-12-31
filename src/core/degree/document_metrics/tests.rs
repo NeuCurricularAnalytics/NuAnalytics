@@ -866,3 +866,28 @@ fn a_composition_adds_up_to_the_whole_degree() {
         }
     }
 }
+
+#[test]
+fn shares_of_fractional_credits_are_whole_where_they_should_be() {
+    // Three pools of 1.1 credits are all there is, and a full degree leaves nothing to fill.
+    let text = "degree: { name: T, degree_type: BS, system_type: semester, total_credits: 3 }
+requirements:
+  a: { type: select, category: major, count: 1, from: { courses: [A1, A2, A3, A4, A5] } }
+  b: { type: select, category: major, count: 1, from: { courses: [A1, A2, A3, A4, A5] } }
+  c: { type: select, category: major, count: 1, from: { courses: [A1, A2, A3, A4, A5] } }
+  free: { type: select, category: elective, credits: 9, from: { include: ['*:*'] }, fills_to_total: true }
+courses:
+  A1: { name: A, prefix: A, number: '1', credit_hours: 1.1 }
+  A2: { name: A, prefix: A, number: '2', credit_hours: 1.1 }
+  A3: { name: A, prefix: A, number: '3', credit_hours: 1.1 }
+  A4: { name: A, prefix: A, number: '4', credit_hours: 1.1 }
+  A5: { name: A, prefix: A, number: '5', credit_hours: 1.1 }
+";
+    let (program, _) = parse_degree_auto(text).expect("parses");
+    let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+    assert_eq!(
+        (m.elective_share, m.major_elective_share),
+        (Some(1.0), Some(1.0))
+    );
+    assert_eq!(m.free_elective_share, Some(0.0));
+}
