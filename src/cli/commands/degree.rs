@@ -2253,8 +2253,9 @@ fn print_analysis_summary(
         statistics_line("Longest Delay", &degree_stats.longest_delay, plans)
     );
     if let Some(parts) = &degree_stats.parts {
-        let highest = ctx.report_stats.highest_blocking_course();
-        println!("{}", blocking_line(&parts.blocking_share, highest.as_ref()));
+        if let Some(line) = blocking_line(parts, plans) {
+            println!("{line}");
+        }
     }
     println!();
     println!("Degree Requirements:");
@@ -2279,25 +2280,33 @@ fn statistics_line(
     )
 }
 
-/// How much of the complexity is courses holding up others, and which holds up the most.
+/// How much of the complexity is courses holding up others, and which is most often the one
+/// that holds up the most. `None` when the plans have no courses.
 fn blocking_line(
-    share: &nu_analytics::core::statistics::aggregator::MetricStats,
-    highest: Option<&nu_analytics::core::report::report_stats::HighestBlockingCourse>,
-) -> String {
+    parts: &nu_analytics::core::statistics::aggregator::ComplexityStats,
+    plans: usize,
+) -> Option<String> {
+    let share = parts.blocking_share.as_ref()?;
     let percent = |part: f64| part * 100.0;
+    let highest = parts.highest_blocking_course.as_ref();
     let most = highest.map_or_else(String::new, |highest| {
         let course = super::one_line(&highest.course);
+        let of = if highest.plans == plans {
+            "every plan".to_string()
+        } else {
+            format!("{} of {plans} plans", highest.plans)
+        };
         format!(
-            "; {course} holds up the most, {:.1} courses",
+            "; {course} holds up the most in {of}, {:.1} courses",
             highest.blocking
         )
     });
-    format!(
+    Some(format!(
         "  Blocking share of complexity: median {:.1}%, range {:.1}%-{:.1}%{most}",
         percent(share.median),
         percent(share.min),
         percent(share.max)
-    )
+    ))
 }
 
 /// A degree's type and name, on one line.
@@ -3043,6 +3052,49 @@ courses:
             effective_choice_cut: false,
             by_requirement: None,
         }
+    }
+
+    #[test]
+    fn test_blocking_line_names_the_course_that_most_often_holds_up_the_most() {
+        use nu_analytics::core::statistics::aggregator::{
+            ComplexityStats, HighestBlockingCourse, MetricStats,
+        };
+        let stats = |value: f64| MetricStats {
+            min: value - 0.1,
+            max: value + 0.1,
+            mean: value,
+            std_dev: 0.1,
+            median: value,
+            q1: value,
+            q3: value,
+        };
+        let mut parts = ComplexityStats {
+            total_delay: stats(60.0),
+            total_blocking: stats(40.0),
+            blocking_share: Some(stats(0.4)),
+            highest_blocking_course: Some(HighestBlockingCourse {
+                course: "CS\n163".to_string(),
+                plans: 351,
+                blocking: 15.94,
+            }),
+        };
+        let share = "  Blocking share of complexity: median 40.0%, range 30.0%-50.0%";
+        assert_eq!(
+            blocking_line(&parts, 1000),
+            Some(format!(
+                "{share}; CS\u{fffd}163 holds up the most in 351 of 1000 plans, 15.9 courses"
+            ))
+        );
+        assert_eq!(
+            blocking_line(&parts, 351),
+            Some(format!(
+                "{share}; CS\u{fffd}163 holds up the most in every plan, 15.9 courses"
+            ))
+        );
+        parts.highest_blocking_course = None;
+        assert_eq!(blocking_line(&parts, 351), Some(share.to_string()));
+        parts.blocking_share = None;
+        assert_eq!(blocking_line(&parts, 0), None);
     }
 
     #[test]

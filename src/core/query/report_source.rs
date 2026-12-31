@@ -198,7 +198,7 @@ struct StoredCourseMetrics {
     chain_length: MetricStats,
 }
 
-/// The four metric summaries stored per run.
+/// The metric summaries stored per run.
 #[derive(Debug, Deserialize)]
 struct StoredDegreeMetrics {
     complexity: MetricStats,
@@ -707,7 +707,17 @@ mod tests {
         let parts = parts.expect("all three are there");
         assert!((parts.total_delay.median - 5.0).abs() < 1e-9);
         assert!((parts.total_blocking.median - 120.7).abs() < 1e-9);
-        assert!((parts.blocking_share.median - 1.7).abs() < 1e-9);
+        let share = parts.blocking_share.expect("it is there");
+        assert!((share.median - 1.7).abs() < 1e-9);
+        assert!(parts.highest_blocking_course.is_none(), "it says none");
+        metrics["highest_blocking_course"] =
+            serde_json::json!({"course": "CS1", "plans": 3, "blocking": 9.5});
+        let parts = degree_stats_from_json(&metrics, 4).expect("parsed").parts;
+        let highest = parts.and_then(|parts| parts.highest_blocking_course);
+        assert_eq!(
+            highest.map(|highest| (highest.course, highest.plans)),
+            Some(("CS1".to_string(), 3))
+        );
     }
 
     #[test]

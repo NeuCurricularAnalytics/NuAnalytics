@@ -15,7 +15,7 @@ use crate::core::degree::{
     is_placeholder_course, parse_degree_auto, DegreeParseError, SamplingStrategy,
 };
 use crate::core::metrics::{ComplexityParts, ComplexityPartsReport};
-use crate::core::report::report_stats::HighestBlockingCourse;
+use crate::core::statistics::aggregator::HighestBlockingCourse;
 use crate::core::statistics::MetricStats;
 use crate::mcp::tools::shared::{
     DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_AUDIT_DEGREE, TOOL_VALIDATE_DEGREE,
@@ -299,7 +299,7 @@ pub struct AnalysisResponse {
     pub total_blocking: Option<MetricStatsJson>,
     /// The part of complexity that is blocking. `None` as `total_delay`.
     pub blocking_share: Option<MetricStatsJson>,
-    /// The course that holds up the most others over all the plans.
+    /// The course that holds up the most others in the most plans. `None` as `total_delay`.
     pub highest_blocking_course: Option<HighestBlockingCourse>,
     /// What the degree's requirements ask for and leave open, read from the document and so
     /// the same for any sample of its plans.
@@ -624,8 +624,9 @@ fn build_response(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> Analysi
         avg_chain_length: Some(metric_stats_json(&degree_stats.avg_chain_length)),
         total_delay: parts.map(|parts| metric_stats_json(&parts.total_delay)),
         total_blocking: parts.map(|parts| metric_stats_json(&parts.total_blocking)),
-        blocking_share: parts.map(|parts| metric_stats_json(&parts.blocking_share)),
-        highest_blocking_course: view.stats.highest_blocking_course(),
+        blocking_share: parts
+            .and_then(|parts| parts.blocking_share.as_ref().map(metric_stats_json)),
+        highest_blocking_course: parts.and_then(|parts| parts.highest_blocking_course.clone()),
         document_metrics: Some(DocumentMetrics::of(
             view.program,
             opts.elective_min_options

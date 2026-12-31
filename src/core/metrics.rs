@@ -24,6 +24,15 @@ pub type CentralityByCourse = HashMap<String, usize>;
 /// course?" independent of what comes after it.
 pub type ChainLengthByCourse = HashMap<String, usize>;
 
+/// A course that holds up others, and how many.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct BlockingCourse {
+    /// Its key.
+    pub course: String,
+    /// How many courses it holds up.
+    pub blocking: usize,
+}
+
 /// What a plan's complexity is made of. Two plans with the same complexity can be hard for
 /// different reasons: courses on long sequences, or courses that hold up many others.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -33,9 +42,9 @@ pub struct ComplexityParts {
     pub total_delay: usize,
     /// The blocking factors of all courses added up.
     pub total_blocking: usize,
-    /// The course that holds up the most others, and how many. The first by name where
-    /// several hold up as many, and none where no course holds up another.
-    pub highest_blocking: Option<(String, usize)>,
+    /// The course that holds up the most others. The first by name where several hold up as
+    /// many, and none where no course holds up another.
+    pub highest_blocking: Option<BlockingCourse>,
 }
 
 impl ComplexityParts {
@@ -47,9 +56,12 @@ impl ComplexityParts {
         Self {
             total_delay: courses.values().map(|course| course.delay).sum(),
             total_blocking: courses.values().map(|course| course.blocking).sum(),
-            highest_blocking: highest
-                .filter(|(_, blocking)| *blocking > 0)
-                .map(|(key, blocking)| (key.clone(), blocking)),
+            highest_blocking: highest.filter(|(_, blocking)| *blocking > 0).map(
+                |(key, blocking)| BlockingCourse {
+                    course: key.clone(),
+                    blocking,
+                },
+            ),
         }
     }
 
@@ -66,13 +78,11 @@ impl ComplexityParts {
     /// These as the outputs give them for a plan.
     #[must_use]
     pub fn report(&self) -> ComplexityPartsReport {
-        let (highest_blocking_course, highest_blocking) = self.highest_blocking.clone().unzip();
         ComplexityPartsReport {
             total_delay: self.total_delay,
             total_blocking: self.total_blocking,
             blocking_share: self.blocking_share(),
-            highest_blocking_course,
-            highest_blocking,
+            highest_blocking_course: self.highest_blocking.clone(),
         }
     }
 }
@@ -87,9 +97,7 @@ pub struct ComplexityPartsReport {
     /// The part of the complexity that is blocking.
     pub blocking_share: Option<f64>,
     /// The course that holds up the most others.
-    pub highest_blocking_course: Option<String>,
-    /// How many it holds up.
-    pub highest_blocking: Option<usize>,
+    pub highest_blocking_course: Option<BlockingCourse>,
 }
 
 /// Metrics for a single course
@@ -930,7 +938,11 @@ mod tests {
         let chain = parts(&[("A", &[]), ("B", &["A"]), ("C", &["B"])]);
         assert_eq!((chain.total_delay, chain.total_blocking), (9, 3));
         assert_eq!(chain.blocking_share(), Some(0.25));
-        assert_eq!(chain.highest_blocking, Some(("A".to_string(), 2)));
+        let top = BlockingCourse {
+            course: "A".to_string(),
+            blocking: 2,
+        };
+        assert_eq!(chain.highest_blocking, Some(top.clone()));
 
         let gates = parts(&[
             ("A", &[]),
@@ -941,7 +953,7 @@ mod tests {
         assert_eq!((gates.total_delay, gates.total_blocking), (8, 4));
         assert_eq!(gates.blocking_share(), Some(4.0 / 12.0));
         // Both hold up two courses, so the first by name.
-        assert_eq!(gates.highest_blocking, Some(("A".to_string(), 2)));
+        assert_eq!(gates.highest_blocking, Some(top));
 
         let apart = parts(&[("A", &[]), ("B", &[]), ("C", &[])]);
         assert_eq!((apart.total_delay, apart.total_blocking), (3, 0));

@@ -25,17 +25,6 @@ pub struct ReportStats {
     courses: HashMap<String, AggregatedCourseStats>,
 }
 
-/// The course that holds up the most others.
-#[derive(Debug, Clone, PartialEq, serde::Serialize)]
-pub struct HighestBlockingCourse {
-    /// Its key.
-    pub course: String,
-    /// How many courses it holds up, on average over the plans that have it.
-    pub blocking: f64,
-    /// How many plans have it.
-    pub plans: usize,
-}
-
 impl ReportStats {
     /// Build from already-reduced statistics, e.g. rows read back from the database.
     #[must_use]
@@ -72,28 +61,6 @@ impl ReportStats {
         self.courses.get(course_id)
     }
 
-    /// The course that holds up the most others over all the plans, with its blocking factor
-    /// in the plans that have it. A course few plans have weighs as little; the first by
-    /// name goes before one that weighs the same. `None` when no course holds up another.
-    #[must_use]
-    pub fn highest_blocking_course(&self) -> Option<HighestBlockingCourse> {
-        // Plans of a run, far below where an f64 stops being exact.
-        #[allow(clippy::cast_precision_loss)]
-        let weight = |stats: &AggregatedCourseStats| stats.blocking.mean * stats.plan_count as f64;
-        let mut highest: Option<&AggregatedCourseStats> = None;
-        for id in self.course_ids() {
-            let stats = &self.courses[&id];
-            if weight(stats) > highest.map_or(0.0, weight) {
-                highest = Some(stats);
-            }
-        }
-        highest.map(|stats| HighestBlockingCourse {
-            course: stats.course_id.clone(),
-            blocking: stats.blocking.mean,
-            plans: stats.plan_count,
-        })
-    }
-
     /// Every course that has a summary, in a stable order.
     ///
     /// Sorted, not raw `HashMap` order. The report sorts these by (is-major, complexity)
@@ -122,33 +89,6 @@ mod tests {
             blocking: 2,
             chain_length: 2,
         }
-    }
-
-    #[test]
-    fn the_highest_blocking_course_weighs_how_many_plans_have_it() {
-        let run = |plans: &[&[(&str, usize)]]| {
-            let mut aggregator = MetricsAggregator::new(AggregatorConfig::default());
-            for plan in plans {
-                let courses = plan.iter().map(|(course, blocking)| {
-                    let course_metrics = CourseMetrics {
-                        blocking: *blocking,
-                        ..metrics(10)
-                    };
-                    ((*course).to_string(), course_metrics)
-                });
-                aggregator.add_plan(&courses.collect(), 12.0);
-            }
-            ReportStats::from_aggregator(&aggregator).highest_blocking_course()
-        };
-        // B holds up more where it is, in one plan of three.
-        let gate = run(&[&[("A", 4), ("B", 9)], &[("A", 5)], &[("A", 6)]]).expect("a course");
-        assert_eq!(
-            (gate.course.as_str(), gate.blocking, gate.plans),
-            ("A", 5.0, 3)
-        );
-        let tie = run(&[&[("C", 2), ("B", 2)]]).expect("a course");
-        assert_eq!(tie.course, "B");
-        assert_eq!(run(&[&[("A", 0)]]), None, "none holds up another");
     }
 
     #[test]

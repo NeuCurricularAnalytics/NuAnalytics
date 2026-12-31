@@ -36,10 +36,11 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   same sampling. Null for a single plan.
 - **`blocking_share`** says why a degree is hard: the part of its complexity that comes from
   courses holding up others, and not from long sequences. Compare it between degrees of
-  similar complexity. `highest_blocking_course` is the course that holds up the most others,
-  `blocking` of them on average in the `plans` that have it. `total_delay` adds up the delay of
-  all courses; `longest_delay` is the longest single chain. The share and the totals are null
-  for a run stored before 0.9.
+  similar complexity. `highest_blocking_course` is the course that holds up the most others in
+  the most plans: in `plans` of them, `blocking` on average. Say in how many, since students
+  who choose another path have another one. `total_delay` adds up the delay of all courses;
+  `longest_delay` is the longest single chain. All of these are null for a run stored before
+  0.9.
 - **Plans differ only in their `major` and `elective` choices.** `supporting` and `gen_ed`
   requirements use one fixed choice in every plan. Say so when a user asks about every
   path a student could take.

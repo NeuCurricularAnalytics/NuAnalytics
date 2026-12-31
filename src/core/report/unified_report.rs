@@ -18,8 +18,7 @@ use crate::core::degree::json_parser::to_unified_value;
 use crate::core::metrics::{ComplexityParts, ComplexityPartsReport};
 use crate::core::models::DegreeProgram;
 use crate::core::report::plan_export::sanitize_filename;
-use crate::core::report::report_stats::ReportStats;
-use crate::core::statistics::aggregator::{MetricsAggregator, VariedStats};
+use crate::core::statistics::aggregator::{ComplexityStats, MetricsAggregator, VariedStats};
 use crate::core::statistics::DescriptiveStats;
 
 /// One term of a selected plan's schedule (mirrors the MCP `analyze_degree`
@@ -94,7 +93,6 @@ pub fn build_degree_report(
     // Degree-level metrics + sampling metadata.
     let degree_stats = aggregator.degree_stats();
     let parts = degree_stats.parts.as_ref();
-    let highest_blocking = ReportStats::from_aggregator(aggregator).highest_blocking_course();
     let selected_plans: Vec<SelectedPlanReport> = selected
         .iter()
         .map(|(category, plan)| SelectedPlanReport {
@@ -162,8 +160,9 @@ pub fn build_degree_report(
                     "avg_chain_length": degree_stats.avg_chain_length,
                     "total_delay": parts.map(|parts| &parts.total_delay),
                     "total_blocking": parts.map(|parts| &parts.total_blocking),
-                    "blocking_share": parts.map(|parts| &parts.blocking_share),
-                    "highest_blocking_course": highest_blocking,
+                    "blocking_share": parts.and_then(|parts| parts.blocking_share.as_ref()),
+                    "highest_blocking_course":
+                        parts.and_then(|parts| parts.highest_blocking_course.as_ref()),
                     // Read from the degree itself rather than its plans. In this block
                     // because `db import` stores it whole.
                     "document_metrics": document,
@@ -292,6 +291,8 @@ pub struct ProgramRollup {
     pub delay: VariedStats,
     /// Degree-level total-credits statistics.
     pub credits: VariedStats,
+    /// What the complexity is made of.
+    pub parts: Option<ComplexityStats>,
 }
 
 impl ProgramRollup {
@@ -307,6 +308,7 @@ impl ProgramRollup {
             complexity: stats.varied(&stats.total_complexity),
             delay: stats.varied(&stats.longest_delay),
             credits: stats.varied(&stats.total_credits),
+            parts: stats.parts,
         }
     }
 }
@@ -325,16 +327,22 @@ pub fn export_school_report_json(
     let program_values: Vec<Value> = programs
         .iter()
         .map(|p| {
+            let mut metrics = json!({
+                "complexity": p.complexity,
+                "delay": p.delay,
+                "credits": p.credits,
+            });
+            if let (Some(metrics), Ok(Value::Object(parts))) =
+                (metrics.as_object_mut(), serde_json::to_value(&p.parts))
+            {
+                metrics.extend(parts);
+            }
             json!({
                 "id": p.id,
                 "name": p.name,
                 "tags": p.tags,
                 "variations_run": p.variations_run,
-                "metrics": {
-                    "complexity": p.complexity,
-                    "delay": p.delay,
-                    "credits": p.credits,
-                }
+                "metrics": metrics,
             })
         })
         .collect();
@@ -603,6 +611,7 @@ mod tests {
             "{complexity}"
         );
         assert!((f(complexity, "median") - 15.0).abs() < 1e-9);
+        assert!(v["programs"][0]["metrics"]["blocking_share"]["mean"].is_f64());
     }
 
     #[test]

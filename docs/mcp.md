@@ -138,8 +138,10 @@ default), the degree as written, or `trimmed`, the degree
   [coefficient of variation](degree.md#output) over the plans, null for fewer than two. A
   stored program in `compare_degrees` has `complexity_cv`, `delay_cv` and `credits_cv`.
 - **`blocking_share`, `total_delay` and `total_blocking`** say
-  [what complexity is made of](degree.md#output), over the plans and for each selected plan. A
-  run stored before 0.9 does not have them.
+  [what complexity is made of](degree.md#output), over the plans, and for each selected plan of
+  a fresh analysis. `highest_blocking_course` is the course that holds up the most others in the
+  most plans. A run stored before 0.9 does not have them. For a stored program,
+  `compare_degrees` has `blocking_share_mean`.
 - **`fresh=true`** analyzes a stored program again instead. For `compare_degrees` it is
   `metrics="fresh"`. The settings that shape a run (`max_plans`, `include_courses`,
   `random_seed`, `analysis_timeout_seconds` and `target_course`) are refused for a stored
