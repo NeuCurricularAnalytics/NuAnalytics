@@ -27,7 +27,7 @@ use crate::core::degree::{
 use crate::core::metrics::compute_all_metrics;
 use crate::core::models::course_graph::{CourseNode, PrerequisiteEdge, PrerequisiteType};
 use crate::core::models::{CourseGraph, DegreeProgram, School, DAG};
-use crate::core::report::inputs::{build_equivalence_map, build_school_from_program};
+use crate::core::report::inputs::{build_equivalence_map, build_school_from_program, Equivalences};
 use crate::core::report::report_stats::ReportStats;
 use crate::core::report::term_scheduler::{
     course_credits_with_fallback, SchedulerConfig, TermScheduler,
@@ -147,7 +147,7 @@ pub struct DegreeAnalysis {
     /// Its courses, keyed by document key.
     pub school: School,
     /// Each course's equivalents, from `{A, B}` groups.
-    pub equivalences: HashMap<String, HashSet<String>>,
+    pub equivalences: Equivalences,
     /// The generator configuration the run used, seed included.
     pub gen_config: PlanGeneratorConfig,
     /// Every analyzed plan's metrics.
@@ -308,7 +308,7 @@ struct LoopContext<'a> {
     program: &'a DegreeProgram,
     graph: &'a CourseGraph,
     school: &'a School,
-    equivalences: &'a HashMap<String, HashSet<String>>,
+    equivalences: &'a Equivalences,
     exclude_from_prereqs: &'a HashSet<String>,
     gen_config: &'a PlanGeneratorConfig,
 }
@@ -846,7 +846,7 @@ fn group_prereqs_by_or_group(
 fn expand_courses_with_prerequisites(
     courses: &[String],
     graph: &CourseGraph,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     exclude_from_prereqs: &HashSet<String>,
     protected_courses: &HashSet<String>,
 ) -> Vec<String> {
@@ -882,11 +882,9 @@ fn expand_courses_with_prerequisites(
                 // Satisfied by an equivalent already in the plan — never by the course
                 // itself, which cannot be its own prerequisite (see
                 // `plan_dag::equivalent_in_plan`).
-                let has_equivalent = equivalences.get(&prereq).is_some_and(|equivs| {
-                    equivs
-                        .iter()
-                        .any(|e| *e != course_key && expanded.contains(e))
-                });
+                let has_equivalent = equivalences
+                    .of(&prereq)
+                    .any(|e| e != course_key && expanded.contains(e));
 
                 if !has_equivalent && !expanded.contains(&prereq) {
                     expanded.insert(prereq.clone());
@@ -935,7 +933,7 @@ fn expand_courses_with_prerequisites(
 fn find_redundant_prerequisites(
     courses: &HashSet<String>,
     graph: &CourseGraph,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     include_courses: &HashSet<String>,
 ) -> Vec<String> {
     let usage = prerequisite_usage(courses, graph, include_courses);
@@ -1034,22 +1032,16 @@ fn prerequisite_usage(
 /// Plan courses nothing depends on whose equivalent, also in the plan, is depended on.
 fn redundant_by_equivalence(
     courses: &HashSet<String>,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     usage: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
     let used = |c: &str| usage.get(c).is_some_and(|u| !u.is_empty());
-    let mut redundant = Vec::new();
-    for (course, equivs) in courses
-        .iter()
-        .filter_map(|c| Some((c, equivalences.get(c)?)))
-    {
-        for equiv in equivs {
-            if equiv != course && courses.contains(equiv) && !used(course) && used(equiv) {
-                redundant.push(course.clone());
-            }
-        }
-    }
-    redundant
+    let stands_in = |course: &str| {
+        let mut others = equivalences.of(course).filter(|other| *other != course);
+        others.any(|other| courses.contains(other) && used(other))
+    };
+    let redundant = courses.iter().filter(|c| !used(c) && stands_in(c));
+    redundant.cloned().collect()
 }
 
 /// Options of an OR-group with several options in the plan that nothing depends on,
@@ -1236,7 +1228,7 @@ mod tests {
     #[test]
     fn test_redundancy_prunes_the_branch_the_dag_does_not_draw() {
         let graph = math156_graph();
-        let none = HashMap::new();
+        let none = Equivalences::default();
         let mut redundant = find_redundant_prerequisites(
             &set(&["MATH124", "MATH126", "MATH127", "MATH156"]),
             &graph,
@@ -1412,7 +1404,7 @@ courses:
         let equivalences =
             crate::core::report::inputs::build_equivalence_map(&program.requirements);
         assert!(
-            equivalences["CS4820"].contains("CS2800"),
+            equivalences.of("CS4820").any(|course| course == "CS2800"),
             "the slot is an equivalence"
         );
         let none = HashSet::new();
@@ -1462,7 +1454,7 @@ courses:
         let (program, _) = crate::core::degree::parse_degree_auto(yaml).expect("parse degree");
 
         let graph = CourseGraph::from_degree_program(&program).graph;
-        let equivalences = HashMap::new();
+        let equivalences = Equivalences::default();
         let exclude = HashSet::new();
         let protected = HashSet::new();
         // The plan as the generator produces it: both required core courses plus

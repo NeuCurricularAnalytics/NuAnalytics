@@ -91,7 +91,7 @@ type OrGroupsMap = BTreeMap<usize, Vec<(String, PrerequisiteChain)>>;
 type StructuredChainEdgeResult = (Vec<Vec<String>>, OrGroupsMap);
 
 /// Represents a structured prerequisite chain with parallel branches
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PrerequisiteChain {
     /// Parallel branches that must all be satisfied (AND relationship)
     /// Each branch is an ordered list from leaf to immediate prereq
@@ -347,6 +347,64 @@ pub struct CourseGraph {
     /// Cached topological order (if no cycles), from leaves to roots
     topo_order: Option<Vec<String>>,
 }
+
+/// A search through prerequisites: where it is, and what it has found.
+struct Walk<T> {
+    /// The courses on the way here.
+    visiting: HashSet<String>,
+    /// How often the way led back to one of them.
+    cycles_met: usize,
+    /// How many courses were worked out.
+    steps: usize,
+    /// The answers that do not depend on the way.
+    known: HashMap<String, Option<T>>,
+    /// Works every answer out again, to compare with.
+    #[cfg(test)]
+    keeps_nothing: bool,
+}
+
+#[cfg(test)]
+impl<T> Walk<T> {
+    fn that_keeps_nothing() -> Self {
+        Self {
+            keeps_nothing: true,
+            ..Self::default()
+        }
+    }
+}
+
+impl<T> Default for Walk<T> {
+    fn default() -> Self {
+        Self {
+            visiting: HashSet::new(),
+            cycles_met: 0,
+            steps: 0,
+            known: HashMap::new(),
+            #[cfg(test)]
+            keeps_nothing: false,
+        }
+    }
+}
+
+/// A search whose answer for a course depends on the way to it, so that none can be kept.
+#[derive(Default)]
+struct StructuredWalk {
+    /// The courses on the way here.
+    visiting: HashSet<String>,
+    /// The work done: the courses looked at, and those in the chains made of them.
+    steps: usize,
+    /// How much may be done.
+    most: usize,
+}
+
+/// The most work of a [`StructuredWalk`]. Most real ones take some hundreds of steps, and the
+/// longest 31,000.
+const MOST_STRUCTURED_STEPS: usize = 100_000;
+
+/// The courses a [`Walk`] works out before it keeps every answer, those a cycle was met for too.
+/// Such an answer may not be the shortest, but there can be more ways around a tangle of cycles
+/// than anyone can walk. A search in a real degree works out 49 courses at most.
+const MOST_STEPS_AROUND_CYCLES: usize = 10_000;
 
 impl CourseGraph {
     /// Build a course graph from a degree program
@@ -635,35 +693,66 @@ impl CourseGraph {
     /// The minimum chain depth, or None if the course doesn't exist or has cycles
     #[must_use]
     pub fn min_prerequisite_depth(&self, course_key: &str) -> Option<usize> {
-        self.min_depth_recursive(course_key, &mut HashSet::new())
+        self.min_depth_recursive(course_key, &mut Walk::default())
     }
 
     /// Recursive helper for minimum depth calculation
     ///
     /// Uses cycle detection to compute minimum depth through prerequisites.
-    fn min_depth_recursive(
+    fn min_depth_recursive(&self, course_key: &str, walk: &mut Walk<usize>) -> Option<usize> {
+        // Base case: no prerequisites
+        self.walk_course(
+            course_key,
+            walk,
+            || 0,
+            |edges, _, walk| self.calculate_min_depth_from_edges(edges, walk),
+        )
+    }
+
+    /// The answer for one course of a search through prerequisites: `empty` for a course without
+    /// any, else `search` over its edges. `None` where the way leads back to a course it came
+    /// through, or to one that is not there.
+    ///
+    /// An answer is worked out once for each course, or a search would walk every way to it, of
+    /// which twenty terms of two alternatives have a million. One that a cycle was met for is
+    /// only right on the way it was met on, and is not kept (see [`MOST_STEPS_AROUND_CYCLES`]).
+    fn walk_course<T: Clone>(
         &self,
         course_key: &str,
-        visiting: &mut HashSet<String>,
-    ) -> Option<usize> {
-        // Cycle detection
-        if visiting.contains(course_key) {
+        walk: &mut Walk<T>,
+        empty: impl FnOnce() -> T,
+        search: impl FnOnce(
+            &[&PrerequisiteEdge],
+            &prerequisite_parser::OrBranches,
+            &mut Walk<T>,
+        ) -> Option<T>,
+    ) -> Option<T> {
+        if walk.visiting.contains(course_key) {
+            walk.cycles_met += 1;
             return None;
         }
-
+        if let Some(known) = walk.known.get(course_key) {
+            return known.clone();
+        }
         let node = self.nodes.get(course_key)?;
         let prereq_edges = filter_true_prerequisites(&node.prerequisites);
-
-        // Base case: no prerequisites
         if prereq_edges.is_empty() {
-            return Some(0);
+            return Some(empty());
         }
 
-        visiting.insert(course_key.to_string());
-        let result = self.calculate_min_depth_from_edges(&prereq_edges, visiting);
-        visiting.remove(course_key);
-
-        result
+        let cycles_before = walk.cycles_met;
+        walk.steps += 1;
+        walk.visiting.insert(course_key.to_string());
+        let answer = search(&prereq_edges, &node.or_branches, walk);
+        walk.visiting.remove(course_key);
+        if walk.cycles_met == cycles_before || walk.steps > MOST_STEPS_AROUND_CYCLES {
+            walk.known.insert(course_key.to_string(), answer.clone());
+        }
+        #[cfg(test)]
+        if walk.keeps_nothing {
+            walk.known.clear();
+        }
+        answer
     }
 
     /// Calculate minimum depth from prerequisite edges
@@ -674,13 +763,13 @@ impl CourseGraph {
     fn calculate_min_depth_from_edges(
         &self,
         prereq_edges: &[&PrerequisiteEdge],
-        visiting: &mut HashSet<String>,
+        walk: &mut Walk<usize>,
     ) -> Option<usize> {
         let mut required_depths = Vec::new();
         let mut or_group_depths: HashMap<usize, Vec<usize>> = HashMap::new();
 
         for edge in prereq_edges {
-            let prereq_depth = self.min_depth_recursive(&edge.prerequisite, visiting)?;
+            let prereq_depth = self.min_depth_recursive(&edge.prerequisite, walk)?;
 
             match edge.prereq_type {
                 PrerequisiteType::Required => {
@@ -758,7 +847,7 @@ impl CourseGraph {
             subject.as_deref(),
             plan_courses,
             exclude_courses,
-            &mut HashSet::new(),
+            &mut Walk::default(),
         )
     }
 
@@ -772,32 +861,18 @@ impl CourseGraph {
         preferred_subject: Option<&str>,
         plan_courses: &HashSet<String>,
         exclude_courses: &HashSet<String>,
-        visiting: &mut HashSet<String>,
+        walk: &mut Walk<Vec<String>>,
     ) -> Option<Vec<String>> {
-        // Cycle detection
-        if visiting.contains(course_key) {
-            return None;
-        }
-
-        let node = self.nodes.get(course_key)?;
-        let prereq_edges = filter_true_prerequisites(&node.prerequisites);
-
-        if prereq_edges.is_empty() {
-            return Some(Vec::new());
-        }
-
-        visiting.insert(course_key.to_string());
-        let result = self.collect_min_chain_from_edges_with_exclusions(
-            &prereq_edges,
-            &node.or_branches,
-            preferred_subject,
-            plan_courses,
-            exclude_courses,
-            visiting,
-        );
-        visiting.remove(course_key);
-
-        result
+        self.walk_course(course_key, walk, Vec::new, |edges, or_branches, walk| {
+            self.collect_min_chain_from_edges_with_exclusions(
+                edges,
+                or_branches,
+                preferred_subject,
+                plan_courses,
+                exclude_courses,
+                walk,
+            )
+        })
     }
 
     /// Collect minimum chain from prerequisite edges with exclusions
@@ -812,7 +887,7 @@ impl CourseGraph {
         preferred_subject: Option<&str>,
         plan_courses: &HashSet<String>,
         exclude_courses: &HashSet<String>,
-        visiting: &mut HashSet<String>,
+        walk: &mut Walk<Vec<String>>,
     ) -> Option<Vec<String>> {
         let mut result_chain = Vec::new();
         // Ordered, so groups resolve in the same order in every process: each chosen chain
@@ -823,20 +898,20 @@ impl CourseGraph {
         // Process each edge by type. A chain is computed only where it is used: not for a
         // member of a multi-course group, whose branches are costed below.
         for edge in prereq_edges {
-            let chain_of = |visiting: &mut HashSet<String>| {
+            let chain_of = |walk: &mut Walk<Vec<String>>| {
                 self.min_chain_recursive_with_exclusions(
                     &edge.prerequisite,
                     preferred_subject,
                     plan_courses,
                     exclude_courses,
-                    visiting,
+                    walk,
                 )
             };
 
             match edge.prereq_type {
                 PrerequisiteType::Required => {
                     // Required prereqs must succeed - if cycle, we fail
-                    let chain = chain_of(visiting)?;
+                    let chain = chain_of(walk)?;
                     result_chain.push(edge.prerequisite.clone());
                     result_chain.extend(chain);
                 }
@@ -844,7 +919,7 @@ impl CourseGraph {
                     // Optional prereqs - skip if cycle, try alternatives. A group with
                     // multi-course branches is resolved by branch below, not by member.
                     if let Some(group) = edge.or_group.filter(|g| !or_branches.contains_key(g)) {
-                        if let Some(chain) = chain_of(visiting) {
+                        if let Some(chain) = chain_of(walk) {
                             or_groups
                                 .entry(group)
                                 .or_default()
@@ -862,7 +937,7 @@ impl CourseGraph {
             preferred_subject,
             plan_courses,
             exclude_courses,
-            visiting,
+            walk,
         );
 
         // Select best option from each OR-group, in group order, preferring courses in plan
@@ -919,7 +994,7 @@ impl CourseGraph {
         preferred_subject: Option<&str>,
         plan_courses: &HashSet<String>,
         exclude_courses: &HashSet<String>,
-        visiting: &mut HashSet<String>,
+        walk: &mut Walk<Vec<String>>,
     ) -> BTreeMap<usize, Vec<BranchOption>> {
         let mut branch_groups: BTreeMap<usize, Vec<BranchOption>> = BTreeMap::new();
         for (group, branches) in or_branches {
@@ -935,7 +1010,7 @@ impl CourseGraph {
                         preferred_subject,
                         plan_courses,
                         exclude_courses,
-                        visiting,
+                        walk,
                     )
                     .map(|c| chain.extend(c))
                     .is_some()
@@ -961,13 +1036,45 @@ impl CourseGraph {
     /// 3. Picks shortest chain among remaining options
     #[must_use]
     pub fn structured_prerequisite_chain(&self, course_key: &str) -> Option<PrerequisiteChain> {
+        self.structured_prerequisite_chain_within(course_key, &mut { MOST_STRUCTURED_STEPS })
+    }
+
+    /// [`Self::structured_prerequisite_chain`] for one of many courses, which share the work that
+    /// may be done: each takes what it needs off `steps_left`. A course that needs more than is
+    /// left, or than one course may take, has its shortest chain as one branch.
+    #[must_use]
+    pub fn structured_prerequisite_chain_within(
+        &self,
+        course_key: &str,
+        steps_left: &mut usize,
+    ) -> Option<PrerequisiteChain> {
         let subject = extract_subject(course_key);
-        self.build_structured_chain(
+        let most = MOST_STRUCTURED_STEPS.min(*steps_left);
+        let mut walk = StructuredWalk {
+            most,
+            ..StructuredWalk::default()
+        };
+        let chain =
+            self.build_structured_chain(course_key, subject.as_deref(), &mut walk, &HashSet::new());
+        if walk.steps <= most {
+            *steps_left -= walk.steps;
+            return chain;
+        }
+        // Too many ways to look at each: the shortest chain, as one branch.
+        let mut shortest = Walk::default();
+        let chain = self.min_chain_recursive_with_exclusions(
             course_key,
             subject.as_deref(),
-            &mut HashSet::new(),
             &HashSet::new(),
-        )
+            &HashSet::new(),
+            &mut shortest,
+        );
+        *steps_left = steps_left.saturating_sub(walk.steps + shortest.steps);
+        let chain = chain?;
+        Some(PrerequisiteChain {
+            total_courses: chain.len(),
+            branches: vec![chain.into_iter().rev().collect()],
+        })
     }
 
     /// Build a structured chain recursively
@@ -975,17 +1082,18 @@ impl CourseGraph {
     /// # Arguments
     /// * `course_key` - The course to build chain for
     /// * `preferred_subject` - Subject to prefer in OR choices
-    /// * `visiting` - Courses currently being visited (for cycle detection)
+    /// * `walk` - Courses currently being visited (for cycle detection), and the work done
     /// * `sibling_required` - Courses that are siblings (AND requirements at same level)
     fn build_structured_chain(
         &self,
         course_key: &str,
         preferred_subject: Option<&str>,
-        visiting: &mut HashSet<String>,
+        walk: &mut StructuredWalk,
         sibling_required: &HashSet<String>,
     ) -> Option<PrerequisiteChain> {
+        walk.steps += 1;
         // Cycle detection
-        if visiting.contains(course_key) {
+        if walk.visiting.contains(course_key) || walk.steps > walk.most {
             return None;
         }
 
@@ -996,14 +1104,14 @@ impl CourseGraph {
             return Some(PrerequisiteChain::empty());
         }
 
-        visiting.insert(course_key.to_string());
+        walk.visiting.insert(course_key.to_string());
         let result = self.collect_structured_chain_from_edges(
             &prereq_edges,
             preferred_subject,
-            visiting,
+            walk,
             sibling_required,
         );
-        visiting.remove(course_key);
+        walk.visiting.remove(course_key);
 
         result
     }
@@ -1015,7 +1123,7 @@ impl CourseGraph {
         &self,
         prereq_edges: &[&PrerequisiteEdge],
         preferred_subject: Option<&str>,
-        visiting: &mut HashSet<String>,
+        walk: &mut StructuredWalk,
         sibling_required: &HashSet<String>,
     ) -> Option<PrerequisiteChain> {
         // Collect direct required prereqs as siblings for recursive calls
@@ -1025,7 +1133,7 @@ impl CourseGraph {
         let (required_branches, or_groups) = self.process_edges_for_structured_chain(
             prereq_edges,
             preferred_subject,
-            visiting,
+            walk,
             &direct_required,
         )?;
 
@@ -1040,6 +1148,7 @@ impl CourseGraph {
         // Merge overlapping branches and create result
         let merged = merge_overlapping_branches(all_branches);
         let total_courses = merged.iter().flatten().collect::<HashSet<_>>().len();
+        walk.steps += total_courses;
 
         Some(PrerequisiteChain {
             branches: merged,
@@ -1054,7 +1163,7 @@ impl CourseGraph {
         &self,
         prereq_edges: &[&PrerequisiteEdge],
         preferred_subject: Option<&str>,
-        visiting: &mut HashSet<String>,
+        walk: &mut StructuredWalk,
         direct_required: &HashSet<String>,
     ) -> Option<StructuredChainEdgeResult> {
         let mut required_branches: Vec<Vec<String>> = Vec::new();
@@ -1064,7 +1173,7 @@ impl CourseGraph {
             let sub_chain = self.build_structured_chain(
                 &edge.prerequisite,
                 preferred_subject,
-                visiting,
+                walk,
                 direct_required,
             );
 
@@ -2574,5 +2683,149 @@ courses:
 
         // Should remove one edge from each cycle
         assert_eq!(removed.len(), 2);
+    }
+
+    /// The graph of courses with these prerequisites.
+    fn graph_of(courses: &[(String, Option<String>)]) -> CourseGraph {
+        let courses = courses.iter().map(|(key, needs)| {
+            let mut course = Course::new(key.clone(), key.clone(), "1".to_string(), 3.0);
+            course.prerequisites_raw.clone_from(needs);
+            (key.clone(), course)
+        });
+        let program = DegreeProgram {
+            degree: crate::core::models::Degree::default(),
+            requirements: HashMap::new(),
+            courses: courses.collect(),
+            conversion_warnings: Vec::new(),
+            corrections_applied: Vec::new(),
+        };
+        CourseGraph::from_degree_program(&program).graph
+    }
+
+    /// `terms` terms of two courses, each of which needs one of the two before it, or both.
+    fn ladder(terms: usize, between: char) -> CourseGraph {
+        let courses = (0..terms).flat_map(|term| ["A", "B"].map(|side| (side, term)));
+        let courses: Vec<(String, Option<String>)> = courses
+            .map(|(side, term)| {
+                let before = term.checked_sub(1);
+                let needs = before.map(|before| format!("A{before} {between} B{before}"));
+                (format!("{side}{term}"), needs)
+            })
+            .collect();
+        graph_of(&courses)
+    }
+
+    #[test]
+    fn a_course_is_looked_at_once_and_not_on_every_way_to_it() {
+        // There are 2^60 ways, so this ends only if they are not walked.
+        for (between, courses) in [('|', 59), ('&', 118)] {
+            let graph = ladder(60, between);
+            assert_eq!(graph.min_prerequisite_depth("A59"), Some(59), "{between}");
+            let chain = graph.min_prerequisite_chain("A59").expect("a chain");
+            assert_eq!(chain.len(), courses, "{between}");
+            let structured = graph.structured_prerequisite_chain("A59").expect("a chain");
+            assert_eq!(structured.total_courses, courses, "{between}");
+            assert_eq!(structured.branches[0].len(), courses);
+            assert_eq!(
+                structured.branches[0].last().map(String::as_str),
+                Some("A58")
+            );
+        }
+        // A small one has all its branches, as long as there is work left for it.
+        let graph = ladder(4, '&');
+        let whole = graph.structured_prerequisite_chain("A3").expect("a chain");
+        let mut left = 100;
+        assert_eq!(
+            graph
+                .structured_prerequisite_chain_within("A3", &mut left)
+                .as_ref(),
+            Some(&whole)
+        );
+        assert!((1..100).contains(&left), "{left}");
+        let mut none = 5;
+        let cut = graph
+            .structured_prerequisite_chain_within("A3", &mut none)
+            .expect("a chain");
+        assert_eq!((none, cut.branches.len(), cut.total_courses), (0, 1, 6));
+    }
+
+    /// Each course needs any two of the twelve, itself among them, in as many ways as there are.
+    #[test]
+    fn a_tangle_of_cycles_is_not_walked_every_way() {
+        let courses: Vec<(String, Option<String>)> = (0..12)
+            .map(|course| {
+                let ways = (0..12).map(|a| format!("(T{a} & T{})", (a + course + 1) % 12));
+                (
+                    format!("T{course}"),
+                    Some(ways.collect::<Vec<_>>().join(" | ")),
+                )
+            })
+            .collect();
+        let graph = graph_of(&courses);
+        // No way ends, so there is no chain.
+        assert_eq!(graph.min_prerequisite_chain("T0"), None);
+        assert_eq!(graph.min_prerequisite_depth("T0"), None);
+        assert_eq!(graph.structured_prerequisite_chain("T0"), None);
+    }
+
+    /// Kept answers are the ones that walking every way gives, in graphs with cycles too.
+    #[test]
+    fn answers_that_are_kept_are_those_of_a_walk_without_keeping() {
+        let mut state = 0x2545_F491_4F6C_DD1D_u64;
+        let mut below = |most: usize| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            usize::try_from(state % most as u64).expect("small")
+        };
+        let mut with_cycles = 0;
+        for _ in 0..600 {
+            let count = 3 + below(5);
+            let courses: Vec<(String, Option<String>)> = (0..count)
+                .map(|course| {
+                    let needs = (0..below(4)).map(|place| {
+                        // Mostly one of those before it, and at times any, itself included.
+                        let needed = if below(4) == 0 {
+                            below(count)
+                        } else {
+                            below(course.max(1))
+                        };
+                        let sign = [" & ", " | "][below(2)];
+                        format!("{}C{needed}", if place == 0 { "" } else { sign })
+                    });
+                    let needs: String = needs.collect();
+                    (format!("C{course}"), (!needs.is_empty()).then_some(needs))
+                })
+                .collect();
+            let graph = graph_of(&courses);
+            with_cycles += usize::from(graph.has_cycles());
+            let (plan, exclude) = (
+                HashSet::from(["C1".to_string()]),
+                HashSet::from(["C2".to_string()]),
+            );
+            for (course, _) in &courses {
+                let depth = |walk: &mut Walk<usize>| graph.min_depth_recursive(course, walk);
+                let chain = |walk: &mut Walk<Vec<String>>| {
+                    graph.min_chain_recursive_with_exclusions(
+                        course,
+                        Some("C"),
+                        &plan,
+                        &exclude,
+                        walk,
+                    )
+                };
+                assert_eq!(
+                    depth(&mut Walk::default()),
+                    depth(&mut Walk::that_keeps_nothing()),
+                    "{courses:?}"
+                );
+                assert_eq!(
+                    chain(&mut Walk::default()),
+                    chain(&mut Walk::that_keeps_nothing()),
+                    "{course} in {courses:?}"
+                );
+            }
+        }
+        assert!(with_cycles > 100, "{with_cycles}");
     }
 }

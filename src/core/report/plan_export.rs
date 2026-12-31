@@ -11,6 +11,7 @@ use crate::core::degree::plan_dag::build_plan_dag;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
 use crate::core::models::{Course, CourseGraph, Degree, Plan, School, DAG};
 use crate::core::planner::csv_format::{field, quoted};
+use crate::core::report::inputs::Equivalences;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::statistics::aggregator::{AggregatedDegreeStats, MetricStats};
 use std::collections::{HashMap, HashSet};
@@ -212,7 +213,7 @@ pub struct PlanGraphSource<'a> {
     /// The degree's course graph, cycles broken.
     pub graph: &'a CourseGraph,
     /// Every course's equivalents.
-    pub equivalences: &'a HashMap<String, HashSet<String>>,
+    pub equivalences: &'a Equivalences,
     /// Courses the run took into every plan.
     pub include_courses: &'a [String],
 }
@@ -848,7 +849,7 @@ mod tests {
     #[derive(Default)]
     struct NoGraph {
         graph: CourseGraph,
-        equivalences: HashMap<String, HashSet<String>>,
+        equivalences: Equivalences,
     }
 
     impl NoGraph {

@@ -10,6 +10,7 @@ use crate::core::models::{Degree, DegreeProgram, School};
 use crate::core::report::charts;
 use crate::core::report::choice_section;
 use crate::core::report::graduates_section::{self, GraduatesAnswer};
+use crate::core::report::inputs::Equivalences;
 use crate::core::report::markup::{escape_html, fill_template};
 use crate::core::report::plan_charts::{self, RunOrigin};
 use crate::core::report::plan_export::sanitize_filename;
@@ -41,7 +42,7 @@ pub struct DegreeReportContext<'a> {
     /// Selected special plans
     pub selected_plans: &'a SelectedPlans,
     /// Map from course key to equivalent courses
-    pub equivalences: &'a std::collections::HashMap<String, std::collections::HashSet<String>>,
+    pub equivalences: &'a Equivalences,
     /// Where the plans and the statistics come from.
     pub origin: RunOrigin<'a>,
     /// Who completes the program, for a report that was asked to say.
@@ -58,7 +59,7 @@ impl<'a> DegreeReportContext<'a> {
         document: &'a DocumentMetrics,
         stats: &'a ReportStats,
         selected_plans: &'a SelectedPlans,
-        equivalences: &'a std::collections::HashMap<String, std::collections::HashSet<String>>,
+        equivalences: &'a Equivalences,
     ) -> Self {
         Self {
             school,
@@ -740,7 +741,7 @@ mod tests {
         degree: &Degree,
         stats: &'a ReportStats,
         selected: &'a SelectedPlans,
-        equivalences: &'a HashMap<String, std::collections::HashSet<String>>,
+        equivalences: &'a Equivalences,
     ) -> DegreeReportContext<'a> {
         let program = DegreeProgram {
             degree: degree.clone(),
@@ -830,7 +831,7 @@ mod tests {
         let degree = create_test_degree();
         let aggregator = create_test_aggregator();
         let selected = create_test_selected_plans();
-        let equivalences = std::collections::HashMap::new();
+        let equivalences = Equivalences::default();
 
         let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
         let gen = DegreeReportGenerator::new();
@@ -909,7 +910,7 @@ mod tests {
         let school = create_test_school();
         let degree = create_test_degree();
         let aggregator = create_test_aggregator();
-        let equivalences = std::collections::HashMap::new();
+        let equivalences = Equivalences::default();
         let selected = SelectedPlans {
             shortest: Some(make_test_scored_plan("CS1000", 8, 50)),
             longest: Some(make_test_scored_plan("CS1000", 12, 80)),
@@ -997,7 +998,7 @@ mod tests {
         selected.shortest = Some(plan);
 
         let stats = ReportStats::from_aggregator(&aggregator);
-        let equivalences = HashMap::new();
+        let equivalences = Equivalences::default();
         let ctx = context(&school, &degree, &stats, &selected, &equivalences);
         let html = DegreeReportGenerator::new().render(&ctx).unwrap();
         assert_hostile_is_escaped(&html);
@@ -1020,7 +1021,7 @@ mod tests {
         degree.major_subjects = Some(["CS", "MATH-UA", "CSCI"].map(str::to_string).to_vec());
         let stats = create_test_aggregator();
         let selected = create_test_selected_plans();
-        let equivalences = HashMap::new();
+        let equivalences = Equivalences::default();
         let ctx = context(&school, &degree, &stats, &selected, &equivalences);
         for (course, major) in [
             ("CS1000", true),
@@ -1047,7 +1048,7 @@ mod tests {
         let school = create_test_school();
         let degree = create_test_degree();
         let aggregator = create_test_aggregator();
-        let equivalences = std::collections::HashMap::new();
+        let equivalences = Equivalences::default();
         let selected = SelectedPlans {
             shortest: None,
             longest: None,
@@ -1068,7 +1069,7 @@ mod tests {
         let degree = create_test_degree();
         let aggregator = create_test_aggregator();
         let selected = create_test_selected_plans();
-        let equivalences = std::collections::HashMap::new();
+        let equivalences = Equivalences::default();
 
         let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
         assert_eq!(ctx.degree.name, "Computer Science");

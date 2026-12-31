@@ -185,27 +185,51 @@ pub struct DeepChainResult {
     pub branches: Vec<Vec<String>>,
 }
 
+/// What [`find_deep_chains`] found.
+#[derive(Debug, Clone, Default)]
+pub struct DeepChains {
+    /// The courses with a deep chain, the longest first.
+    pub found: Vec<DeepChainResult>,
+    /// How many courses were not looked at, because those before them took all the work the
+    /// search may do.
+    pub not_checked: usize,
+}
+
+/// The most work the chains of all courses of one degree may take. Real ones take up to 77,000
+/// steps, and a made-up one, of twenty terms with two alternatives each, would take all day.
+const MOST_CHAIN_STEPS: usize = 400_000;
+
 /// Find courses with deep prerequisite chains (at or above `threshold`).
 ///
 /// Only courses that are "in scope" (matching major subjects or appearing in
-/// requirements) are considered. Returns a list ordered by maximum chain
-/// length descending then course key alphabetically.
+/// requirements) are considered. The list is ordered by maximum chain length
+/// descending then course key alphabetically.
 #[must_use]
 pub fn find_deep_chains(
     program: &DegreeProgram,
     graph_result: &CourseGraphResult,
     threshold: usize,
-) -> Vec<DeepChainResult> {
+) -> DeepChains {
     let major_subjects = program.degree.major_subjects.as_ref();
     let requirement_courses = collect_requirement_courses(program);
     let mut deep = Vec::new();
+    let mut steps_left = MOST_CHAIN_STEPS;
+    let mut not_checked = 0;
 
-    for key in graph_result.graph.course_keys() {
+    // In order, so that the same courses have their share of the work every time.
+    let mut keys = graph_result.graph.course_keys();
+    keys.sort_unstable();
+    for key in keys {
         if !is_course_in_scope(key, major_subjects, &requirement_courses) {
             continue;
         }
+        if steps_left == 0 {
+            not_checked += 1;
+            continue;
+        }
 
-        if let Some(chain) = graph_result.graph.structured_prerequisite_chain(key) {
+        let graph = &graph_result.graph;
+        if let Some(chain) = graph.structured_prerequisite_chain_within(key, &mut steps_left) {
             let max_branch_len = chain.branch_lengths().into_iter().max().unwrap_or(0);
             if max_branch_len >= threshold {
                 deep.push(DeepChainResult {
@@ -223,7 +247,10 @@ pub fn find_deep_chains(
         let b_max = parse_max_chain_length(&b.branch_lengths);
         b_max.cmp(&a_max).then_with(|| a.course.cmp(&b.course))
     });
-    deep
+    DeepChains {
+        found: deep,
+        not_checked,
+    }
 }
 
 /// Collect all course keys referenced in the program's requirements.

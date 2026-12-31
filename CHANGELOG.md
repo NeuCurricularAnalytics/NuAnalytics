@@ -140,9 +140,19 @@ project uses semantic versioning.
   when it is read. Either could fill the machine's memory with placeholder courses.
 - `config set` refuses a number too large for the configuration file. It wrote one, and the
   file could not be read again.
-- Control characters in a degree's name are no longer passed on to the terminal.
 - Centrality is counted in one pass over the courses. The values are the same; a degree with
   very many prerequisite paths no longer takes minutes for it.
+- `degree audit` and `degree analyze` no longer hang on a degree where every course needs one of
+  two before it, term after term: the search for the shortest prerequisite chain walked every
+  way to a course, and now answers once for each. No result changes. Where a course's branches
+  are too many to list, the audit shows its shortest chain, and where a degree's are, it says
+  how many courses it did not check (`deep_chains_not_checked` in `audit_degree`).
+- An entry of interchangeable courses, `{A, B, C, …}`, is kept once in memory. A copy for each
+  of its courses took 1.3 GB for 4,000 names.
+- A degree whose prerequisites ask for more than 500 courses in a row is refused when it is
+  read. A chain of 2,000 ended the MCP server. No corpus degree asks for more than 13.
+- A degree's text can no longer write control characters to the terminal from any of the
+  `degree` commands.
 
 ## [0.8.0] — 2026-12-30
 

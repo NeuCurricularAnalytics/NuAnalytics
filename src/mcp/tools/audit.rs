@@ -6,8 +6,8 @@
 
 use crate::core::degree::audit::{
     detect_lowest_course_level, find_deep_chains, find_missing_intermediate_prereqs,
-    find_upper_level_without_prereqs, prerequisite_remark, MissingIntermediateFinding,
-    PrerequisiteShareLimits, Remark,
+    find_upper_level_without_prereqs, prerequisite_remark, DeepChainResult,
+    MissingIntermediateFinding, PrerequisiteShareLimits, Remark,
 };
 use crate::core::degree::audit_score::{AuditScore, LIKELY_WRONG};
 use crate::core::degree::document_metrics::RecordedPrerequisites;
@@ -119,6 +119,23 @@ pub struct MissingIntermediateInfo {
     pub rationale: String,
 }
 
+impl From<DeepChainResult> for DeepChainInfo {
+    fn from(entry: DeepChainResult) -> Self {
+        let branches = entry.branches.into_iter().map(|path| DeepChainBranch {
+            length: path.len(),
+            path,
+        });
+        let branches: Vec<_> = branches.collect();
+        Self {
+            course: entry.course,
+            max_depth: branches.iter().map(|b| b.length).max().unwrap_or(0),
+            branch_lengths: entry.branch_lengths,
+            chain: entry.chain,
+            branches,
+        }
+    }
+}
+
 impl From<MissingIntermediateFinding> for MissingIntermediateInfo {
     fn from(f: MissingIntermediateFinding) -> Self {
         Self {
@@ -181,6 +198,10 @@ pub struct AuditResponse {
 
     /// Courses with deep prerequisite chains
     pub deep_chains: Vec<DeepChainInfo>,
+    /// Courses whose chain was not looked at, in a degree whose prerequisites have more paths
+    /// than the audit follows. Left out where there are none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub deep_chains_not_checked: Option<usize>,
     /// Threshold used for deep chain detection
     pub chain_threshold: usize,
 
@@ -232,6 +253,7 @@ pub fn execute(
                 missing_prerequisites: vec![],
                 missing_intermediate_prereqs: vec![],
                 deep_chains: vec![],
+                deep_chains_not_checked: None,
                 chain_threshold: threshold,
                 degree_name: None,
                 institution: None,
@@ -267,27 +289,8 @@ pub fn execute(
             .collect();
 
     // Find deep prerequisite chains
-    let deep_chains: Vec<DeepChainInfo> = find_deep_chains(&program, &graph_result, threshold)
-        .into_iter()
-        .map(|entry| {
-            let max_depth = entry.branches.iter().map(Vec::len).max().unwrap_or(0);
-            let branches = entry
-                .branches
-                .into_iter()
-                .map(|path| DeepChainBranch {
-                    length: path.len(),
-                    path,
-                })
-                .collect();
-            DeepChainInfo {
-                course: entry.course,
-                max_depth,
-                branch_lengths: entry.branch_lengths,
-                chain: entry.chain,
-                branches,
-            }
-        })
-        .collect();
+    let deep = find_deep_chains(&program, &graph_result, threshold);
+    let deep_chains: Vec<DeepChainInfo> = deep.found.into_iter().map(DeepChainInfo::from).collect();
 
     let missing_intermediate: Vec<MissingIntermediateInfo> = if include_missing_intermediate_prereqs
     {
@@ -307,6 +310,7 @@ pub fn execute(
     let passed = validation.errors.is_empty()
         && missing_prereqs.is_empty()
         && deep_chains.is_empty()
+        && deep.not_checked == 0
         && score.worst_severity < LIKELY_WRONG;
 
     let tool_followups = build_audit_followups(passed, &missing_prereqs, &deep_chains);
@@ -321,6 +325,7 @@ pub fn execute(
         missing_prerequisites: missing_prereqs,
         missing_intermediate_prereqs: missing_intermediate,
         deep_chains,
+        deep_chains_not_checked: (deep.not_checked > 0).then_some(deep.not_checked),
         chain_threshold: threshold,
         degree_name: Some(program.degree.name.clone()),
         institution: program.degree.institution.clone(),
@@ -647,6 +652,33 @@ courses:
             .find(|m| m.course == "CS300")
             .expect("CS300 should be in missing_prerequisites");
         assert_eq!(cs.kind, "unknown_scope");
+    }
+
+    /// 40 terms of two courses, each of which needs both before it, have 2^40 paths. The audit
+    /// answers, and says how many courses it did not look at.
+    #[test]
+    fn the_courses_a_search_did_not_get_to_are_counted() {
+        let both = (0..40).flat_map(|term| ["A", "B"].map(|side| (side, term)));
+        let courses = both.map(|(side, term): (&str, usize)| {
+            let before = term.checked_sub(1);
+            let needs = before.map(|t| format!(", prerequisites: \"A{t} & B{t}\""));
+            format!(
+                "  {side}{term}: {{title: C, prefix: {side}, number: \"{term}\", credits: 3{}}}\n",
+                needs.unwrap_or_default()
+            )
+        });
+        let courses: String = courses.collect();
+        let yaml = format!(
+            "degree: {{id: t, name: T, degree_type: BS, system_type: semester, \
+             major_subjects: [A, B]}}\nrequirements:\n  core: {{type: all, courses: [A39]}}\n\
+             courses:\n{courses}"
+        );
+        let response = execute(&yaml, None, false, PrerequisiteShareLimits::default());
+        assert_eq!(response.parse_error, None);
+        let not_checked = response.deep_chains_not_checked.expect("some");
+        assert!(response.deep_chains.len() > 4, "{not_checked}");
+        assert!((10..75).contains(&not_checked), "{not_checked}");
+        assert!(!response.passed);
     }
 
     #[test]

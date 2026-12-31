@@ -4,7 +4,7 @@ use crate::args::DegreeFormat;
 
 use nu_analytics::config::Config;
 use nu_analytics::core::degree::audit::{
-    detect_lowest_course_level, find_deep_chains, find_upper_level_without_prereqs,
+    detect_lowest_course_level, find_deep_chains, find_upper_level_without_prereqs, DeepChains,
 };
 use nu_analytics::core::degree::audit_score::{AuditScore, LIKELY_WRONG, NEEDS_CHECKING};
 use nu_analytics::core::degree::json_parser::looks_like_landscape;
@@ -18,6 +18,7 @@ use nu_analytics::core::models::{CourseGraph, School};
 use nu_analytics::core::query::graduates::AtSchool;
 use nu_analytics::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
 use nu_analytics::core::report::graduates_section::GraduatesAnswer;
+use nu_analytics::core::report::inputs::Equivalences;
 use nu_analytics::core::report::plan_export::{
     export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
     PlanExportConfig, PlanGraphSource,
@@ -66,7 +67,7 @@ pub fn validate_degree(
     if verbose {
         eprintln!("✓ Successfully loaded degree program");
         eprintln!("  Degree: {}", degree_title(&program.degree));
-        eprintln!("  System: {}", program.degree.system_type);
+        eprintln!("  System: {}", super::one_line(&program.degree.system_type));
         if let Some(credits) = program.degree.total_credits {
             eprintln!("  Total Credits: {credits}");
         }
@@ -79,7 +80,7 @@ pub fn validate_degree(
     let result = validate_degree_program_with_options(&program, opts);
 
     // Print the validation report
-    println!("{}", result.format_report());
+    println!("{}", super::printable(&result.format_report()));
 
     // Return error if there are validation errors
     if !result.errors.is_empty() {
@@ -178,7 +179,7 @@ fn print_graph_issues(result: &nu_analytics::core::models::CourseGraphResult) {
         println!("⚠ Circular Prerequisites Detected:");
         // `detect_cycles` closes each path, repeating its start at the end.
         for cycle in &result.cycles {
-            println!("  {}", cycle.join(" → "));
+            println!("  {}", super::one_line(&cycle.join(" → ")));
         }
         println!();
     }
@@ -188,7 +189,7 @@ fn print_graph_issues(result: &nu_analytics::core::models::CourseGraphResult) {
         missing.sort();
         println!("⚠ Missing Courses (referenced but not defined):");
         for course in &missing {
-            println!("  {course}");
+            println!("  {}", super::one_line(course));
         }
         println!();
     }
@@ -238,11 +239,12 @@ fn print_course_prerequisites(key: &str, node: &nu_analytics::core::models::Cour
         parts.push(format!("co: {}", coreqs.join(", ")));
     }
 
-    if parts.is_empty() {
-        println!("  {key} → (none)");
+    let needs = if parts.is_empty() {
+        "(none)".to_string()
     } else {
-        println!("  {key} → {}", parts.join(" + "));
-    }
+        parts.join(" + ")
+    };
+    println!("{}", super::one_line(&format!("  {key} → {needs}")));
 }
 
 /// Run an audit report on a degree program
@@ -401,7 +403,7 @@ fn print_validation_section(
     println!("1. Validation Report");
     println!("--------------------");
     let validation_result = validate_degree_program(program);
-    println!("{}", validation_result.format_report());
+    println!("{}", super::printable(&validation_result.format_report()));
     println!();
     validation_result
 }
@@ -427,7 +429,7 @@ fn print_missing_prereqs_section(
         println!("  (Lowest course level detected: {lowest_level})");
         println!();
         for (course, level) in &missing_prereqs {
-            println!("  • {course} (level {level})");
+            println!("  • {} (level {level})", super::one_line(course));
         }
     }
     println!();
@@ -444,10 +446,15 @@ fn print_deep_chains_section(
     println!("3. Deep Prerequisite Chains");
     println!("---------------------------");
 
-    let deep_chains = find_deep_chains(program, graph_result, threshold);
+    let DeepChains {
+        found: deep_chains,
+        not_checked,
+    } = find_deep_chains(program, graph_result, threshold);
 
     if deep_chains.is_empty() {
-        println!("✓ No major courses have prerequisite chains >= {threshold} courses.");
+        if not_checked == 0 {
+            println!("✓ No major courses have prerequisite chains >= {threshold} courses.");
+        }
     } else {
         println!(
             "⚠ Found {} major course(s) with prerequisite chains >= {threshold}:",
@@ -455,11 +462,17 @@ fn print_deep_chains_section(
         );
         println!();
         for entry in &deep_chains {
-            println!("  • {} (chains: {})", entry.course, entry.branch_lengths);
+            let course = super::one_line(&entry.course);
+            println!("  • {course} (chains: {})", entry.branch_lengths);
             if verbose {
-                println!("    Chain: {}", entry.chain);
+                println!("    Chain: {}", super::one_line(&entry.chain));
             }
         }
+    }
+    if not_checked > 0 {
+        println!(
+            "⚠ {not_checked} course(s) were not checked: the prerequisites have too many paths."
+        );
     }
     println!();
     deep_chains
@@ -1390,13 +1403,13 @@ fn trim_one(
         };
         println!(
             "  Protected subjects ({scope}): {}",
-            report.protected_subjects.join(", ")
+            super::one_line(&report.protected_subjects.join(", "))
         );
         if !report.orphan_courses_removed.is_empty() {
             println!(
                 "  Removed {} orphan course(s): {}",
                 report.orphan_courses_removed.len(),
-                report.orphan_courses_removed.join(", ")
+                super::one_line(&report.orphan_courses_removed.join(", "))
             );
         }
     } else if !report.orphan_courses_removed.is_empty() {
@@ -1420,7 +1433,7 @@ struct AnalysisContext<'a> {
     calc_strategy: String,
     verbose: bool,
     /// Map from course key to all equivalent courses (including itself)
-    equivalences: &'a HashMap<String, HashSet<String>>,
+    equivalences: &'a Equivalences,
     /// The run's statistics reduced to what the report and exports read.
     report_stats: &'a nu_analytics::core::report::ReportStats,
     /// What the degree's requirements say, apart from any plan.
@@ -1933,7 +1946,10 @@ fn convert_single(
 /// set silently — the converted file is where a wrong call gets corrected.
 fn report_fill_flags(flagged: &[String]) {
     if !flagged.is_empty() {
-        println!("  • fills_to_total set on: {}", flagged.join(", "));
+        println!(
+            "  • fills_to_total set on: {}",
+            super::one_line(&flagged.join(", "))
+        );
     }
 }
 
@@ -2125,7 +2141,7 @@ fn report_warnings(warnings: &[String], verbose: bool) {
     println!("  {} conversion warning(s)", warnings.len());
     if verbose {
         for w in warnings {
-            println!("    - {w}");
+            println!("    - {}", super::one_line(w));
         }
     }
 }
@@ -2694,7 +2710,7 @@ fn validate_selected_plans(
         // Print detailed issues if there are any and verbose mode
         if ctx.verbose && (!result.errors.is_empty() || !result.warnings.is_empty()) {
             eprintln!();
-            eprintln!("{}", result.format_report());
+            eprintln!("{}", super::printable(&result.format_report()));
         }
     }
 }
