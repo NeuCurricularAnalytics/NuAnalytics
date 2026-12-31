@@ -59,6 +59,11 @@ struct Case {
 // other courses are freed to move earlier they consume capacity, and CSIS316 is packed
 // into a later term. Term placement is a packing, so it is not monotonic in the
 // prerequisite set.
+//
+// Re-recorded 2026-12-30 when a bundle in a prerequisite came to be read (issue 60): College
+// of Charleston's CSCI221 needs `[CSCI220, CSCI220L] | [CSCI218, CSCI218L]`, which had been
+// dropped as if it were a grade. CSCI218 moved from term 8, after the courses that build on
+// it, to term 1.
 const CASES: &[Case] = &[
     Case {
         label: "Tulane",
@@ -76,7 +81,7 @@ const CASES: &[Case] = &[
         label: "CoC",
         degree_json: COC,
         course: "CSCI218",
-        earliest_term: 8,
+        earliest_term: 1,
     },
     Case {
         label: "CoC",
