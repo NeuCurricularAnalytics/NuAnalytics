@@ -75,7 +75,8 @@ fn a_group_has_a_dot_for_the_field_and_one_for_the_school() {
             && html.contains("Whole school (5,492)</li>")
     );
     // The pooled group is in the table and not in the drawing.
-    assert_eq!(html.matches("<circle ").count(), 2 * 3);
+    let first = html.split("</figure>").next().expect("a chart");
+    assert_eq!(first.matches("<circle ").count(), 2 * 3);
     assert!(html.contains("<td>URM: Hispanic/Latino</td><td>30 (13.9%)</td><td>35 (12.7%)</td>"));
     assert!(html.contains("<td>All graduates</td><td>215</td><td>276</td><td>5,492</td>"));
     assert!(html.contains("<th>School, 2025</th>"));
@@ -217,4 +218,106 @@ fn a_school_without_women_has_no_normalized_share() {
     }
     let chart = women::chart(&graduates);
     assert!(matches!(chart.body, charts::Body::Sentence(why) if why.starts_with("Not available")));
+}
+
+/// The groups of the issue about race and ethnicity: how many of 276, and of the school's 5,492.
+fn by_race() -> Graduates {
+    let mut year = year(2025, 44, 232, 0);
+    let template = year.groups[2].clone();
+    year.groups.truncate(2);
+    let groups = [
+        ("Hispanic/Latino", 35, Some((784, 0.89))),
+        ("Black or African American", 4, Some((94, 0.85))),
+        ("Asian", 14, Some((165, 1.69))),
+        ("American Indian/Alaska Native", 0, Some((22, 0.0))),
+        ("Unknown Race/Ethnicity", 4, Some((38, 2.1))),
+        ("Two or More Races", 3, None),
+        ("URM", 39, Some((909, 0.85))),
+    ];
+    year.groups
+        .extend(groups.map(|(name, count, school)| GraduateGroup {
+            group: name.to_string(),
+            count,
+            school_count: Some(school.map_or(0, |(count, _)| count)),
+            ratio: school.map(|(_, ratio)| ratio),
+            is_pooled: name == "URM",
+            ..template.clone()
+        }));
+    let mut before = year.clone();
+    before.year = 2024;
+    before.groups.last_mut().expect("pooled").ratio = Some(0.78);
+    let mut graduates = graduates(vec![before, year]);
+    graduates.urm_groups = [
+        "Hispanic/Latino",
+        "Black or African American",
+        "American Indian/Alaska Native",
+    ]
+    .map(str::to_string)
+    .to_vec();
+    graduates
+}
+
+#[test]
+fn the_pooled_group_is_first_and_those_it_adds_up_are_set_in_below_it() {
+    let graduates = by_race();
+    let chart = parity::chart(&graduates).expect("a chart");
+    assert_eq!(
+        chart.title,
+        "URM graduates are represented at 0.85 of the school's rate (2025)"
+    );
+    let rows: Vec<String> = chart
+        .numbers
+        .rows
+        .iter()
+        .map(|row| row.join(" | "))
+        .collect();
+    assert_eq!(
+        rows,
+        [
+            "URM, pooled | 2025 | 39 | 45.7 | 0.85",
+            "Hispanic/Latino | 2025 | 35 | 39.4 | 0.89",
+            "Black or African American | 2025 | 4 | 4.7 | 0.85",
+            "American Indian/Alaska Native | 2025 | 0 | 1.1 | 0.00",
+            "Asian | 2025 | 14 | 8.3 | 1.69",
+            "Unknown Race/Ethnicity | 2025 | 4 | 1.9 | 2.10",
+            "Two or More Races | 2025 | 3 | 0.0 | not available",
+            "URM, pooled | 2024 | 39 | 45.7 | 0.78",
+        ]
+    );
+    let html = chart.render();
+    // Three are set in, and the axis is 480 for 2.
+    assert_eq!(html.matches("<text x=\"12\" ").count(), 3);
+    assert!(html.contains("<title>39 graduates, 45.7 expected at the school&#39;s rate, ratio 0.85</title><circle cx=\"434\""));
+    // A ratio of 0 is on the axis, and one above 2 is an arrow at its end with its value.
+    assert!(html.contains("ratio 0.00</title><circle cx=\"230\""));
+    assert_eq!(html.matches("<path d=\"M704 ").count(), 1);
+    assert!(html.contains(">2.10</text>") && html.contains(">2.0</text>"));
+    assert!(html.contains(">1.0: as in the school</text>"));
+    // Where fewer than 10 are expected the dot is hollow: four with a ratio.
+    assert_eq!(
+        html.matches("fill=\"#ffffff\" stroke=\"#257de0\"").count(),
+        4
+    );
+    assert!(html.contains("Fewer than 10 graduates expected at the school&#39;s rate</li>"));
+    assert!(html.contains("not available: the school has no graduates of this group"));
+    assert!(html.contains(
+        "adds up Hispanic/Latino, Black or African American and American Indian/Alaska Native."
+    ));
+    assert!(!html.contains(">Women<") && !html.contains(">Men<"));
+}
+
+#[test]
+fn other_groups_can_be_the_pooled_ones() {
+    let mut graduates = by_race();
+    graduates.urm_groups = vec!["Asian".to_string()];
+    let html = parity::chart(&graduates).expect("a chart").render();
+    assert_eq!(html.matches("<text x=\"12\" ").count(), 1);
+    assert!(html.contains("adds up Asian."));
+    // Without a ratio for it the title is about all of them.
+    graduates.years[1].groups.last_mut().expect("pooled").ratio = None;
+    let chart = parity::chart(&graduates).expect("a chart");
+    assert_eq!(
+        chart.title,
+        "How each group is represented, compared with the school (2025)"
+    );
 }
