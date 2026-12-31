@@ -7,7 +7,7 @@
 //! - Random sample of plans for statistical validity
 
 use super::plan_variant::PlanVariant;
-use crate::core::metrics::CourseMetrics;
+use crate::core::metrics::{ComplexityParts, CourseMetrics};
 use crate::core::models::{School, DAG};
 use crate::core::report::term_scheduler::{SchedulerConfig, TermPlan, TermScheduler};
 use std::collections::HashMap;
@@ -32,6 +32,10 @@ pub struct PlanScore {
 
     /// Average chain length across all courses in the plan
     pub avg_chain_length: f64,
+
+    /// What the complexity is made of. `None` for a plan read from a stored run, which does
+    /// not keep it.
+    pub parts: Option<ComplexityParts>,
 }
 
 impl PlanScore {
@@ -337,6 +341,7 @@ impl<'a> PlanSelector<'a> {
             longest_delay_chain,
             is_calc_ready: false,
             avg_chain_length,
+            parts: Some(ComplexityParts::of(&course_metrics)),
         };
 
         ScoredPlan {
@@ -708,6 +713,7 @@ mod tests {
             longest_delay_chain: Vec::new(),
             is_calc_ready: false,
             avg_chain_length: 2.5,
+            parts: None,
         };
         let score2 = PlanScore {
             terms_required: 9,
@@ -716,6 +722,7 @@ mod tests {
             longest_delay_chain: Vec::new(),
             is_calc_ready: false,
             avg_chain_length: 3.0,
+            parts: None,
         };
 
         assert!(score1.is_shorter_than(&score2));
@@ -885,6 +892,7 @@ mod tests {
                 longest_delay_chain: vec![],
                 is_calc_ready: false,
                 avg_chain_length: 0.0,
+                parts: None,
             },
             schedule: {
                 use crate::core::report::term_scheduler::Term;
@@ -926,6 +934,7 @@ mod tests {
                 longest_delay_chain: vec![],
                 is_calc_ready: is_calc,
                 avg_chain_length: 0.0,
+                parts: None,
             },
             schedule: TermPlan {
                 terms: vec![Term {

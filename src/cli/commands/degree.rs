@@ -2252,6 +2252,10 @@ fn print_analysis_summary(
         "{}",
         statistics_line("Longest Delay", &degree_stats.longest_delay, plans)
     );
+    if let Some(parts) = &degree_stats.parts {
+        let highest = ctx.report_stats.highest_blocking_course();
+        println!("{}", blocking_line(&parts.blocking_share, highest.as_ref()));
+    }
     println!();
     println!("Degree Requirements:");
     for line in document_summary(&ctx.document) {
@@ -2272,6 +2276,27 @@ fn statistics_line(
     format!(
         "  {name}: median {:.1}, range {:.1}-{:.1}{varies}",
         stats.median, stats.min, stats.max
+    )
+}
+
+/// How much of the complexity is courses holding up others, and which holds up the most.
+fn blocking_line(
+    share: &nu_analytics::core::statistics::aggregator::MetricStats,
+    highest: Option<&nu_analytics::core::report::report_stats::HighestBlockingCourse>,
+) -> String {
+    let percent = |part: f64| part * 100.0;
+    let most = highest.map_or_else(String::new, |highest| {
+        let course = super::one_line(&highest.course);
+        format!(
+            "; {course} holds up the most, {:.1} courses",
+            highest.blocking
+        )
+    });
+    format!(
+        "  Blocking share of complexity: median {:.1}%, range {:.1}%-{:.1}%{most}",
+        percent(share.median),
+        percent(share.min),
+        percent(share.max)
     )
 }
 

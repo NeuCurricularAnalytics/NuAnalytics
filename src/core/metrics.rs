@@ -24,6 +24,74 @@ pub type CentralityByCourse = HashMap<String, usize>;
 /// course?" independent of what comes after it.
 pub type ChainLengthByCourse = HashMap<String, usize>;
 
+/// What a plan's complexity is made of. Two plans with the same complexity can be hard for
+/// different reasons: courses on long sequences, or courses that hold up many others.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ComplexityParts {
+    /// The delay factors of all courses added up. Not the longest delay, which is that of the
+    /// longest single chain.
+    pub total_delay: usize,
+    /// The blocking factors of all courses added up.
+    pub total_blocking: usize,
+    /// The course that holds up the most others, and how many. The first by name where
+    /// several hold up as many, and none where no course holds up another.
+    pub highest_blocking: Option<(String, usize)>,
+}
+
+impl ComplexityParts {
+    /// The parts of a plan with these courses.
+    #[must_use]
+    pub fn of(courses: &CurriculumMetrics) -> Self {
+        let blocking = courses.iter().map(|(key, course)| (key, course.blocking));
+        let highest = blocking.max_by(|(a, more), (b, less)| more.cmp(less).then(b.cmp(a)));
+        Self {
+            total_delay: courses.values().map(|course| course.delay).sum(),
+            total_blocking: courses.values().map(|course| course.blocking).sum(),
+            highest_blocking: highest
+                .filter(|(_, blocking)| *blocking > 0)
+                .map(|(key, blocking)| (key.clone(), blocking)),
+        }
+    }
+
+    /// The part of the complexity that comes from courses holding up others. `None` for a
+    /// plan without courses.
+    #[must_use]
+    pub fn blocking_share(&self) -> Option<f64> {
+        let complexity = self.total_delay + self.total_blocking;
+        // Sums over the courses of one plan, far below where an f64 stops being exact.
+        #[allow(clippy::cast_precision_loss)]
+        (complexity > 0).then(|| self.total_blocking as f64 / complexity as f64)
+    }
+
+    /// These as the outputs give them for a plan.
+    #[must_use]
+    pub fn report(&self) -> ComplexityPartsReport {
+        let (highest_blocking_course, highest_blocking) = self.highest_blocking.clone().unzip();
+        ComplexityPartsReport {
+            total_delay: self.total_delay,
+            total_blocking: self.total_blocking,
+            blocking_share: self.blocking_share(),
+            highest_blocking_course,
+            highest_blocking,
+        }
+    }
+}
+
+/// [`ComplexityParts`] as the outputs give them for a plan.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ComplexityPartsReport {
+    /// The delay factors of all courses added up.
+    pub total_delay: usize,
+    /// The blocking factors of all courses added up.
+    pub total_blocking: usize,
+    /// The part of the complexity that is blocking.
+    pub blocking_share: Option<f64>,
+    /// The course that holds up the most others.
+    pub highest_blocking_course: Option<String>,
+    /// How many it holds up.
+    pub highest_blocking: Option<usize>,
+}
+
 /// Metrics for a single course
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CourseMetrics {
@@ -844,6 +912,42 @@ mod tests {
         // Intermediate courses should have non-zero centrality
         assert_eq!(centrality.get("CS164"), Some(&44));
         assert_eq!(centrality.get("CS220"), Some(&12));
+    }
+
+    #[test]
+    fn the_same_complexity_can_be_sequences_or_courses_that_hold_up_others() {
+        // Issue 33: each course with its prerequisites.
+        let parts = |courses: &[(&str, &[&str])]| {
+            let mut dag = DAG::new();
+            for (course, needs) in courses {
+                dag.add_course((*course).to_string());
+                for needed in *needs {
+                    dag.add_prerequisite((*course).to_string(), needed);
+                }
+            }
+            ComplexityParts::of(&compute_all_metrics(&dag).expect("no cycle"))
+        };
+        let chain = parts(&[("A", &[]), ("B", &["A"]), ("C", &["B"])]);
+        assert_eq!((chain.total_delay, chain.total_blocking), (9, 3));
+        assert_eq!(chain.blocking_share(), Some(0.25));
+        assert_eq!(chain.highest_blocking, Some(("A".to_string(), 2)));
+
+        let gates = parts(&[
+            ("A", &[]),
+            ("B", &[]),
+            ("C", &["A", "B"]),
+            ("D", &["A", "B"]),
+        ]);
+        assert_eq!((gates.total_delay, gates.total_blocking), (8, 4));
+        assert_eq!(gates.blocking_share(), Some(4.0 / 12.0));
+        // Both hold up two courses, so the first by name.
+        assert_eq!(gates.highest_blocking, Some(("A".to_string(), 2)));
+
+        let apart = parts(&[("A", &[]), ("B", &[]), ("C", &[])]);
+        assert_eq!((apart.total_delay, apart.total_blocking), (3, 0));
+        assert_eq!(apart.blocking_share(), Some(0.0));
+        assert_eq!(apart.highest_blocking, None);
+        assert_eq!(parts(&[]).blocking_share(), None, "no courses");
     }
 
     #[test]

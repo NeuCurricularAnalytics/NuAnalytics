@@ -33,7 +33,7 @@ use crate::core::report::report_stats::ReportStats;
 use crate::core::report::term_scheduler::{Term, TermPlan};
 use crate::core::report::{DegreeReportContext, DegreeReportGenerator};
 use crate::core::statistics::aggregator::{
-    AggregatedCourseStats, AggregatedDegreeStats, MetricStats,
+    AggregatedCourseStats, AggregatedDegreeStats, ComplexityStats, MetricStats,
 };
 use crate::core::DegreeProgram;
 
@@ -205,6 +205,9 @@ struct StoredDegreeMetrics {
     delay: MetricStats,
     credits: MetricStats,
     avg_chain_length: MetricStats,
+    /// Not in a run from before 0.9.
+    #[serde(flatten)]
+    parts: Option<ComplexityStats>,
 }
 
 // ============================================================================
@@ -227,6 +230,7 @@ fn degree_stats_from_json(
         longest_delay: stored.delay,
         total_credits: stored.credits,
         avg_chain_length: stored.avg_chain_length,
+        parts: stored.parts,
     })
 }
 
@@ -308,6 +312,7 @@ fn scored_plan_from_row(row: &PlanRow) -> ScoredPlan {
             is_calc_ready: row.is_calc_ready.unwrap_or(false),
             // Not a column on `analysis_plans`, and not read by the renderer.
             avg_chain_length: 0.0,
+            parts: None,
         },
         schedule,
         // Per-plan course metrics are not stored. The renderer builds empty maps of its
@@ -684,6 +689,25 @@ mod tests {
         assert!((c.q3 - 125.0).abs() < 1e-9);
         assert!((c.max - 125.0).abs() < 1e-9);
         assert!((c.mean - 120.3).abs() < 1e-9);
+    }
+
+    #[test]
+    fn what_complexity_is_made_of_is_read_where_the_run_has_it() {
+        let before = degree_stats_from_json(&degree_metrics_fixture(), 1).expect("parsed");
+        assert!(before.parts.is_none(), "a run from before 0.9");
+        let mut metrics = degree_metrics_fixture();
+        for (metric, like) in [
+            ("total_delay", "delay"),
+            ("total_blocking", "credits"),
+            ("blocking_share", "avg_chain_length"),
+        ] {
+            metrics[metric] = metrics[like].clone();
+        }
+        let parts = degree_stats_from_json(&metrics, 1).expect("parsed").parts;
+        let parts = parts.expect("all three are there");
+        assert!((parts.total_delay.median - 5.0).abs() < 1e-9);
+        assert!((parts.total_blocking.median - 120.7).abs() < 1e-9);
+        assert!((parts.blocking_share.median - 1.7).abs() < 1e-9);
     }
 
     #[test]

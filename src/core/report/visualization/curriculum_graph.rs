@@ -1078,6 +1078,7 @@ mod tests {
                 longest_delay_chain: vec!["CS101".to_string()],
                 is_calc_ready: false,
                 avg_chain_length: 1.0,
+                parts: None,
             },
             schedule,
             course_metrics: course_metrics.clone(),

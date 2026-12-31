@@ -14,7 +14,7 @@
 #![allow(clippy::cast_precision_loss)]
 
 use super::streaming::{ExactQuantileAccumulator, QuantileReservoir, WelfordAccumulator};
-use crate::core::metrics::CourseMetrics;
+use crate::core::metrics::{ComplexityParts, CourseMetrics};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
@@ -240,6 +240,19 @@ pub struct AggregatedDegreeStats {
     pub total_credits: MetricStats,
     /// Average chain length per plan (mean of per-course chain lengths)
     pub avg_chain_length: MetricStats,
+    /// What the complexity is made of. `None` for a run stored before it was kept.
+    pub parts: Option<ComplexityStats>,
+}
+
+/// What the complexity of a run's plans is made of.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct ComplexityStats {
+    /// The delay factors of a plan's courses added up.
+    pub total_delay: MetricStats,
+    /// Their blocking factors added up.
+    pub total_blocking: MetricStats,
+    /// The part of the complexity that is blocking.
+    pub blocking_share: MetricStats,
 }
 
 impl AggregatedDegreeStats {
@@ -250,6 +263,36 @@ impl AggregatedDegreeStats {
             stats: stats.clone(),
             cv: stats.cv(self.plan_count),
         }
+    }
+}
+
+/// One degree-level metric over the plans, with its quartiles.
+#[derive(Debug)]
+struct Spread {
+    moments: WelfordAccumulator,
+    quantiles: QuantileStorage,
+}
+
+impl Spread {
+    fn new(config: &AggregatorConfig) -> Self {
+        Self {
+            moments: WelfordAccumulator::new(),
+            quantiles: QuantileStorage::new(config.exact_mode, config.reservoir_size),
+        }
+    }
+
+    fn push(&mut self, value: f64) {
+        self.moments.push(value);
+        self.quantiles.push(value);
+    }
+
+    fn merge(&mut self, other: &Self) {
+        self.moments.merge(&other.moments);
+        self.quantiles.merge(&other.quantiles);
+    }
+
+    fn stats(&self) -> MetricStats {
+        MetricStats::from_welford_and_quantile_storage(&self.moments, &self.quantiles)
     }
 }
 
@@ -339,6 +382,12 @@ pub struct MetricsAggregator {
     degree_complexity_quantiles: QuantileStorage,
     /// Storage for degree delay quantiles
     degree_delay_quantiles: QuantileStorage,
+    /// Total delay of each plan
+    total_delay: Spread,
+    /// Total blocking of each plan
+    total_blocking: Spread,
+    /// Blocking share of each plan
+    blocking_share: Spread,
     /// Total plans processed
     plan_count: usize,
 }
@@ -350,6 +399,9 @@ impl MetricsAggregator {
         let exact_mode = config.exact_mode;
         let reservoir_size = config.reservoir_size;
         Self {
+            total_delay: Spread::new(&config),
+            total_blocking: Spread::new(&config),
+            blocking_share: Spread::new(&config),
             config,
             course_stats: HashMap::new(),
             degree_complexity: WelfordAccumulator::new(),
@@ -396,6 +448,12 @@ impl MetricsAggregator {
             .push(total_complexity as f64);
         self.degree_delay_quantiles.push(longest_delay as f64);
 
+        let parts = ComplexityParts::of(course_metrics);
+        self.total_delay.push(parts.total_delay as f64);
+        self.total_blocking.push(parts.total_blocking as f64);
+        self.blocking_share
+            .push(parts.blocking_share().unwrap_or(0.0));
+
         // Track per-course metrics if configured
         if self.config.track_per_course {
             for (course_id, metrics) in course_metrics {
@@ -429,6 +487,11 @@ impl MetricsAggregator {
             ),
             total_credits: MetricStats::from_welford_only(&self.degree_credits),
             avg_chain_length: MetricStats::from_welford_only(&self.degree_avg_chain_length),
+            parts: Some(ComplexityStats {
+                total_delay: self.total_delay.stats(),
+                total_blocking: self.total_blocking.stats(),
+                blocking_share: self.blocking_share.stats(),
+            }),
         }
     }
 
@@ -471,6 +534,9 @@ impl MetricsAggregator {
             .merge(&other.degree_complexity_quantiles);
         self.degree_delay_quantiles
             .merge(&other.degree_delay_quantiles);
+        self.total_delay.merge(&other.total_delay);
+        self.total_blocking.merge(&other.total_blocking);
+        self.blocking_share.merge(&other.blocking_share);
 
         for (course_id, other_agg) in &other.course_stats {
             let agg = self
@@ -533,6 +599,42 @@ mod tests {
         // Three times the same credits: 0, and not unknown.
         let stats = stats_of(&[1, 2, 3]);
         assert_eq!(stats.total_credits.cv(stats.plan_count), Some(0.0));
+    }
+
+    #[test]
+    fn the_blocking_share_is_worked_out_for_each_plan_and_then_summarized() {
+        // 1 of 4, 1 of 2 and 3 of 4: the median of the shares, and not the share of the sums.
+        let plans = [(3, 1), (10, 10), (1, 3)];
+        let of = |plans: &[(usize, usize)], config: AggregatorConfig| {
+            let mut aggregator = MetricsAggregator::new(config);
+            for &(delay, blocking) in plans {
+                let course = CourseMetrics {
+                    delay,
+                    blocking,
+                    complexity: delay + blocking,
+                    ..sample_metrics()
+                };
+                aggregator.add_plan(&HashMap::from([("CS1".to_string(), course)]), 3.0);
+            }
+            aggregator
+        };
+        let mut all = of(&plans[..1], AggregatorConfig::default());
+        all.merge(&of(&plans[1..], AggregatorConfig::default()));
+        for aggregator in [of(&plans, AggregatorConfig::default()), all] {
+            let parts = aggregator.degree_stats().parts.expect("a run of now");
+            assert_eq!(
+                (parts.blocking_share.min, parts.blocking_share.max),
+                (0.25, 0.75)
+            );
+            assert_eq!(
+                (parts.blocking_share.median, parts.blocking_share.mean),
+                (0.5, 0.5)
+            );
+            assert_eq!(
+                (parts.total_delay.max, parts.total_blocking.max),
+                (10.0, 10.0)
+            );
+        }
     }
 
     fn sample_metrics() -> CourseMetrics {
