@@ -51,6 +51,7 @@ use choice::Ways;
 pub use choice::{ways_in_words, RequirementChoice};
 use credits::{Credits, Part};
 pub use effective::ChoiceMethod;
+use effective::EffectiveChoice;
 use pool::{is_open, PoolReader};
 pub use usable::{Because, LimitedOption, SetAside, UsableOptions, Works};
 
@@ -140,6 +141,10 @@ pub struct DocumentMetrics {
     /// Ids of the major's requirements that those are for: no way to fill one of them does
     /// without a course more.
     pub incomplete_requirements: Vec<String>,
+    /// Whether something is missing from `needs_set_aside`, `incomplete_requirements` or
+    /// `usable_options`, as it would take too much work or text.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub effective_choice_cut: bool,
     /// The choice of each requirement, for a look at one degree. `None` in
     /// [`Self::figures_of`].
     #[serde(flatten)]
@@ -154,9 +159,6 @@ pub struct ChoiceByRequirement {
     pub nominal_choice_by_requirement: Vec<RequirementChoice>,
     /// For each of them, which options can be used.
     pub usable_options: Vec<UsableOptions>,
-    /// Whether some are missing from `usable_options`, as it would take too much work or text.
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub usable_options_cut: bool,
 }
 
 /// A degree's credits in five parts, each a share of the same total as
@@ -238,7 +240,11 @@ impl DocumentMetrics {
         let bits = choices.iter().fold(0.0, |sum, (_, ways)| sum + ways.bits);
         let bits = Some(bits).filter(|bits| !choices.is_empty() && bits.is_finite());
         // Where the ways are too many to count, so are those that can be used.
-        let effective = bits.map_or_default(|bits| {
+        let unknown = || EffectiveChoice {
+            is_cut: !choices.is_empty(),
+            ..EffectiveChoice::default()
+        };
+        let effective = bits.map_or_else(unknown, |bits| {
             effective::of(program, &reader, &of_major, &others, bits, by_requirement)
         });
         let effective_bits = effective.bits.map(|(bits, _)| bits);
@@ -280,10 +286,10 @@ impl DocumentMetrics {
             courses_to_add: effective.courses_to_add,
             needs_set_aside: effective.set_aside,
             incomplete_requirements: effective.incomplete,
+            effective_choice_cut: effective.is_cut,
             by_requirement: by_requirement.then(|| ChoiceByRequirement {
                 nominal_choice_by_requirement: choice::by_requirement(&choices),
                 usable_options: effective.options,
-                usable_options_cut: effective.options_are_cut,
             }),
         }
     }

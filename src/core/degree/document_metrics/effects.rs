@@ -72,6 +72,11 @@ pub(super) fn one_way() -> Ways {
     only_way(Effects::none())
 }
 
+/// How many alternatives there are in all, which says what it takes to keep them.
+pub(super) fn size_of(ways: &Ways) -> usize {
+    ways.keys().map(|effects| effects.0.len()).sum()
+}
+
 /// What some requirements can do and may ask for.
 #[derive(Debug, Clone, Copy, Default)]
 pub(super) struct Scope {
@@ -101,4 +106,24 @@ impl Scope {
             asks: self.asks | other.asks,
         }
     }
+}
+
+/// What is still to come after each of `scopes`: those after it, and then `last`.
+pub(super) fn after_each(scopes: &[Scope], last: Scope) -> Vec<Scope> {
+    let mut after = vec![last; scopes.len()];
+    for place in (1..scopes.len()).rev() {
+        after[place - 1] = after[place].and(scopes[place]);
+    }
+    after
+}
+
+/// What there is beside each of `scopes`: the others, and `more`.
+pub(super) fn beside_each(scopes: &[Scope], more: Scope) -> Vec<Scope> {
+    let mut before = more;
+    let mut beside = after_each(scopes, more);
+    for (scope, beside) in scopes.iter().zip(&mut beside) {
+        *beside = beside.and(before);
+        before = before.and(*scope);
+    }
+    beside
 }

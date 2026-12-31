@@ -7,9 +7,9 @@ use std::collections::{BTreeSet, HashMap};
 use serde::Serialize;
 
 use super::effective::Major;
-use super::effects::{Effects, Scope, Ways};
-use super::filling::{Focus, Look, Pick, TooMany};
-use super::lists::{distinct, lists_of, Lists};
+use super::effects::{Effects, Scope};
+use super::filling::{Focus, Pick, Search, TooMany};
+use super::lists::{distinct, Lists};
 use super::needs::Needs;
 use super::pool::PoolReader;
 use super::reach::{named_in, Reach};
@@ -44,9 +44,10 @@ pub enum Because {
     OutsideDegree,
     /// It needs a course that a student has with some of the other choices.
     OtherChoice,
-    /// It and what it needs cannot be taken together, as when they are in the same pick of one.
+    /// It cannot be taken with all it needs, as when both are in the same pick of one.
     NotTogether,
-    /// It takes the place of a course that something else in the major needs.
+    /// With it, another course lacks what that needs: it, or what it needs, takes the place of
+    /// a course the rest of the major needs.
     LeavesOutNeeded,
 }
 
@@ -71,7 +72,7 @@ pub struct UsableOptions {
 /// An option that does not work whatever else is chosen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct LimitedOption {
-    /// The option as the requirement writes it, or the name of a path.
+    /// The option, a `[A, B]` or `{A, B}` with its courses in name order, or the name of a path.
     pub option: String,
     /// `some` or `no`.
     pub works: Works,
@@ -88,7 +89,7 @@ pub struct LimitedOption {
 }
 
 /// Needs of a course every student takes that are not met whatever is chosen, or not on some
-/// of the ways that count.
+/// of the ways that count. A course can have both kinds, in two of these.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SetAside {
     /// The course.
@@ -96,12 +97,16 @@ pub struct SetAside {
     /// What it needs, all of it.
     pub needs: Vec<String>,
     /// Whether no requirement offers it. Otherwise the degree does, but not every way that
-    /// counts has room for it.
+    /// counts has it.
     pub outside_degree: bool,
+    /// Where the degree offers it but not what that needs in turn: the courses from outside
+    /// that would do, of which it takes one or more.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub outside: Vec<String>,
 }
 
-/// The rest of a path, by which paths are looked for and how many courses they may add.
-type Rests = HashMap<(Look, u32), Ways>;
+/// How an option fails to work with every other choice. `None` when it does work.
+type Fails = Option<(Works, Because)>;
 
 /// What was said of options before, since the same ones are often in more than one pool.
 #[derive(Default)]
@@ -115,79 +120,94 @@ struct Said<'a> {
 }
 
 impl<'a> Major<'a> {
-    /// The needs of the courses every student takes that the count is without.
-    pub(super) fn set_aside(&mut self) -> Vec<SetAside> {
+    /// The needs of the courses every student takes that the count is without, and whether
+    /// some are missing as it takes too many steps.
+    pub(super) fn set_aside(&mut self, reach: &Reach) -> (Vec<SetAside>, bool) {
         let requisites = self.counter.requisites;
         let wording = Wording(requisites);
         let not_offered = requisites.everyones().into_iter().map(|course| SetAside {
             of: course.to_string(),
             needs: wording.not_offered_to(course),
             outside_degree: true,
+            outside: Vec::new(),
         });
         let mut found: Vec<SetAside> = not_offered.collect();
-        if self.counter.most_added > 0 {
+        let mut is_cut = false;
+        if self.most_added > 0 {
             for (course, needs) in requisites.needs_of_everyone() {
-                let unmet = needs.numbers().filter(|&need| {
+                let mut unmet = Vec::new();
+                let mut open = Needs::NONE;
+                for need in needs.numbers() {
                     let mut courses = requisites.courses_for(need).iter();
-                    courses.any(|c| requisites.is_in_degree(c))
-                        && self.can_be_left(need).unwrap_or(false)
-                });
-                let unmet = unmet.map(|need| {
-                    let courses = requisites.courses_for(need).iter();
-                    courses.map(String::as_str).collect::<Vec<_>>().join(" | ")
-                });
+                    if !courses.any(|course| requisites.is_in_degree(course)) {
+                        continue;
+                    }
+                    match self.can_be_left(need) {
+                        Ok(true) => {
+                            unmet.push(wording.need_of(course, need));
+                            open = open | Needs::one(need);
+                        }
+                        Ok(false) => {}
+                        Err(TooMany) => is_cut = true,
+                    }
+                }
+                unmet.sort_unstable();
+                let outside = reach.outside(open, &mut self.counter);
+                is_cut |= outside.is_err();
                 found.push(SetAside {
                     of: course.clone(),
-                    needs: unmet.collect(),
+                    needs: unmet,
                     outside_degree: false,
+                    outside: outside.unwrap_or_default(),
                 });
             }
         }
         found.retain(|aside| !aside.needs.is_empty());
         found.sort_by(|a, b| {
-            a.of.cmp(&b.of)
-                .then(b.outside_degree.cmp(&a.outside_degree))
+            let by_course = a.of.cmp(&b.of);
+            by_course.then(b.outside_degree.cmp(&a.outside_degree))
         });
-        found
+        (found, is_cut)
     }
 
-    /// The ids of the requirements that cannot be filled without a course more, whatever is
-    /// chosen for the others.
+    /// The ids of the requirements that cannot be filled with all they need, whatever is chosen
+    /// for the others and whatever those need.
     pub(super) fn incomplete(&mut self) -> Result<Vec<String>, TooMany> {
-        let look = Look::for_any(self.relevant(Needs::NONE)?);
-        let most_added = std::mem::take(&mut self.counter.most_added);
-        let without = (0..self.own).filter_map(|place| {
-            let is_none = self.ways(place, look).map(Ways::is_empty);
-            let id = is_none.map(|is_none| is_none.then(|| self.parts[place].id.to_string()));
-            id.transpose()
-        });
-        let found = without.collect();
-        self.counter.most_added = most_added;
-        found
+        let mut found = Vec::new();
+        for place in 0..self.own {
+            let (req, around) = (self.parts[place].req, self.around[place]);
+            let relevant = self.reached_from(self.scopes[place].asks)?;
+            let search = Search::any(relevant, 0);
+            let own = self.counter.ways(req, None, around, search)?;
+            let rest = self.together(Some(place), search.optional())?;
+            let both = self.counter.join(&rest, &own, Scope::default(), search)?;
+            if both.is_empty() {
+                found.push(self.parts[place].id.to_string());
+            }
+        }
+        Ok(found)
     }
 
     /// Whether some path that counts has no course that meets `need`.
     fn can_be_left(&mut self, need: usize) -> Result<bool, TooMany> {
-        let look = Look::ForAny {
-            banned: Needs::one(need),
-            relevant: self.relevant(Needs::NONE)?,
-            is_optional: false,
-        };
-        Ok(!self.together(None, look)?.is_empty())
+        let search = Search::any(self.relevant(Needs::NONE)?, self.most_added);
+        let search = search.without(Needs::one(need));
+        Ok(!self.together(None, search)?.is_empty())
     }
 
     /// The options of each requirement that leaves a choice, by whether they work, and whether
     /// that is not all of them because it takes too many steps or too much text.
-    pub(super) fn options(&mut self, reader: &PoolReader<'_>) -> (Vec<UsableOptions>, bool) {
+    pub(super) fn options(
+        &mut self,
+        reader: &PoolReader<'_>,
+        reach: &Reach,
+    ) -> (Vec<UsableOptions>, bool) {
         let mut found = Vec::new();
-        let Ok(reach) = Reach::new(&mut self.counter, &self.parts) else {
-            return (found, true);
-        };
         let mut said = Said::default();
         for place in 0..self.own {
             let part = self.parts[place];
             if super::choice::of_requirement(reader, part.req, part.limit).bits > 0.0 {
-                let Ok(options) = self.options_of(place, &reach, &mut said) else {
+                let Ok(options) = self.options_of(place, reach, &mut said) else {
                     return (found, true);
                 };
                 found.push(options);
@@ -212,9 +232,8 @@ impl<'a> Major<'a> {
             no: 0,
             limited: Vec::new(),
         };
-        let mut rests = Rests::new();
         // Options that do the same for the rest work alike, where they have the same place.
-        let mut known: HashMap<(usize, Option<Effects>), (Works, Because)> = HashMap::new();
+        let mut known: HashMap<(usize, Option<Effects>), Fails> = HashMap::new();
         let has_groups =
             part.req.req_type == RequirementType::Select && lists.get(part.req).groups.is_some();
         for (number, choice) in choices_of(part.req, lists).into_iter().enumerate() {
@@ -225,22 +244,23 @@ impl<'a> Major<'a> {
                 Pick::Option(_) if has_groups => number,
                 Pick::Option(_) => 0,
             };
-            let (works, because) = match known.entry((same_place, effects)) {
+            let fails = match known.entry((same_place, effects)) {
                 Entry::Occupied(known) => *known.get(),
                 Entry::Vacant(new) => {
                     let effects = new.key().1.as_ref();
-                    let works = self.works(place, choice.pick, effects, &mut rests)?;
-                    let because =
-                        self.because(place, choice.pick, effects, works, reach, &mut rests)?;
-                    *new.insert((works, because))
+                    let works = self.works(place, choice.pick, effects)?;
+                    let fails = (works != Works::Every)
+                        .then(|| self.because(place, choice.pick, effects, works, reach));
+                    let fails = fails.transpose()?.map(|because| (works, because));
+                    *new.insert(fails)
                 }
             };
-            match works {
-                Works::Every => found.every += 1,
-                Works::Some => found.some += 1,
-                Works::No => found.no += 1,
+            match fails {
+                None => found.every += 1,
+                Some((Works::No, _)) => found.no += 1,
+                Some(_) => found.some += 1,
             }
-            if works != Works::Every {
+            if let Some((works, because)) = fails {
                 let limited = self.limited(place, choice, works, because, reach, said)?;
                 found.limited.push(limited);
             }
@@ -299,12 +319,13 @@ impl<'a> Major<'a> {
     /// What taking one option does: the best of the ways to fill it. `None` when there is none
     /// that could count.
     fn effects_of(&mut self, place: usize, pick: Pick<'_>) -> Result<Option<Effects>, TooMany> {
-        let look = Look::for_any(match pick {
+        let relevant = match pick {
             Pick::Path(_) => self.relevant(Needs::NONE)?,
             _ => Needs::ALL,
-        });
-        let around = self.counter.around(self.parts[place].req);
-        let Some(mut effects) = self.effects_with(place, pick, look, around)? else {
+        };
+        let search = Search::any(relevant, self.most_added);
+        let around = self.around[place];
+        let Some(mut effects) = self.effects_with(place, pick, search, around)? else {
             return Ok(None);
         };
         // What nothing on a path with it can ask for makes no difference.
@@ -315,22 +336,21 @@ impl<'a> Major<'a> {
         Ok(Some(Effects::best_of(effects.0)))
     }
 
-    /// [`Self::effects_of`] for what `look` is for, beside what is `around`.
+    /// [`Self::effects_of`] in a `search`, beside what is `around`.
     fn effects_with(
         &mut self,
         place: usize,
         pick: Pick<'_>,
-        look: Look,
+        search: Search,
         around: Scope,
     ) -> Result<Option<Effects>, TooMany> {
-        self.counter.look = look;
         match pick {
-            Pick::Option(option) => self.counter.option(option),
-            Pick::Member(_, course) => self.counter.member(course),
+            Pick::Option(option) => self.counter.option(option, search),
+            Pick::Member(_, course) => self.counter.member(course, search),
             Pick::Path(path) => {
                 let req = self.parts[place].req;
                 let option = req.options.iter().flatten().nth(path);
-                let ways = option.map(|option| self.counter.path(option, around));
+                let ways = option.map(|option| self.counter.path(option, around, search));
                 Ok(ways.transpose()?.and_then(|ways| ways.into_keys().next()))
             }
         }
@@ -343,14 +363,13 @@ impl<'a> Major<'a> {
         place: usize,
         pick: Pick<'_>,
         effects: Option<&Effects>,
-        rests: &mut Rests,
     ) -> Result<Works, TooMany> {
         let Some(effects) = effects else {
             return Ok(Works::No);
         };
         let focus = Focus { pick, effects };
         let relevant = self.relevant(Scope::of([effects]).asks)?;
-        if !self.is_possible_with(place, focus, Look::for_any(relevant), rests)? {
+        if !self.is_possible_with(place, focus, Search::any(relevant, self.most_added))? {
             return Ok(Works::No);
         }
         // It fails when each of its alternatives lacks something. One that has a course added
@@ -379,24 +398,19 @@ impl<'a> Major<'a> {
         Ok(Works::Every)
     }
 
-    /// Whether there is a path that takes the option in `focus` for requirement `place`, of
-    /// those that `look` is for.
+    /// Whether a `search` finds a path that takes the option in `focus` for requirement
+    /// `place`.
     fn is_possible_with(
         &mut self,
         place: usize,
         focus: Focus<'_>,
-        look: Look,
-        rests: &mut Rests,
+        search: Search,
     ) -> Result<bool, TooMany> {
-        let rest = match rests.entry((look, self.counter.most_added)) {
-            Entry::Occupied(known) => known.into_mut(),
-            Entry::Vacant(new) => new.insert(self.together(Some(place), look)?),
-        };
-        let req = self.parts[place].req;
-        let around = self.counter.around(req);
-        self.counter.look = look;
-        let own = self.counter.ways(req, Some(focus), around)?;
-        let joined = self.counter.join(rest, &own, Scope::default())?;
+        let rest = self.together(Some(place), search)?;
+        let (req, around) = (self.parts[place].req, self.around[place]);
+        let own = self.counter.ways(req, Some(focus), around, search)?;
+        let nothing = Scope::default();
+        let joined = self.counter.join(&rest, &own, nothing, search)?;
         Ok(!joined.is_empty())
     }
 
@@ -409,7 +423,7 @@ impl<'a> Major<'a> {
         place: usize,
         pick: Pick<'_>,
     ) -> Result<bool, TooMany> {
-        let look = Look::without(banned);
+        let search = Search::any(Needs::NONE, 0).optional().without(banned);
         for other in 0..self.parts.len() {
             let is_none = if other == place {
                 let focus = Focus {
@@ -417,11 +431,11 @@ impl<'a> Major<'a> {
                     effects: &Effects::none(),
                 };
                 let req = self.parts[place].req;
-                self.counter.look = look;
-                let ways = self.counter.ways(req, Some(focus), Scope::default())?;
+                let nothing = Scope::default();
+                let ways = self.counter.ways(req, Some(focus), nothing, search)?;
                 ways.is_empty()
             } else {
-                self.ways(other, look)?.is_empty()
+                self.ways(other, search)?.is_empty()
             };
             if is_none {
                 return Ok(false);
@@ -438,53 +452,41 @@ impl<'a> Major<'a> {
         effects: Option<&Effects>,
         works: Works,
         reach: &Reach,
-        rests: &mut Rests,
     ) -> Result<Because, TooMany> {
-        let most_added = std::mem::take(&mut self.counter.most_added);
-        let within = Look::for_any(Needs::ALL.without(reach.blocked()));
-        let from_degree = self.effects_with(place, pick, within, Scope::EVERYTHING);
-        let because = match (from_degree, effects) {
-            (Err(TooMany), _) => Err(TooMany),
-            (Ok(None), _) => Ok(Because::OutsideDegree),
-            _ if works != Works::No => Ok(Because::OtherChoice),
-            (_, None) => Ok(Because::NotTogether),
-            // With all it needs, whatever the rest needs.
-            (_, Some(effects)) => self
-                .reached_from(Scope::of([effects]).asks)
-                .and_then(|relevant| {
-                    let focus = Focus { pick, effects };
-                    self.is_possible_with(place, focus, Look::for_use(relevant), rests)
-                })
-                .map(|is_possible| {
-                    if is_possible {
-                        Because::LeavesOutNeeded
-                    } else {
-                        Because::NotTogether
-                    }
-                }),
+        let within = Search::any(Needs::ALL.without(reach.blocked()), 0);
+        let from_degree = self.effects_with(place, pick, within, Scope::EVERYTHING)?;
+        if from_degree.is_none() {
+            return Ok(Because::OutsideDegree);
+        }
+        let Some(effects) = effects else {
+            return Ok(Because::NotTogether);
         };
-        self.counter.most_added = most_added;
-        because
+        // With all it needs, whatever the rest needs.
+        let relevant = self.reached_from(Scope::of([effects]).asks)?;
+        let search = Search::any(relevant, 0).optional();
+        let focus = Focus { pick, effects };
+        if !self.is_possible_with(place, focus, search)? {
+            return Ok(Because::NotTogether);
+        }
+        Ok(if works == Works::No {
+            Because::LeavesOutNeeded
+        } else {
+            Because::OtherChoice
+        })
     }
 
     /// The needs of an option that can only be met with a course from outside the degree.
     fn needs_blocked(&self, place: usize, choice: &Choice<'_>, reach: &Reach) -> Needs {
         let requisites = self.counter.requisites;
-        let needs_of = |courses: &mut dyn Iterator<Item = &str>| {
-            let others = courses.filter(|course| !requisites.is_everyones(course));
-            let needs: Needs = others.map(|course| requisites.needs(course)).collect();
-            needs & reach.blocked()
-        };
-        let needs = needs_of(&mut choice.alternatives.iter().flatten().copied());
+        let named = choice.alternatives.iter();
+        let needs: Needs = named.map(|one| requisites.effect_of(one).open).collect();
+        let needs = needs & reach.blocked();
         if let (true, Pick::Path(path)) = (needs.is_empty(), choice.pick) {
             // What it leaves to choose is what needs something.
             let path = self.parts[place].req.options.iter().flatten().nth(path);
             let nested = path.into_iter().flat_map(|path| &path.requirements);
-            let lists = nested
-                .flat_map(lists_of)
-                .map(|req| self.counter.lists.get(req));
-            let options = lists.flat_map(|list| &list.options);
-            return needs_of(&mut options.flat_map(CourseReference::courses));
+            let asks = nested.map(|req| self.counter.scope_of(req).asks);
+            return asks.collect::<Needs>() & reach.blocked();
         }
         needs
     }

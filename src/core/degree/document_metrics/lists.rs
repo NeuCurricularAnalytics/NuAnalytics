@@ -7,6 +7,10 @@ use super::pool::{is_open, Groups, PoolReader};
 use crate::core::degree::course_reference::CourseReference;
 use crate::core::models::degree::{Requirement, RequirementType};
 
+/// The most options all the lists of a degree may have together, which bounds the memory. Real
+/// degrees have up to a few thousand.
+const MOST_OPTIONS: usize = 200_000;
+
 /// An `all` or a `select`.
 pub(super) struct List {
     /// The entries of an `all`, or the options of a pool.
@@ -54,19 +58,20 @@ impl List {
 pub(super) struct Lists(HashMap<*const Requirement, List>);
 
 impl Lists {
-    pub(super) fn read<'a>(
-        reader: &PoolReader<'_>,
-        parts: impl IntoIterator<Item = &'a Part<'a>>,
-    ) -> Self {
+    /// `None` when they have too many options to keep.
+    pub(super) fn read(reader: &PoolReader<'_>, parts: &[&Part<'_>]) -> Option<Self> {
         let mut lists = HashMap::new();
+        let mut left = MOST_OPTIONS;
         for part in parts {
             for req in lists_of(part.req) {
                 let is_whole = std::ptr::eq(req, part.req);
                 let limit = if is_whole { part.limit } else { f64::INFINITY };
-                lists.insert(std::ptr::from_ref(req), List::read(reader, req, limit));
+                let list = List::read(reader, req, limit);
+                left = left.checked_sub(list.options.len())?;
+                lists.insert(std::ptr::from_ref(req), list);
             }
         }
-        Self(lists)
+        Some(Self(lists))
     }
 
     /// One of [`lists_of`] a requirement of the degree.
@@ -78,16 +83,26 @@ impl Lists {
         self.0.iter()
     }
 
-    /// The courses that every student takes for `req`, where that is a pool without a choice.
-    pub(super) fn always_taken(&self, req: &Requirement) -> impl Iterator<Item = &str> {
-        let is_pool = req.req_type == RequirementType::Select && !is_open(req);
-        let list = is_pool
-            .then(|| self.get(req))
-            .filter(|list| list.takes_all());
-        let options = list.into_iter().flat_map(|list| &list.options);
-        options
-            .filter(|option| !option.is_equivalent())
-            .flat_map(CourseReference::courses)
+    /// Add the courses that every student takes for `req` to `taken`: what a list names, a pool
+    /// without a choice, and both in a `one_of` with a single path.
+    pub(super) fn add_always_taken(&self, req: &Requirement, taken: &mut HashSet<String>) {
+        if is_open(req) {
+            return;
+        }
+        if req.req_type == RequirementType::OneOf {
+            if let Some([only]) = req.options.as_deref() {
+                for nested in &only.requirements {
+                    self.add_always_taken(nested, taken);
+                }
+            }
+            return;
+        }
+        let list = self.get(req);
+        if req.req_type == RequirementType::All || list.takes_all() {
+            let options = list.options.iter().filter(|o| !o.is_equivalent());
+            let courses = options.flat_map(CourseReference::courses);
+            taken.extend(courses.map(str::to_string));
+        }
     }
 }
 

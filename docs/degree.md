@@ -127,7 +127,7 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `needs_set_aside` | which required courses need them, [below](#extra-courses-that-every-way-needs) |
 | `incomplete_requirements` | ids of the requirements that cannot be filled without one |
 | `usable_options` | for each requirement of the major that leaves a choice, which of its options can be used, [below](#which-options-can-be-used). Not in `compare_degrees` |
-| `usable_options_cut` | `true` when some requirements are missing from `usable_options`, because it would take too much work or text. Left out otherwise |
+| `effective_choice_cut` | `true` when something is missing from the last three lists, because it would take too much work or text. Left out otherwise |
 
 An either/or is a choice, but one that rarely lets a student shape the degree, so it is
 counted apart from the electives. `--elective-min-options` moves the line between them.
@@ -220,12 +220,14 @@ takes, has its prerequisites and corequisites among:
 - the courses every student takes: those of the `all` requirements, and of any list with nothing
   to choose;
 - the options of the other requirements, such as general education, as many as a student can
-  take together with what those need. Free electives are not used, since that would spend a
-  free choice.
+  take together with what those need. Slots any course can fill, such as free electives, are
+  not used, since that would spend a free choice.
 
 A course that is interchangeable with a prerequisite (`{MATH156, MATH160}` anywhere in the
-requirements) meets it. A prerequisite that no requirement offers is outside the degree,
-whether the document defines the course or not.
+requirements) meets it; one that is only `cross_listed_as` it does not. A prerequisite that no
+requirement offers is outside the degree, whether the document defines the course or not. A
+path of a `one_of` outside the major counts only with all the courses it names, and what those
+need.
 
 The count is exact for nearly every degree. For the largest majors it is `sampled`, from random
 ways with a fixed seed, so a degree always gives the same value. Its margin is in
@@ -244,13 +246,19 @@ that need the fewest extra courses, and `courses_to_add` says how many that is.
 - A way that needs more than the fewest does not count. If MATH156 needs one placement course
   and MATH160 needs two, the ways with MATH156 count and those with MATH160 do not.
 - What an extra course needs itself is not looked at.
+- An extra course can be one the degree offers, where a way has no room for it. Other courses
+  that need it have it on the ways that add it, and not on every way.
 
-`needs_set_aside` lists the required courses that need one, each with the course (`of`), what
-it `needs` and `outside_degree`. When that is false the degree does offer what is needed, but
-not every way that counts has it: a required course whose two corequisites are the two options
-of one pick, for example. This is worth a look, since it is often a mistake in the document.
-`incomplete_requirements` names the requirements that no choice of options fills without an
-extra course.
+`needs_set_aside` lists the required courses that need one: the course (`of`), what it `needs`
+(all of the list) and `outside_degree`. When that is false the degree does offer what is needed,
+but not every way that counts has it: a required course whose two corequisites are the two
+options of one pick, for example. This is worth a look, since it is often a mistake in the
+document. Where what is offered needs a course from outside in turn, `outside` names those that
+would do. A course that lacks something of both kinds is listed twice.
+
+`incomplete_requirements` names the requirements with a choice that no choice fills with all
+they need. When neither list has anything, two requirements each need another option of the
+same pick.
 
 #### Which options can be used
 
@@ -264,15 +272,16 @@ work with what else a student can choose:
 | `no` | that are in none of them |
 
 `limited` lists each option of the last two. `needs` is what it needs that not every student
-has, such as `MATH256 \| MATH261` (either will do; `&` is both), and `because` says why it does
-not always work:
+has, such as `MATH256 \| MATH261` (either will do; `&` is both). An alternative that nothing in
+the degree offers is left out where another is offered. `because` says why the option does not
+always work:
 
 | `because` | Meaning |
 |---|---|
 | `other_choice` | it needs a course that a student has only with the right choices elsewhere |
 | `outside_degree` | it needs a course that no requirement offers, itself or by way of a course it needs. `outside` lists the courses that would do, one or more of them |
-| `not_together` | it cannot be taken together with what it needs: with one pick from a list, CS456 does not work if it needs CS356 from the same list. Or its requirement has no room for it, because its groups take every pick |
-| `leaves_out_needed` | it takes the place of a course that something else in the major needs |
+| `not_together` | it cannot be taken together with all it needs: with one pick from a list, CS456 does not work if it needs CS356 from the same list. Or its requirement has no room for it, because its groups take every pick |
+| `leaves_out_needed` | with it, another course lacks what that needs, most often because it, or what it needs, takes the place of a course the rest of the major needs |
 
 For example, STAT342 needs STAT341, which is in the same list and needs STAT158, which is
 nowhere in the degree: `needs` is `STAT341`, `because` is `outside_degree`, and `outside` is
@@ -428,7 +437,7 @@ Degree Requirements:
     As stated, since fills_to_total is not set: free_electives
   Composition: 41.2% major required, 25.4% major elective, 22.5% other elective, 2.5% other required, 8.3% not modeled
   Choice in the major: about 640 billion ways, 39.2 bits, not counting 13.5 open credits
-    With one extra course, which every way needs: about 36 billion ways, 35.1 bits, 5.5% of them
+    Every way needs at least 1 extra course. With no more than that: about 36 billion ways, 35.1 bits, 5.5% of them
       Cannot be filled without one: math_calculus
 ```
 

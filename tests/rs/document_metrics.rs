@@ -228,7 +228,7 @@ fn effective_choice_matches_the_values_worked_out_separately() {
         assert_eq!(metrics.courses_to_add, Some(0), "{name}");
         assert!(metrics.needs_set_aside.is_empty(), "{name}");
         assert!(metrics.incomplete_requirements.is_empty(), "{name}");
-        assert!(!by_requirement(&metrics).usable_options_cut, "{name}");
+        assert!(!metrics.effective_choice_cut, "{name}");
     }
 }
 

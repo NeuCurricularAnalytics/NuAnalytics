@@ -6,6 +6,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use super::effects::Effect;
 use super::needs::{Needs, MOST_NEEDS};
 use crate::core::models::course::Course;
 use crate::core::prerequisite_parser::{parse_to_ast, PrereqExpr};
@@ -17,6 +18,9 @@ const MOST_NEEDS_OF_ONE: usize = 1_000;
 /// How many courses may be compared to read one degree's needs, which keeps a made-up one
 /// short. Real ones take some thousands.
 const MOST_COMPARISONS: usize = 10_000_000;
+
+/// How many comparisons it is worth to write down one course.
+const TO_WRITE_ONE: usize = 10;
 
 /// One need: the courses that meet it, any one of which will do.
 type AnyOf = BTreeSet<String>;
@@ -32,6 +36,7 @@ pub(super) struct Requisites<'a> {
     offered: HashSet<String>,
     /// Courses that no requirement offers and that every student needs, whatever they choose.
     added: BTreeSet<String>,
+    /// The needs of each course that not every student takes.
     needs: HashMap<String, Needs>,
     /// The needs each course meets.
     meets: HashMap<String, Needs>,
@@ -107,10 +112,11 @@ impl<'a> Requisites<'a> {
                 }
                 own = own | Needs::one(number);
             }
-            if is_theirs && !own.is_empty() {
-                self.needs_of_everyone.push((course.clone(), own));
+            if !is_theirs {
+                self.needs.insert(course, own);
+            } else if !own.is_empty() {
+                self.needs_of_everyone.push((course, own));
             }
-            self.needs.insert(course, own);
         }
         self.numbered = vec![AnyOf::new(); numbers.len()];
         for (need, number) in numbers {
@@ -159,6 +165,8 @@ impl<'a> Requisites<'a> {
         match expression {
             PrereqExpr::Course(course) if course == dependent => Some(Vec::new()),
             PrereqExpr::Course(course) => {
+                let number = 1 + self.equivalents.get(course).map_or(0, HashSet::len);
+                *left = left.checked_sub(number.saturating_mul(TO_WRITE_ONE))?;
                 let mut any: AnyOf = self.equivalents_of(course).map(str::to_string).collect();
                 any.insert(course.clone());
                 any.remove(dependent);
@@ -199,7 +207,19 @@ impl<'a> Requisites<'a> {
         self.numbered.is_empty()
     }
 
-    /// What a course needs that not every student has.
+    /// What taking `courses` together does: the needs they meet, and those they have. A course
+    /// every student takes has none here, as those are in [`Self::needs_of_everyone`].
+    pub(super) fn effect_of(&self, courses: &[&str]) -> Effect {
+        let met = courses.iter().map(|course| self.meets(course)).collect();
+        let needs: Needs = courses.iter().map(|course| self.needs(course)).collect();
+        Effect {
+            met,
+            open: needs.without(met),
+            added: 0,
+        }
+    }
+
+    /// What a course needs that not every student has. Nothing for one every student takes.
     pub(super) fn needs(&self, course: &str) -> Needs {
         self.needs.get(course).copied().unwrap_or_default()
     }

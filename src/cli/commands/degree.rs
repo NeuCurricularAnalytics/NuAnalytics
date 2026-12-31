@@ -2339,10 +2339,11 @@ fn usable_choice_lines(
     if nominal <= 0.0 && to_add == 0 {
         return Vec::new();
     }
-    let extra = match to_add {
-        0 => "Without an extra course".to_string(),
-        1 => "With one extra course, which every way needs".to_string(),
-        more => format!("With {more} extra courses, which every way needs"),
+    let courses = if to_add == 1 { "course" } else { "courses" };
+    let extra = if to_add == 0 {
+        "Without an extra course".to_string()
+    } else {
+        format!("Every way needs at least {to_add} extra {courses}. With no more than that")
     };
     let found = document
         .effective_choice_bits
@@ -2353,23 +2354,30 @@ fn usable_choice_lines(
             let margin = document
                 .effective_choice_error_bits
                 .map_or_else(String::new, |margin| format!(" (estimated, ±{margin:.2})"));
-            let (ways, share) = (ways_of(bits), share * 100.0);
-            format!("{ways}, {bits:.1} bits{margin}, {share:.1}% of them")
+            let share = match share * 100.0 {
+                small if small < 0.05 => "less than 0.1%".to_string(),
+                share => format!("{share:.1}%"),
+            };
+            format!("{}, {bits:.1} bits{margin}, {share} of them", ways_of(bits))
         },
     );
     let mut lines = vec![if nominal > 0.0 {
         format!("  {extra}: {found}")
     } else {
-        let courses = if to_add == 1 { "course" } else { "courses" };
-        format!("  Needed all the same: {to_add} extra {courses}")
+        format!("  Every student needs {to_add} extra {courses}")
     }];
     let set_aside = document.needs_set_aside.iter().map(|aside| {
-        let why = if aside.outside_degree {
-            "which no requirement offers"
-        } else {
-            "which not every one of these ways has"
+        let needs = shortened(&all_of(&aside.needs));
+        let why = match (aside.outside_degree, aside.outside.as_slice()) {
+            (true, _) => "which no requirement offers".to_string(),
+            (_, []) => "which not every one of these ways has".to_string(),
+            (_, [one]) => format!("and for that {one}, which no requirement offers"),
+            (_, several) => {
+                let several = shortened(&several.join(", "));
+                format!("and for that one or more of {several}, which no requirement offers")
+            }
         };
-        format!("    {} needs {}, {why}", aside.of, aside.needs.join("; "))
+        format!("    {} needs {needs}, {why}", aside.of)
     });
     lines.extend(set_aside.take(MOST_NEEDS_SHOWN));
     if let Some(more) = document.needs_set_aside.len().checked_sub(MOST_NEEDS_SHOWN) {
@@ -2384,6 +2392,30 @@ fn usable_choice_lines(
         ));
     }
     lines.iter().map(|line| super::one_line(line)).collect()
+}
+
+/// Needs that must all be met, as one expression.
+fn all_of(needs: &[String]) -> String {
+    let each = needs.iter().map(|need| {
+        if needs.len() > 1 && need.contains('|') {
+            format!("({need})")
+        } else {
+            need.clone()
+        }
+    });
+    each.collect::<Vec<_>>().join(" & ")
+}
+
+/// The most characters of what a course needs to show in the terminal.
+const MOST_SHOWN: usize = 200;
+
+/// `text`, or the start of a long one.
+fn shortened(text: &str) -> String {
+    let mut start: String = text.chars().take(MOST_SHOWN).collect();
+    if start.len() < text.len() {
+        start.push('…');
+    }
+    start
 }
 
 /// A number of ways, given as its base-2 logarithm.
@@ -2968,6 +3000,7 @@ courses:
             courses_to_add: Some(0),
             needs_set_aside: Vec::new(),
             incomplete_requirements: Vec::new(),
+            effective_choice_cut: false,
             by_requirement: None,
         }
     }
@@ -3036,6 +3069,7 @@ courses:
             of: of.into(),
             needs: needs.iter().map(ToString::to_string).collect(),
             outside_degree,
+            outside: Vec::new(),
         };
         let set_aside = |d: &mut DocumentMetrics, number: usize| {
             let some = [
@@ -3047,7 +3081,7 @@ courses:
         let two: fn(&mut DocumentMetrics) = |d| d.courses_to_add = Some(2);
         assert_eq!(
             with(two),
-            ["  With 2 extra courses, which every way needs: about 33,000 ways, 15.0 bits, 12.4% of them"]
+            ["  Every way needs at least 2 extra courses. With no more than that: about 33,000 ways, 15.0 bits, 12.4% of them"]
         );
 
         let mut changed = document_metrics();
@@ -3056,8 +3090,8 @@ courses:
         assert_eq!(
             document_summary(&changed)[5..],
             [
-                "  With one extra course, which every way needs: about 33,000 ways, 15.0 bits, 12.4% of them",
-                "    R1 needs X1; X2 | X3, which no requirement offers",
+                "  Every way needs at least 1 extra course. With no more than that: about 33,000 ways, 15.0 bits, 12.4% of them",
+                "    R1 needs X1 & (X2 | X3), which no requirement offers",
                 "    a\u{fffd}b needs A1, which not every one of these ways has",
             ]
         );
@@ -3067,11 +3101,38 @@ courses:
         let many = document_summary(&changed);
         assert_eq!(many[5 + 1 + 5..], ["    and 3 more in the report"]);
 
+        // What a course the degree offers needs from outside is said too.
+        changed.needs_set_aside = vec![needs("R1", &["G1 | G2"], false)];
+        for (outside, said) in [
+            (vec!["X1"], "and for that X1, which"),
+            (
+                vec!["X1", "X2"],
+                "and for that one or more of X1, X2, which",
+            ),
+        ] {
+            changed.needs_set_aside[0].outside = outside.into_iter().map(Into::into).collect();
+            let line = document_summary(&changed).split_off(6);
+            assert_eq!(
+                line,
+                [format!(
+                    "    R1 needs G1 | G2, {said} no requirement offers"
+                )]
+            );
+        }
+
+        // One that is long is cut, and a small share is not 0.
+        changed.needs_set_aside = vec![needs("R1", &["é".repeat(300).as_str()], true)];
+        let long = document_summary(&changed).split_off(6);
+        assert_eq!(long[0].matches('é').count(), 200);
+        assert!(long[0].ends_with("é…, which no requirement offers"));
+        let small = with(|d| d.usable_choice_share = Some(0.0004));
+        assert!(small[0].ends_with(" bits, less than 0.1% of them"));
+
         // Nothing to choose, and still a course to add.
         let fixed = with(|d| {
             (d.nominal_choice_bits, d.courses_to_add) = (Some(0.0), Some(1));
         });
-        assert_eq!(fixed, ["  Needed all the same: 1 extra course"]);
+        assert_eq!(fixed, ["  Every student needs 1 extra course"]);
         assert_eq!(with(|d| d.nominal_choice_bits = Some(0.0)).len(), 0);
         assert_eq!(with(|d| d.nominal_choice_bits = None).len(), 0);
 

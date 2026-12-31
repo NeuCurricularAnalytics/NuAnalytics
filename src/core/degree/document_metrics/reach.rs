@@ -14,8 +14,7 @@ use crate::core::models::degree::{Requirement, RequirementType};
 
 /// Which needs the courses the degree offers can meet.
 pub(super) struct Reach {
-    /// What comes with a course where a requirement offers it: an option of a pool, or that and
-    /// all the courses its path of a `one_of` names. Each effect once.
+    /// What comes with a course where a requirement offers it. Each effect once.
     offers: Vec<Effect>,
     /// The needs that can only be met with a course from outside the degree, for them or for
     /// all that meets them.
@@ -28,10 +27,9 @@ impl Reach {
     pub(super) fn new(counter: &mut Counter<'_>, parts: &[&Part<'_>]) -> Result<Self, TooMany> {
         let (requisites, lists) = (counter.requisites, counter.lists);
         let mut offers = Vec::new();
-        let mut offer = |effect: Effect, _: &[&str]| offers.push(effect);
-        for part in parts {
-            each_offer(requisites, lists, part.req, Effect::default(), &mut offer);
-        }
+        each_offer(requisites, lists, parts, &mut |offer| {
+            offers.push(offer.effect);
+        });
         offers.sort_unstable();
         offers.dedup();
         let all: Needs = (0..requisites.len()).map(Needs::one).collect();
@@ -46,14 +44,11 @@ impl Reach {
             }
         }
         let mut within = HashSet::new();
-        let mut offer = |effect: Effect, courses: &[&str]| {
-            if !effect.open.meet(blocked) {
-                within.extend(courses.iter().map(|course| (*course).to_string()));
+        each_offer(requisites, lists, parts, &mut |offer| {
+            if !offer.effect.open.meet(blocked) {
+                within.extend(offer.courses.iter().map(|course| (*course).to_string()));
             }
-        };
-        for part in parts {
-            each_offer(requisites, lists, part.req, Effect::default(), &mut offer);
-        }
+        });
         Ok(Self {
             offers,
             blocked,
@@ -94,21 +89,43 @@ impl Reach {
     }
 }
 
-/// Go through what `req` offers, `with` what comes with all of it: each time some courses and
-/// what taking them does.
-fn each_offer(
+/// Some courses that a requirement offers together: an option of a pool, or the courses a path
+/// of a `one_of` names. What a path offers comes with those.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Offer<'c> {
+    pub courses: &'c [&'c str],
+    /// What taking them does, with all that comes with them.
+    pub effect: Effect,
+    /// All that those need, what they meet among themselves included.
+    pub asks: Needs,
+}
+
+/// Go through what the requirements of a degree offer.
+pub(super) fn each_offer(
+    requisites: &Requisites<'_>,
+    lists: &Lists,
+    parts: &[&Part<'_>],
+    take: &mut impl FnMut(Offer<'_>),
+) {
+    for part in parts {
+        offers_of(requisites, lists, part.req, Offer::default(), take);
+    }
+}
+
+/// Go through what `req` offers, together `with` what comes with all of it.
+fn offers_of(
     requisites: &Requisites<'_>,
     lists: &Lists,
     req: &Requirement,
-    with: Effect,
-    offer: &mut impl FnMut(Effect, &[&str]),
+    with: Offer<'_>,
+    take: &mut impl FnMut(Offer<'_>),
 ) {
     if is_open(req) {
         return;
     }
     if req.req_type != RequirementType::OneOf {
         for option in &lists.get(req).options {
-            offer_option(requisites, option, with, offer);
+            offer_option(requisites, option, with, take);
         }
         return;
     }
@@ -119,14 +136,14 @@ fn each_offer(
             .into_iter()
             .flat_map(CourseReference::courses)
             .collect();
-        let with = with.with(effect_of(requisites, &fixed));
-        offer(with, &fixed);
+        let with = together(requisites, &fixed, with);
+        take(with);
         for option in either {
-            offer_option(requisites, option, with, offer);
+            offer_option(requisites, option, with, take);
         }
         let others = path.requirements.iter();
         for nested in others.filter(|req| req.req_type != RequirementType::All) {
-            each_offer(requisites, lists, nested, with, offer);
+            offers_of(requisites, lists, nested, with, take);
         }
     }
 }
@@ -135,27 +152,30 @@ fn each_offer(
 fn offer_option(
     requisites: &Requisites<'_>,
     option: &CourseReference,
-    with: Effect,
-    offer: &mut impl FnMut(Effect, &[&str]),
+    with: Offer<'_>,
+    take: &mut impl FnMut(Offer<'_>),
 ) {
     let courses = option.courses();
-    let together = if option.is_equivalent() {
+    let number = if option.is_equivalent() {
         1
     } else {
-        courses.len()
+        courses.len().max(1)
     };
-    for courses in courses.chunks(together.max(1)) {
-        offer(with.with(effect_of(requisites, courses)), courses);
+    for courses in courses.chunks(number) {
+        take(together(requisites, courses, with));
     }
 }
 
-/// What taking `courses` does, on top of what comes with them.
-fn effect_of(requisites: &Requisites<'_>, courses: &[&str]) -> Effect {
-    let others = courses.iter().filter(|c| !requisites.is_everyones(c));
-    Effect {
-        met: courses.iter().map(|c| requisites.meets(c)).collect(),
-        open: others.map(|c| requisites.needs(c)).collect(),
-        added: 0,
+/// `courses` together `with` what comes with them.
+fn together<'c>(requisites: &Requisites<'_>, courses: &'c [&'c str], with: Offer<'_>) -> Offer<'c> {
+    let needs: Needs = courses
+        .iter()
+        .map(|course| requisites.needs(course))
+        .collect();
+    Offer {
+        courses,
+        effect: with.effect.with(requisites.effect_of(courses)),
+        asks: with.asks | needs,
     }
 }
 

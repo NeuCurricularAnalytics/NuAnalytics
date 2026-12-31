@@ -1,5 +1,7 @@
 //! What courses need, as a reader would write it.
 
+use std::collections::HashSet;
+
 use super::reach::Reach;
 use super::requisites::Requisites;
 use crate::core::prerequisite_parser::PrereqExpr;
@@ -38,6 +40,17 @@ impl Wording<'_> {
         needs.map(PrereqExpr::to_expression_string).collect()
     }
 
+    /// One need of `course` by its number, as the courses it states that would do.
+    pub(super) fn need_of(&self, course: &str, need: usize) -> String {
+        let mut stated = Vec::new();
+        for expression in self.0.expressions(course) {
+            named_in(&expression, &mut stated);
+        }
+        let would_do = self.0.courses_for(need);
+        stated.retain(|course| would_do.contains(course));
+        stated.join(" | ")
+    }
+
     /// What `courses`, taken together, need that nobody `has`: everything that must be met. Of
     /// alternatives, only those are named that `can` be met, if any can.
     fn what_is_left(
@@ -47,8 +60,9 @@ impl Wording<'_> {
         can: &impl Fn(&str) -> bool,
     ) -> Vec<PrereqExpr> {
         let mut needed: Vec<PrereqExpr> = Vec::new();
+        let taken: HashSet<&str> = courses.iter().copied().collect();
         for dependent in courses {
-            let has = |by: &str| (has(by) || courses.contains(&by)) && by != *dependent;
+            let has = |by: &str| (has(by) || taken.contains(by)) && by != *dependent;
             for expression in self.0.expressions(dependent) {
                 let each = match self.left_of(&expression, dependent, &has, can) {
                     None => Vec::new(),
@@ -105,6 +119,22 @@ impl Wording<'_> {
             PrereqExpr::Course(course) => can(course) || self.0.equivalents_of(course).any(can),
             PrereqExpr::All(parts) => parts.iter().all(|part| self.can_be_met(part, can)),
             PrereqExpr::Any(parts) => parts.iter().any(|part| self.can_be_met(part, can)),
+        }
+    }
+}
+
+/// Add the courses that `expression` names to `named`, each once.
+fn named_in(expression: &PrereqExpr, named: &mut Vec<String>) {
+    match expression {
+        PrereqExpr::Course(course) => {
+            if !named.contains(course) {
+                named.push(course.clone());
+            }
+        }
+        PrereqExpr::All(parts) | PrereqExpr::Any(parts) => {
+            for part in parts {
+                named_in(part, named);
+            }
         }
     }
 }

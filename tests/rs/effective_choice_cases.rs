@@ -31,7 +31,7 @@ struct Options {
 
 impl From<&UsableOptions> for Options {
     fn from(row: &UsableOptions) -> Self {
-        let word = |value: Value| value.as_str().map(str::to_string).unwrap_or_default();
+        let word = |value: Value| value.as_str().map_or_default(str::to_string);
         let limited = row.limited.iter().map(|one| {
             let works = serde_json::to_value(one.works).expect("a word");
             let because = serde_json::to_value(one.because).expect("a word");
