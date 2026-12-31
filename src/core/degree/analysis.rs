@@ -853,13 +853,9 @@ fn expand_courses_with_prerequisites(
     // Phase 1: sorted deepest-first and consumed with `pop`, so the shallowest course is
     // expanded first. The order is baselined by the stored corpus; Phase 2 removes an
     // alternative that a later-expanded course makes redundant.
-    let mut sorted_courses: Vec<(String, usize)> = courses
-        .iter()
-        .map(|c| {
-            let depth = graph.min_prerequisite_depth(c).unwrap_or(0);
-            (c.clone(), depth)
-        })
-        .collect();
+    let depths = graph.min_prerequisite_depths(courses).into_iter();
+    let depths = depths.map(Option::unwrap_or_default);
+    let mut sorted_courses: Vec<(String, usize)> = courses.iter().cloned().zip(depths).collect();
     sorted_courses.sort_by_key(|(_, depth)| std::cmp::Reverse(*depth));
 
     let mut expanded: HashSet<String> = courses.iter().cloned().collect();
@@ -1036,8 +1032,9 @@ fn redundant_by_equivalence(
     usage: &HashMap<String, Vec<String>>,
 ) -> Vec<String> {
     let used = |c: &str| usage.get(c).is_some_and(|u| !u.is_empty());
+    // Never the course itself, which is not used.
     let stands_in = |course: &str| {
-        let mut others = equivalences.of(course).filter(|other| *other != course);
+        let mut others = equivalences.of(course);
         others.any(|other| courses.contains(other) && used(other))
     };
     let redundant = courses.iter().filter(|c| !used(c) && stands_in(c));
@@ -1221,6 +1218,27 @@ mod tests {
             ["ELEC001", "ELEC002S", "ELEC2200", "ELEC2210"]
         );
         assert!((plan.total_credits - 12.0).abs() < f32::EPSILON);
+    }
+
+    /// A course gives way to a stand-in only when that one is needed.
+    #[test]
+    fn a_course_nothing_needs_gives_way_to_a_stand_in_that_is_needed() {
+        let same: Equivalences = std::iter::once(set(&["MATH124", "MATH999"])).collect();
+        let redundant = |courses: &[&str], usage: &[(&str, &str)]| {
+            let usage = usage
+                .iter()
+                .map(|(of, by)| ((*of).to_string(), vec![(*by).to_string()]));
+            redundant_by_equivalence(&set(courses), &same, &usage.collect())
+        };
+        let both = ["MATH124", "MATH999", "CS101"];
+        assert_eq!(redundant(&both, &[("MATH999", "CS101")]), ["MATH124"]);
+        assert_eq!(redundant(&both, &[("MATH124", "CS101")]), ["MATH999"]);
+        crate::test_util::assert_empty(&redundant(&both, &[]));
+        crate::test_util::assert_empty(&redundant(
+            &both,
+            &[("MATH124", "CS101"), ("MATH999", "CS101")],
+        ));
+        crate::test_util::assert_empty(&redundant(&both[..1], &[("MATH999", "CS101")]));
     }
 
     /// With both branches in the plan the smaller is drawn, so the other branch's courses

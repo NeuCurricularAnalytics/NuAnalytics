@@ -561,6 +561,8 @@ nuanalytics db report --school 126818 --include-demographics           # a store
   finds a code.
 - **The CIP code** is the one confirmed for the program in each year, where there is one: the
   program is looked up by its id at that school. Otherwise it is the one the degree's file states.
+  Where the file states none, or the graduates are those of another school, it is the one stored
+  with the program.
 - **IPEDS counts by CIP code and award level**, not by concentration, so the section names the
   other programs of the school that the database has under the same code. A concentration has the
   numbers of its major.

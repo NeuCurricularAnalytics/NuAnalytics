@@ -641,6 +641,11 @@ mod tests {
             of.degree_type = Some(degree_type.into());
             assert!(!first(5).can_have_registered(&of) && both.can_have_registered(&of));
         }
+        // A micro-credential is no degree, and a minor no award, whatever level is recorded.
+        assert!(!first(5).can_have(Some("micro"), Some("Badge")));
+        let mut minor = registered(None, "11.0701");
+        (minor.degree_type, minor.award_level) = (Some("Minor".into()), Some(5));
+        assert!(!first(5).can_have_registered(&minor));
         assert!(first(5).can_have(Some("major"), Some("BS")));
         assert!(!first(5).can_have(None, Some("MS")) && first(7).can_have(None, Some("MS")));
     }

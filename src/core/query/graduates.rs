@@ -116,7 +116,10 @@ pub async fn for_degree(
     asked: AtSchool,
     program_key: Option<&str>,
 ) -> Result<Asked, GraduatesError> {
-    let own = match (degree.unitid, program_key) {
+    // A reference of digits only is an IPEDS code, as the registry writes one.
+    let referred = degree.institution_ref.as_deref();
+    let referred = referred.and_then(|school| school.parse().ok());
+    let own = match (degree.unitid.or(referred), program_key) {
         (None, Some(key)) => stored_for(client, key).await?,
         (unitid, _) => unitid,
     };
@@ -329,7 +332,6 @@ struct GroupRow {
     count: i64,
     baseline_completions: Option<i64>,
     representation_ratio: Option<f64>,
-    uptake_pct: Option<f64>,
     normalized_pct: Option<f64>,
     #[serde(default)]
     pooled: bool,
@@ -578,7 +580,7 @@ fn group_of(of: &GroupRow, total: i64, school_total: i64) -> GraduateGroup {
         school_share,
         school_count,
         ratio: of.representation_ratio,
-        uptake: of.uptake_pct.and(uptake),
+        uptake,
         normalized: of.normalized_pct.and(normalized),
         is_pooled: of.pooled,
     }
@@ -797,6 +799,14 @@ mod tests {
             institution_ref: Some("ca:example".to_string()),
             ..degree("BS", None, None)
         };
+        let by_reference = Degree {
+            institution_ref: Some("5".to_string()),
+            ..degree("BS", None, None)
+        };
+        let asked = for_degree(&backend.client, &by_reference, AtSchool::Own, None).await;
+        let asked = asked.expect("answers");
+        assert_eq!(asked.warning, None);
+        assert!(matches!(asked.answer, GraduatesAnswer::Known(_)));
         let abroad = for_degree(&backend.client, &abroad, AtSchool::Code(5), None).await;
         assert!(abroad
             .expect("answers")

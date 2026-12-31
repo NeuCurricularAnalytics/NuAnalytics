@@ -464,10 +464,30 @@ fn the_values_of_lines_that_cross_do_not_touch_the_other_line() {
     let apart = height_of(&html, "Women") - height_of(&html, "Men");
     assert!((apart - 18.0).abs() < 0.2, "{apart}");
     assert!(html.contains("In 2025 men and women chose it about as often."));
+    // Two equal values are on both sides of their one point, at 26 + 220 / 6.
+    let html = uptake::chart(&graduates(vec![chose(2025, 5.0, 5.0)])).render();
+    let (_, last) = html.split_once(">5.0%</text>").expect("one");
+    assert!((height_of(&html, "5.0%") - 48.7).abs() < 0.1);
+    assert!((height_of(last, "5.0%") - 77.7).abs() < 0.1);
     // A value of 0 is written between its point and the year.
     let html = uptake::chart(&graduates(vec![chose(2025, 0.0, 0.2)])).render();
     let (value, year) = (height_of(&html, "0.0%"), height_of(&html, "2025"));
     assert!(year - value > 16.0, "{value} and {year}");
+}
+
+/// The rate of one group alone is a title only when the school has none of the other.
+#[test]
+fn a_rate_stands_alone_only_without_the_other_group() {
+    let mut year = chose(2025, 7.5, 3.0);
+    // So few men that their rate says little.
+    year.groups[1].school_count = Some(5);
+    let title = uptake::chart(&graduates(vec![year.clone()])).title;
+    assert_eq!(title, "How often women and men choose the field, by year");
+    let mut other = year;
+    other.groups[1].school_count = Some(2423);
+    other.groups[0].school_count = Some(5);
+    let title = uptake::chart(&graduates(vec![other])).title;
+    assert_eq!(title, "How often women and men choose the field, by year");
 }
 
 #[test]

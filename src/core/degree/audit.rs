@@ -462,6 +462,7 @@ pub fn find_missing_intermediate_prereqs(
 mod tests {
     use super::*;
     use crate::core::degree::parse_degree_yaml;
+    use crate::core::models::CourseGraph;
 
     #[test]
     fn a_limit_that_is_no_part_is_refused() {
@@ -476,6 +477,35 @@ mod tests {
         let why = limits(0.15, -0.1).checked().expect_err("negative");
         assert!(why.starts_with("prerequisite_share_note is -0.1."), "{why}");
         assert!(limits(f64::NAN, 0.25).checked().is_err());
+    }
+
+    /// 40 terms of two courses that each need both before them. Which courses there is work left
+    /// for does not depend on the order a map happens to have.
+    #[test]
+    fn the_same_courses_are_checked_every_time() {
+        let courses = (0..40).flat_map(|term| ["A", "B"].map(|side| (side, term)));
+        let courses = courses.map(|(side, term): (&str, usize)| {
+            let before = term.checked_sub(1);
+            let needs = before.map(|t| format!(", prerequisites: \"A{t} & B{t}\""));
+            let needs = needs.unwrap_or_default();
+            format!("  {side}{term}: {{title: C, prefix: {side}, number: \"{term}\", credits: 3{needs}}}\n")
+        });
+        let yaml = format!(
+            "degree: {{id: t, name: T, degree_type: BS, system_type: semester, \
+             major_subjects: [A, B]}}\nrequirements: {{}}\ncourses:\n{}",
+            courses.collect::<String>()
+        );
+        let found = || {
+            let program = parse_degree_yaml(&yaml).expect("reads");
+            let deep = find_deep_chains(&program, &CourseGraph::from_degree_program(&program), 4);
+            let found: Vec<String> = deep.found.into_iter().map(|of| of.course).collect();
+            (found, deep.not_checked)
+        };
+        let first = found();
+        assert!(first.1 > 0);
+        for _ in 0..4 {
+            assert_eq!(found(), first);
+        }
     }
 
     #[test]

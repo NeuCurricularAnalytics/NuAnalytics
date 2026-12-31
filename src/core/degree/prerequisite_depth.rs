@@ -168,6 +168,7 @@ mod tests {
                 ("A2", "prerequisites: A1"),
                 ("A3", "prerequisites: \"A2[C]\""),
                 ("B1", "corequisites: [A3]"),
+                ("S1", "strict_corequisites: [A3]"),
                 ("Z1", last.as_str()),
             ];
             depth("Z1", &courses)
@@ -176,11 +177,24 @@ mod tests {
             ("GONE", 4),
             ("A3", 4),
             ("B1", 5),
+            ("S1", 5),
             ("A1 | B1", 5),
             ("A1 & (A2 | B1[C])", 5),
         ] {
             assert_eq!(after(needs), want, "{needs}");
         }
+    }
+
+    /// A program that was not read from a document can have its prerequisites as a list only.
+    #[test]
+    fn prerequisites_that_are_a_list_count() {
+        let courses = [("A1", String::new()), ("A2", String::new())];
+        let courses = courses.map(|(key, needs)| (key.to_string(), needs));
+        let (mut program, _) = parse_degree_auto(&degree("A2", &courses)).expect("a degree");
+        assert_eq!(courses_in_a_row(&program), 1);
+        let last = program.courses.get_mut("A2").expect("is there");
+        last.prerequisites = vec!["A1".to_string()];
+        assert_eq!(courses_in_a_row(&program), 2);
     }
 
     #[test]
@@ -208,6 +222,8 @@ mod tests {
         ];
         assert_eq!(depth("A2, X1", &courses), 2);
         assert_eq!(depth("A2, \"{A1, X1}\"", &courses), 3);
+        // Also where the one that is needed is not defined itself.
+        assert_eq!(depth("A2, \"{A1, X1}\"", &courses[1..]), 3);
     }
 
     #[test]

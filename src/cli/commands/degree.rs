@@ -1642,14 +1642,16 @@ fn report_analysis_event(
         AnalysisEvent::CyclesBroken { cycles, removed } => {
             eprintln!("⚠ Detected {cycles} circular prerequisite(s), breaking cycles...");
             for (course, prereq) in *removed {
-                eprintln!("  Removed edge: {course} → {prereq}");
+                let edge = format!("  Removed edge: {course} → {prereq}");
+                eprintln!("{}", super::one_line(&edge));
             }
         }
         AnalysisEvent::Planning { stats, config } => {
             eprintln!();
             eprintln!("Plan Generation:");
             if !config.include_courses.is_empty() {
-                eprintln!("  Included courses: {}", config.include_courses.join(", "));
+                let included = config.include_courses.join(", ");
+                eprintln!("  Included courses: {}", super::one_line(&included));
             }
             let more = if stats.pools_sampled || stats.total_possible == usize::MAX {
                 "more than "
@@ -1673,7 +1675,8 @@ fn report_analysis_event(
             }
         }
         AnalysisEvent::PlanSkipped(e) => {
-            eprintln!("  Warning: Failed to compute metrics for plan: {e}");
+            let what = super::one_line(e);
+            eprintln!("  Warning: Failed to compute metrics for plan: {what}");
         }
     }
 }
