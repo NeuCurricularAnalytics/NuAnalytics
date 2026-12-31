@@ -6,6 +6,7 @@
 
 mod composition;
 mod elective;
+mod free_electives;
 mod requirements;
 
 use crate::core::degree::document_metrics::DocumentMetrics;
@@ -30,6 +31,7 @@ fn charts_of(program: &DegreeProgram, metrics: &DocumentMetrics) -> Vec<Chart> {
         composition::chart(metrics),
         elective::chart(metrics),
         requirements::chart(program, metrics),
+        free_electives::chart(program, metrics),
     ]
 }
 

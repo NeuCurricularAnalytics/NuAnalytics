@@ -217,7 +217,15 @@ impl Axis {
                 at(top),
                 at(bottom)
             );
-            marks += &text(x, TEXT.mul_add(-0.75, top), Anchor::Middle, MUTED, says);
+            // The first one stays on the page where the plot starts at its edge.
+            let middle = x.max(width_of(says) / 2.0);
+            marks += &text(
+                middle,
+                TEXT.mul_add(-0.75, top),
+                Anchor::Middle,
+                MUTED,
+                says,
+            );
         }
         marks
     }

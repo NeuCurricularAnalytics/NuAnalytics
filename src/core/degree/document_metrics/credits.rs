@@ -138,6 +138,8 @@ pub struct RequirementCredits {
     pub requirement: String,
     /// Whether it is of the major: its category is `major` or `supporting`.
     pub is_major: bool,
+    /// Whether any course can fill it, outside general education and the major.
+    pub is_free_elective: bool,
     /// Nothing to choose.
     pub fixed: f64,
     /// A choice from a few alternatives.
@@ -173,6 +175,7 @@ impl RequirementCredits {
                 Self {
                     requirement: part.id.to_string(),
                     is_major: super::in_category(part.req, &super::MAJOR),
+                    is_free_elective: super::is_free_elective(part.req),
                     fixed: shown.fixed,
                     either_or: shown.either_or,
                     pool: shown.pool,
