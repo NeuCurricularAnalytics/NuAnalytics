@@ -12,6 +12,9 @@ pub mod prerequisite_parser;
 pub mod report;
 pub mod statistics;
 
+/// Text and paths that someone else may have written.
+pub mod untrusted;
+
 // Re-export degree module types for convenience
 pub use degree::{
     load_degree_from_yaml, parse_degree_yaml, save_degree_to_yaml, serialize_degree_yaml,

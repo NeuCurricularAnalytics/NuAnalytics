@@ -1001,7 +1001,7 @@ use; see [docs/config.md](config.md).
 
 - **A parse error.** The message names the line. In YAML, check indentation (spaces, not
   tabs) and quote strings that contain `:`, `{` or `[`.
-- **The degree states too many credits.** The total and all the requirements may state 50,000
+- **The degree states too many credits.** The total and all the requirements may state 20,000
   credits together, far more than any degree. Look for an extra digit in `total_credits` or a
   requirement's `credits`.
 - **The prerequisites ask for too many courses in a row.** 500 is the most, and real degrees have

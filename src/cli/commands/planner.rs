@@ -158,16 +158,18 @@ fn export_csv(
             );
 
             if verbose {
-                println!("\n=== Plan Summary for {plan_name} ({degree_label}) at {institution_label} ===");
+                let of = format!("{plan_name} ({degree_label}) at {institution_label}");
+                println!("\n=== Plan Summary for {} ===", super::one_line(&of));
                 println!("Total Structural Complexity: {}", summary.total_complexity);
                 println!(
                     "Longest Delay: {} ({})",
                     summary.longest_delay,
-                    summary.longest_delay_path.join("->")
+                    super::one_line(&summary.longest_delay_path.join("->"))
                 );
                 println!(
                     "Highest Centrality: {} ({})",
-                    summary.highest_centrality, summary.highest_centrality_course
+                    summary.highest_centrality,
+                    super::one_line(&summary.highest_centrality_course)
                 );
             }
             Ok(())

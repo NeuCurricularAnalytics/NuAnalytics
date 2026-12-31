@@ -95,7 +95,9 @@ class Download(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
             code = ipeds.run(
-                [*arguments, "--dir", str(self.folder)], self.base, datetime.date(2026, 12, 31)
+                [*arguments, "--dir", str(self.folder)],
+                self.base,
+                datetime.date(2026, 12, 31),
             )
         return code, out.getvalue(), err.getvalue()
 
@@ -111,11 +113,15 @@ class Download(unittest.TestCase):
         self.serve(2022, OLD)
         code, out, err = self.run_it("2025", "2022")
         self.assertEqual((code, err), (0, ""))
-        self.assertEqual(self.saved(), ["C2022_A.zip", "C2025_A.zip", "HD2022.zip", "HD2025.zip"])
+        self.assertEqual(
+            self.saved(), ["C2022_A.zip", "C2025_A.zip", "HD2022.zip", "HD2025.zip"]
+        )
         body = (self.folder / "HD2025.zip").read_bytes()
         self.assertEqual(body, Handler.answers[f"{NEW}HD2025.zip"])
         self.assertIn("hd2025.csv with 2 rows", out)
-        self.assertIn(f"nuanalytics db ipeds-import --year 2022 --dir {self.folder}", out)
+        self.assertIn(
+            f"nuanalytics db ipeds-import --year 2022 --dir {self.folder}", out
+        )
 
     def test_without_a_year_it_takes_the_newest_with_both_files(self) -> None:
         self.serve(2024)
@@ -179,7 +185,11 @@ class Download(unittest.TestCase):
     def test_a_download_that_breaks_off_leaves_nothing(self) -> None:
         self.serve(2025)
         body = Handler.answers[f"{NEW}HD2025.zip"]
-        Handler.answers[f"{NEW}HD2025.zip"] = (200, body, {"Content-Length": str(len(body) + 9)})
+        Handler.answers[f"{NEW}HD2025.zip"] = (
+            200,
+            body,
+            {"Content-Length": str(len(body) + 9)},
+        )
         code, _, err = self.run_it("2025")
         self.assertEqual(code, 1)
         self.assertIn("broke off", err)
@@ -217,9 +227,13 @@ class Download(unittest.TestCase):
         self.assertIn("HD2025: HD2025.zip is there already. Use --force", out)
         self.assertNotIn("GET", [method for method, _ in Handler.asked])
         # The correction, which comes with both files.
-        Handler.answers[f"{NEW}C2025_A.zip"] = packed(c2025_a=DEGREES, c2025_a_rv=DEGREES * 2)
+        Handler.answers[f"{NEW}C2025_A.zip"] = packed(
+            c2025_a=DEGREES, c2025_a_rv=DEGREES * 2
+        )
         _, out, _ = self.run_it("2025")
-        self.assertIn("C2025_A.zip is there already. The server has another version now.", out)
+        self.assertIn(
+            "C2025_A.zip is there already. The server has another version now.", out
+        )
         code, out, _ = self.run_it("2025", "--force")
         self.assertEqual(code, 0)
         self.assertIn("c2025_a.csv with 1 rows, c2025_a_rv.csv with 3 rows", out)
@@ -249,6 +263,84 @@ class Download(unittest.TestCase):
         code, _, err = self.run_it("2025")
         self.assertEqual(code, 1)
         self.assertIn("leads to another site", err)
+
+    def test_a_redirect_is_checked_before_it_is_followed(self) -> None:
+        self.serve(2025)
+        elsewhere = f"http://localhost:{self.server.server_port}/elsewhere"
+        Handler.answers[f"{NEW}HD2025.zip"] = (302, b"", {"Location": elsewhere})
+        self.run_it("2025")
+        self.assertNotIn("/elsewhere", [path for _, path in Handler.asked])
+        follow = ipeds.SameSite().redirect_request
+        for old, new, is_followed in [
+            ("https://a.example/x", "https://a.example/y", True),
+            ("http://a.example/x", "https://a.example/x", True),
+            ("https://a.example/x", "http://a.example/x", False),
+            ("https://a.example/x", "https://a.example:8443/x", False),
+            ("https://a.example/x", "https://b.example/x", False),
+            ("https://a.example/x", "ftp://a.example/x", False),
+        ]:
+            with self.subTest(f"{old} to {new}"):
+                asked = ipeds.urllib.request.Request(old)
+                if is_followed:
+                    self.assertEqual(
+                        follow(asked, None, 302, "", {}, new).full_url, new
+                    )
+                else:
+                    with self.assertRaises(ipeds.Failed):
+                        follow(asked, None, 302, "", {}, new)
+
+    def test_a_hostile_answer_is_a_message_and_leaves_nothing(self) -> None:
+        wide = "UNITID,INSTNM\r\n1," + "A" * 5_000 + "\r\n"
+        broken = io.BytesIO()
+        with zipfile.ZipFile(broken, "w", zipfile.ZIP_LZMA) as archive:
+            archive.writestr("hd2025.csv", SCHOOLS * 50)
+        middle = broken.getvalue().index(b"hd2025.csv") + 40
+        lzma = bytearray(broken.getvalue())
+        lzma[middle : middle + 20] = bytes(20)
+        with zipfile.ZipFile(broken := io.BytesIO(), "w") as archive:
+            archive.writestr("\x1b[31mX/hd2025.csv", "UNITID\r\n1\r\n")
+        # The limits are made small, so that the files can be.
+        small = {"MOST_BYTES": 4_000, "LONGEST_LINE": 1_000}
+        for body, limits, says in [
+            (
+                packed(hd2025=SCHOOLS * 500),
+                small,
+                "unpacks to more than any IPEDS file",
+            ),
+            (packed(hd2025=wide), {"LONGEST_LINE": 1_000}, "a line in it is longer"),
+            (
+                packed(hd2025="A" * 5_000),
+                {"LONGEST_LINE": 1_000},
+                "a line in it is longer",
+            ),
+            (packed(hd2025=wide), {"field": 1_000}, "is no table"),
+            (bytes(lzma), {}, "HD2025.zip"),
+            (broken.getvalue(), {}, "?[31mX/hd2025.csv has no column INSTNM"),
+        ]:
+            with self.subTest(says):
+                self.serve(2025)
+                Handler.answers[f"{NEW}HD2025.zip"] = body
+                field = ipeds.csv.field_size_limit(limits.get("field", 131_072))
+                self.addCleanup(ipeds.csv.field_size_limit, field)
+                named = {
+                    name: value for name, value in limits.items() if name != "field"
+                }
+                with (
+                    mock.patch.multiple(ipeds, **named)
+                    if named
+                    else contextlib.nullcontext()
+                ):
+                    code, _, err = self.run_it("2025")
+                ipeds.csv.field_size_limit(field)
+                self.assertEqual(code, 1)
+                self.assertIn(says, err)
+                self.assertNotIn("\x1b", err)
+                self.assertEqual(self.saved(), ["C2025_A.zip"])
+
+    def test_a_size_that_is_no_number_is_no_size(self) -> None:
+        for header in (None, "", "\u00b2", "-5", "1e3", "9" * 5_000):
+            self.assertIsNone(ipeds.size_in(header), header)
+        self.assertEqual(ipeds.size_in(" 42 "), 42)
 
     def test_no_server_and_no_year(self) -> None:
         self.base = "http://127.0.0.1:9/ipeds"

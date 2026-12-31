@@ -14,7 +14,7 @@ in a unit test uses `crate::test_util::assert_empty`, which `clippy::assert_is_e
 
 Default features: `log-info`, `log-debug`, `verbose`, `file-logging`, `database`, `mcp`.
 
-    cargo test --all-features                       # 2083 tests, clean
+    cargo test --all-features                       # 2096 tests, clean
     cargo test --no-default-features --features database   # 1810 — the CLI's feature set
     cargo build --features database
 
@@ -249,12 +249,19 @@ such as `METCS422` for `CS 422` are missed by a `CS:` pattern in 16 corpus degre
 
 **Both parsers end in `yaml_parser::ready_to_use`**, the one place for what a degree needs
 once it is read. It refuses a course whose credits are negative or no number, and a degree
-that states more than 50,000 credits in all (`MAX_STATED_CREDITS`). Every three credits
+that states more than 20,000 credits in all (`MAX_STATED_CREDITS`). Every three credits
 without a named course are a placeholder in every plan, and a few hundred bytes stating four
 billion of them, or a course of minus three billion, filled all memory. It also refuses
 prerequisites that ask for more than 500 courses in a row (`prerequisite_depth.rs`; real degrees
 have 13 at most), because everything that follows prerequisites is recursive and 2,000 ended the
 MCP server. Run a made-up degree under a memory limit.
+
+**Every size that a document can choose has a limit, far above any real degree**: names in all paths
+of a prerequisite (`MAX_DNF_NAMES`), courses in all listed combinations (`MAX_LISTED_COURSES`), text
+that YAML aliases stand for, stated credits, courses in a row. Something new that multiplies two
+sizes of a document needs one too, and a test with a document made for it. `core/untrusted.rs` has
+what to do with text and paths of others: `is_steering` for what is printed or names a file,
+`refuse_link` before a result is written.
 
 **A search through prerequisites answers once for each course** (`Walk` in `course_graph.rs`). An
 answer that a cycle was met for holds only on the way it was met on and is not kept, and the

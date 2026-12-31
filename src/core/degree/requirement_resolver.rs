@@ -22,6 +22,11 @@ use std::collections::{HashMap, HashSet};
 /// OOM-killed full-catalog runs.
 const MAX_MATERIALIZED_COMBINATIONS: usize = 2_000;
 
+/// The most courses that the listed combinations of all requirements name together. 50 pools of
+/// "300 of 600" name 30 million, which took 1.7 GB for a file of 38 KB. A real degree stays far
+/// below: with 32 pools of "13 of many" it names 832,000.
+const MAX_LISTED_COURSES: usize = 3_000_000;
+
 /// Represents the possible choices for a single requirement
 #[derive(Debug, Clone)]
 pub struct ResolvedRequirement {
@@ -139,6 +144,9 @@ pub struct RequirementResolver<'a> {
     /// `foreign_experience` both make `FE…`, and a plan holds each name once, so two
     /// requirements that numbered from 1 lost the credits of the names they shared.
     next_placeholder: HashMap<String, u32>,
+
+    /// How many courses the combinations still to come may name: see [`MAX_LISTED_COURSES`].
+    to_list: usize,
 }
 
 impl<'a> RequirementResolver<'a> {
@@ -150,7 +158,19 @@ impl<'a> RequirementResolver<'a> {
             pattern_cache: HashMap::new(),
             fixed_courses: HashSet::new(),
             next_placeholder: HashMap::new(),
+            to_list: MAX_LISTED_COURSES,
         }
+    }
+
+    /// How many combinations of `size` courses may be listed.
+    fn most_combinations(&self, size: usize) -> usize {
+        (self.to_list / size.max(1)).clamp(1, MAX_MATERIALIZED_COMBINATIONS)
+    }
+
+    /// Takes what `combinations` name off what may still be listed.
+    fn count_listed(&mut self, combinations: &[Vec<String>]) {
+        let named = combinations.iter().map(Vec::len).sum();
+        self.to_list = self.to_list.saturating_sub(named);
     }
 
     /// Resolve all requirements in a degree program
@@ -325,7 +345,9 @@ impl<'a> RequirementResolver<'a> {
         if let Some(target) = wanted {
             let credits = CreditPool::new(&pool, target, |item| self.item_credits(item));
             if credits.fixed_count().is_none() {
-                let (choices, sampled) = credits.choices(MAX_MATERIALIZED_COMBINATIONS);
+                let most = self.most_combinations(credits.first_choice().len());
+                let (choices, sampled) = credits.choices(most);
+                self.count_listed(&choices);
                 let mut resolved = ResolvedRequirement::variable(
                     id.to_string(),
                     name.to_string(),
@@ -351,12 +373,13 @@ impl<'a> RequirementResolver<'a> {
                 .with_exclude_used(exclude_used);
         }
 
-        let pool_sampled =
-            Self::combinations_exceed(pool.len(), count, MAX_MATERIALIZED_COMBINATIONS);
+        let most = self.most_combinations(count);
+        let pool_sampled = Self::combinations_exceed(pool.len(), count, most);
 
         // Generate combinations of size `count`, bounding the materialized set so
         // an oversized pool can't exhaust memory (see MAX_MATERIALIZED_COMBINATIONS).
-        let combinations = self.bounded_combinations(&pool, count);
+        let combinations = self.bounded_combinations(&pool, count, most);
+        self.count_listed(&combinations);
 
         // For exclude_used requirements, also track the pool and count for dynamic selection
         let mut resolved =
@@ -555,11 +578,17 @@ impl<'a> RequirementResolver<'a> {
                 return b_known.cmp(&a_known); // known > unknown
             }
 
-            // Second: for non-bundles, prefer courses with no prerequisites
+            // Second: a course before a bundle or a choice, which the rules below say nothing of.
+            // Left to the alphabet, a small letter comes after `[` and a capital before it, and
+            // with the rules below that is no order at all.
             let a_is_bundle = a.starts_with('[') || a.starts_with('{');
             let b_is_bundle = b.starts_with('[') || b.starts_with('{');
+            if a_is_bundle != b_is_bundle {
+                return a_is_bundle.cmp(&b_is_bundle);
+            }
 
-            if !a_is_bundle && !b_is_bundle {
+            // Third: for courses, prefer those with no prerequisites
+            if !a_is_bundle {
                 let a_has_prereqs = self
                     .courses
                     .get(a)
@@ -572,7 +601,7 @@ impl<'a> RequirementResolver<'a> {
                     return a_has_prereqs.cmp(&b_has_prereqs); // false < true (no prereqs first)
                 }
 
-                // Third: prefer major subjects (CS, CT, DSCI) for CS degrees
+                // Fourth: prefer major subjects (CS, CT, DSCI) for CS degrees
                 let a_is_major = is_major_subject(a);
                 let b_is_major = is_major_subject(b);
                 if a_is_major != b_is_major {
@@ -632,12 +661,11 @@ impl<'a> RequirementResolver<'a> {
     }
 
     /// Generate size-`k` combinations from `pool`, fully when `C(n, k)` is small
-    /// and as a bounded random sample when it would exceed
-    /// [`MAX_MATERIALIZED_COMBINATIONS`].
+    /// and as a bounded random sample when it would exceed `most`.
     #[allow(clippy::unused_self)] // Keep as method for API consistency
-    fn bounded_combinations(&self, pool: &[String], k: usize) -> Vec<Vec<String>> {
-        if Self::combinations_exceed(pool.len(), k, MAX_MATERIALIZED_COMBINATIONS) {
-            Self::sample_combinations(pool, k, MAX_MATERIALIZED_COMBINATIONS)
+    fn bounded_combinations(&self, pool: &[String], k: usize, most: usize) -> Vec<Vec<String>> {
+        if Self::combinations_exceed(pool.len(), k, most) {
+            Self::sample_combinations(pool, k, most)
         } else {
             self.generate_combinations(pool, k)
         }
@@ -674,14 +702,18 @@ impl<'a> RequirementResolver<'a> {
         // Bound attempts so we can't spin forever if cap approaches C(n, k).
         let max_attempts = cap.saturating_mul(20).max(cap + 1);
         let mut attempts = 0;
+        let mut is_drawn = vec![false; n];
         while out.len() < cap && attempts < max_attempts {
             attempts += 1;
             let mut idx: Vec<usize> = Vec::with_capacity(k);
             while idx.len() < k {
                 let c = rng.usize(0..n);
-                if !idx.contains(&c) {
+                if !std::mem::replace(&mut is_drawn[c], true) {
                     idx.push(c);
                 }
+            }
+            for &drawn in &idx {
+                is_drawn[drawn] = false;
             }
             idx.sort_unstable();
             if seen.insert(idx.clone()) {
@@ -804,6 +836,112 @@ mod tests {
             courses.insert(key.to_string(), course);
         }
         courses
+    }
+
+    /// The draws are those of a list that is searched: stored runs depend on them.
+    #[test]
+    fn a_sample_is_the_one_it_always_was() {
+        let searched = |n: usize, k: usize, cap: usize| {
+            let mut rng = Rng::with_seed(0x5EED_0000 ^ ((n as u64) << 16) ^ k as u64);
+            let mut found: Vec<Vec<usize>> = Vec::new();
+            for _ in 0..cap * 20 {
+                let mut drawn: Vec<usize> = Vec::new();
+                while drawn.len() < k {
+                    let one = rng.usize(0..n);
+                    if !drawn.contains(&one) {
+                        drawn.push(one);
+                    }
+                }
+                drawn.sort_unstable();
+                if found.len() < cap && !found.contains(&drawn) {
+                    found.push(drawn);
+                }
+            }
+            found
+        };
+        for (n, k) in [(42, 15), (30, 5), (20, 19), (12, 6)] {
+            let pool: Vec<String> = (0..n).map(|course| format!("C{course}")).collect();
+            let names = |choice: Vec<usize>| -> Vec<String> {
+                choice.into_iter().map(|at| pool[at].clone()).collect()
+            };
+            let want: Vec<Vec<String>> = searched(n, k, 100).into_iter().map(names).collect();
+            assert_eq!(
+                RequirementResolver::sample_combinations(&pool, k, 100),
+                want,
+                "{k} of {n}"
+            );
+        }
+    }
+
+    /// Fifty pools of "300 of 600" may not name thirty million courses.
+    #[test]
+    fn the_combinations_of_all_requirements_share_one_limit() {
+        let courses = HashMap::new();
+        let mut resolver = RequirementResolver::new(&courses);
+        assert_eq!(
+            resolver.most_combinations(13),
+            MAX_MATERIALIZED_COMBINATIONS
+        );
+        assert_eq!(resolver.most_combinations(3_000), 1_000);
+        let pool: Vec<String> = (0..600).map(|course| format!("C{course}")).collect();
+        let mut listed = 0;
+        for _ in 0..50 {
+            let most = resolver.most_combinations(300);
+            let combinations = resolver.bounded_combinations(&pool, 300, most);
+            assert_ne!(combinations.len(), 0);
+            listed += combinations.len() * 300;
+            resolver.count_listed(&combinations);
+        }
+        assert!(listed <= MAX_LISTED_COURSES + 50 * 300, "{listed}");
+    }
+
+    /// Whatever its keys are, a pool has one order, and it does not depend on where they start.
+    #[test]
+    fn a_pool_with_small_letters_and_bundles_has_one_order() {
+        let names = [
+            "cs101",
+            "CHEM100",
+            "[CHEM1, CHEM2]",
+            "{a1, b1}",
+            "zoo1",
+            "CS2",
+            "\u{e9}a3",
+            "[b, c]",
+        ];
+        let entries: Vec<String> = (0..4)
+            .flat_map(|n| names.map(|name| name.replace('1', &n.to_string())))
+            .collect();
+        let mut courses = HashMap::new();
+        for key in entries
+            .iter()
+            .filter(|entry| !entry.starts_with(['[', '{']))
+        {
+            let mut course = Course::new(key.clone(), key.clone(), "1".to_string(), 3.0);
+            course.prerequisites_raw = key.contains('2').then(|| "CS2".to_string());
+            courses.insert(key.clone(), course);
+        }
+        let order = |entries: Vec<String>| {
+            let from = serde_json::json!({ "courses": entries });
+            let from: FromClause = serde_json::from_value(from).expect("a pool");
+            RequirementResolver::new(&courses).get_selection_pool(Some(&from))
+        };
+        let first = order(entries.clone());
+        for turn in 1..entries.len() {
+            let mut turned = entries.clone();
+            turned.rotate_left(turn);
+            assert_eq!(order(turned), first);
+        }
+        let last_course = first
+            .iter()
+            .rposition(|entry| !entry.starts_with(['[', '{']));
+        let known = |entry: &String| entry.starts_with(['[', '{']);
+        assert!(
+            first
+                .iter()
+                .take(last_course.unwrap_or(0))
+                .all(|entry| !known(entry)),
+            "{first:?}"
+        );
     }
 
     #[test]
@@ -998,12 +1136,19 @@ mod tests {
 
         // Small pool: fully enumerated (C(5,2)=10).
         let small: Vec<String> = (0..5).map(|i| format!("S{i}")).collect();
-        assert_eq!(resolver.bounded_combinations(&small, 2).len(), 10);
+        assert_eq!(
+            resolver
+                .bounded_combinations(&small, 2, MAX_MATERIALIZED_COMBINATIONS)
+                .len(),
+            10
+        );
 
         // Huge pool: capped at MAX_MATERIALIZED_COMBINATIONS instead of C(42,15).
         let big: Vec<String> = (0..42).map(|i| format!("B{i}")).collect();
         assert_eq!(
-            resolver.bounded_combinations(&big, 15).len(),
+            resolver
+                .bounded_combinations(&big, 15, MAX_MATERIALIZED_COMBINATIONS)
+                .len(),
             MAX_MATERIALIZED_COMBINATIONS
         );
     }
@@ -1015,11 +1160,11 @@ mod tests {
         let pool: Vec<String> = (0..5).map(|i| format!("C{i}")).collect();
 
         // k == 0 -> the single empty combination.
-        let zero = resolver.bounded_combinations(&pool, 0);
+        let zero = resolver.bounded_combinations(&pool, 0, 10);
         assert_eq!(zero, vec![Vec::<String>::new()]);
 
         // k == n -> exactly one combination containing all courses.
-        let all = resolver.bounded_combinations(&pool, 5);
+        let all = resolver.bounded_combinations(&pool, 5, 10);
         assert_eq!(all.len(), 1);
         assert_eq!(all[0].len(), 5);
     }
