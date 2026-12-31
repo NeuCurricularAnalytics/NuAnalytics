@@ -34,6 +34,9 @@ project uses semantic versioning.
   is the room for a minor or a second major. A block that fills the degree to its total
   counts only what is needed, and `undecided_elective_blocks` lists the ones whose document
   does not say whether they do.
+- **Credit composition**: `credit_composition` divides a degree into major required, major
+  elective, other elective and other required, as shares that add up to 1. `not_modeled` is
+  what the degree states and its requirements do not lay out.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

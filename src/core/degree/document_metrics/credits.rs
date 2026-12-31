@@ -23,8 +23,16 @@ pub(super) struct Credits {
 }
 
 impl Credits {
+    /// All of them, cleared of what adding up fractions leaves behind: twenty courses of 3.3
+    /// credits come to 66 and not to 65.99999999999997, which would fall short of a stated 66.
     pub(super) fn total(self) -> f64 {
-        self.fixed + self.either_or + self.pool + self.open
+        let sum = self.fixed + self.either_or + self.pool + self.open;
+        (sum * 1e6).round() / 1e6
+    }
+
+    /// The rest: credits with little or nothing to choose.
+    pub(super) fn required(self) -> f64 {
+        self.fixed + self.either_or
     }
 
     /// Each class to two decimals.
@@ -72,17 +80,8 @@ impl Add for Credits {
 }
 
 impl Sum for Credits {
-    /// Cleared of what adding up fractions leaves behind: twenty courses of 3.3 credits come to
-    /// 66 and not to 65.99999999999997, which would fall short of a stated 66.
     fn sum<I: Iterator<Item = Self>>(parts: I) -> Self {
-        let sum = parts.fold(Self::default(), Add::add);
-        let settle = |credits: f64| (credits * 1e6).round() / 1e6;
-        Self {
-            fixed: settle(sum.fixed),
-            either_or: settle(sum.either_or),
-            pool: settle(sum.pool),
-            open: settle(sum.open),
-        }
+        parts.fold(Self::default(), Add::add)
     }
 }
 

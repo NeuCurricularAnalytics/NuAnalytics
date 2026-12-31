@@ -104,6 +104,7 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | `free_elective_share` | the part of the degree any course can fill, outside general education and the major. It is the room for a minor, a second major or transfer credit: `free_elective_credits` over the same total as `elective_share` |
 | `free_elective_credits` | credits of the open slots whose `category` is `elective`. One inside a `one_of` is not counted, as only some students have it. Null when there is no such slot and the requirements fall short of the stated total, or none is stated: the document leaves something out, and it may be this |
 | `undecided_elective_blocks` | ids of the free-elective slots that do not say whether they fill the total. Their credits count as stated, which may be more than the degree needs. [Set `fills_to_total`](#free-electives-that-fill-to-the-total-fills_to_total) on each |
+| `credit_composition` | the whole degree in five parts that add up to 1; see below |
 | `fixed_credits` | credits with nothing to choose |
 | `either_or_credits` | credits of a small choice: a `select` from fewer than `elective_min_options` options, such as "MATH 156 or MATH 160", a `{A, B}` in an `all`, and everything the options of a `one_of` fix |
 | `pool_credits` | credits chosen from a list of at least `elective_min_options` options |
@@ -123,6 +124,17 @@ requirement tagged `elective` counts outside the major.
 Two degrees with the same elective share can differ in freedom: one spends it on general
 education, the other leaves it open. `free_elective_share` shows which. Compare schools by
 the share and not the credits, since a quarter credit is smaller than a semester one.
+
+`credit_composition` puts these together. Each part is a share of the same total as
+`elective_share`:
+
+| Part | Credits |
+|---|---|
+| `major_required` | the major's fixed and either/or credits |
+| `major_elective` | the major's credits from pools and open slots |
+| `other_elective` | the same outside the major: general education and free electives |
+| `other_required` | fixed and either/or credits outside the major |
+| `not_modeled` | credits the degree states and its requirements do not lay out. Above 0, the document leaves something out, so do not read the other parts as the whole degree |
 
 How the credits of a requirement are counted:
 
@@ -261,6 +273,7 @@ Degree Statistics (across all plans):
 Degree Requirements:
   Credits: 20 fixed, 32.5 either/or, 24 from pools, 33.5 open
   Elective: 47.9% of 120 credits, 38.1% of the major's 80
+  Composition: 41.2% major required, 25.4% major elective, 22.5% other elective, 2.5% other required, 8.3% not modeled
   Free electives: 8 credits, 6.7%
     As stated, since fills_to_total is not set: free_electives
 ```

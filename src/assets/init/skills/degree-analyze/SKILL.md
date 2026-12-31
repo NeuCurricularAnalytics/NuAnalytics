@@ -46,9 +46,11 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   education is often alike across a school's programs. `free_elective_share` is the part any
   course can fill outside general education and the major, the room for a minor; null means
   the document does not say, not that there is none. Slots in `undecided_elective_blocks`
-  count as stated and may be too large.
-  The values depend on how the degree was written down, so compare degrees that were written
-  the same way.
+  count as stated and may be too large. `credit_composition` divides the whole degree into
+  `major_required`, `major_elective`, `other_elective` and `other_required`: use it to show
+  at a glance how two degrees differ. When `not_modeled` is above 0 the document leaves
+  credits out; say so. The values depend on how the degree was written down, so compare
+  degrees that were written the same way.
 - **Placeholders:** `FE01`, `ELEC001` and similar courses stand in for electives no
   specific course was chosen for. They are not real courses; say so when one shows up
   in a schedule.

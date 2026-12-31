@@ -57,6 +57,8 @@ pub struct DocumentMetrics {
     /// Ids of the free-elective slots that do not say whether they are there only to reach the
     /// total (`fills_to_total`). Their credits are taken as stated, which may be too many.
     pub undecided_elective_blocks: Vec<String>,
+    /// The whole degree in five parts. `None` with `elective_share`.
+    pub credit_composition: Option<CreditComposition>,
     /// Credits with nothing to choose: named courses, and lists with no more options than are
     /// taken.
     pub fixed_credits: f64,
@@ -77,6 +79,36 @@ pub struct DocumentMetrics {
     pub elective_min_options: usize,
 }
 
+/// A degree's credits in five parts, each a share of the same total as
+/// [`DocumentMetrics::elective_share`], so that together they are 1.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CreditComposition {
+    /// The major's fixed and either/or credits.
+    pub major_required: f64,
+    /// The major's credits chosen from a pool or an open slot.
+    pub major_elective: f64,
+    /// The same outside the major: general education and free electives.
+    pub other_elective: f64,
+    /// Fixed and either/or credits outside the major.
+    pub other_required: f64,
+    /// Credits the degree states and its requirements do not lay out. Not 0 means the document
+    /// leaves something out.
+    pub not_modeled: f64,
+}
+
+impl CreditComposition {
+    fn new(major: Credits, other: Credits, degree: f64) -> Option<Self> {
+        let laid_out = (major + other).total();
+        Some(Self {
+            major_required: share(major.required(), degree)?,
+            major_elective: share(major.elective(), degree)?,
+            other_elective: share(other.elective(), degree)?,
+            other_required: share(other.required(), degree)?,
+            not_modeled: share(degree - laid_out, degree)?,
+        })
+    }
+}
+
 impl DocumentMetrics {
     /// Read `program`'s requirements. A choice from fewer than `elective_min_options` options
     /// is not elective; [`DEFAULT_ELECTIVE_MIN_OPTIONS`] is the usual value.
@@ -90,12 +122,11 @@ impl DocumentMetrics {
             stated_credits.map(f64::from),
             elective_min_options,
         );
-        let whole: Credits = parts.iter().map(|part| part.credits).sum();
-        let major: Credits = parts
-            .iter()
-            .filter(|part| in_category(part.req, &MAJOR))
-            .map(|part| part.credits)
-            .sum();
+        let (of_major, others): (Vec<&Part>, Vec<&Part>) =
+            parts.iter().partition(|part| in_category(part.req, &MAJOR));
+        let sum = |parts: Vec<&Part>| parts.into_iter().map(|part| part.credits).sum::<Credits>();
+        let (major, other) = (sum(of_major), sum(others));
+        let whole = major + other;
         let free: Vec<&Part> = parts
             .iter()
             .filter(|part| in_category(part.req, &["elective"]) && is_open(part.req))
@@ -118,6 +149,7 @@ impl DocumentMetrics {
                 .filter(|part| part.req.fills_to_total.is_none())
                 .map(|part| part.id.to_string())
                 .collect(),
+            credit_composition: CreditComposition::new(major, other, degree),
             fixed_credits: shown.fixed,
             either_or_credits: shown.either_or,
             pool_credits: shown.pool,

@@ -2298,6 +2298,9 @@ fn document_summary(
             )
         ),
     ];
+    if let Some(parts) = &document.credit_composition {
+        lines.push(composition_line(parts));
+    }
     lines.push(
         match (document.free_elective_credits, document.free_elective_share) {
             (Some(credits), Some(share)) => {
@@ -2313,6 +2316,26 @@ fn document_summary(
         ));
     }
     lines
+}
+
+/// The whole degree in its parts, with what the document leaves out only when there is some.
+fn composition_line(
+    parts: &nu_analytics::core::degree::document_metrics::CreditComposition,
+) -> String {
+    let mut named = vec![
+        (parts.major_required, "major required"),
+        (parts.major_elective, "major elective"),
+        (parts.other_elective, "other elective"),
+        (parts.other_required, "other required"),
+    ];
+    if parts.not_modeled > 0.0 {
+        named.push((parts.not_modeled, "not modeled"));
+    }
+    let named: Vec<String> = named
+        .into_iter()
+        .map(|(share, name)| format!("{:.1}% {name}", share * 100.0))
+        .collect();
+    format!("Composition: {}", named.join(", "))
 }
 
 /// Validate selected plans and report any issues
@@ -2799,12 +2822,19 @@ courses:
 
     #[test]
     fn test_document_summary_gives_the_classes_and_the_shares() {
-        use nu_analytics::core::degree::document_metrics::DocumentMetrics;
+        use nu_analytics::core::degree::document_metrics::{CreditComposition, DocumentMetrics};
         let document = DocumentMetrics {
             elective_share: Some(73.0 / 120.0),
             major_elective_share: Some(33.0 / 77.0),
             major_elective_credits: 33.0,
             major_credits: 77.0,
+            credit_composition: Some(CreditComposition {
+                major_required: 44.0 / 120.0,
+                major_elective: 33.0 / 120.0,
+                other_elective: 40.0 / 120.0,
+                other_required: 2.5 / 120.0,
+                not_modeled: 0.5 / 120.0,
+            }),
             free_elective_share: Some(22.0 / 120.0),
             free_elective_credits: Some(22.0),
             undecided_elective_blocks: Vec::new(),
@@ -2821,6 +2851,8 @@ courses:
             [
                 "Credits: 23 fixed, 23.5 either/or, 31 from pools, 42 open",
                 "Elective: 60.8% of 120 credits, 42.9% of the major's 77",
+                "Composition: 36.7% major required, 27.5% major elective, 33.3% other elective, \
+                 2.1% other required, 0.4% not modeled",
                 "Free electives: 22 credits, 18.3%",
             ]
         );
@@ -2831,14 +2863,20 @@ courses:
         };
         let undecided = with(|d| d.undecided_elective_blocks = vec!["free".into(), "open".into()]);
         assert_eq!(
-            undecided[3],
+            undecided[4],
             "  As stated, since fills_to_total is not set: free, open"
         );
         let unknown = with(|d| (d.free_elective_share, d.free_elective_credits) = (None, None));
         assert!(
-            unknown[2].starts_with("Free electives: unknown"),
+            unknown[3].starts_with("Free electives: unknown"),
             "{unknown:?}"
         );
+        let whole = with(|d| {
+            if let Some(parts) = &mut d.credit_composition {
+                parts.not_modeled = 0.0;
+            }
+        });
+        assert!(whole[2].ends_with("2.1% other required"), "{whole:?}");
         assert_eq!(
             with(|d| (d.major_elective_share, d.major_credits) = (None, 0.0))[1],
             "Elective: 60.8% of 120 credits, and no credits tagged major or supporting"

@@ -747,9 +747,11 @@ fn fractions_of_a_credit_that_add_up_to_the_total_reach_it() {
         "degree: {{ name: T, degree_type: BS, system_type: semester, total_credits: 66 }}
 requirements:
   core: {{ type: all, category: major, courses: [{}] }}
+  rest: {{ type: all, category: gen_ed, courses: [{}] }}
 courses:
 {}",
-        names.join(", "),
+        names[..2].join(", "),
+        names[2..].join(", "),
         courses.join("\n")
     );
     let (program, _) = parse_degree_auto(&text).expect("parses");
@@ -757,6 +759,12 @@ courses:
     assert_eq!(
         (m.laid_out_credits, m.free_elective_credits),
         (66.0, Some(0.0))
+    );
+    let parts = m.credit_composition.expect("the degree has credits");
+    assert_eq!(
+        parts.not_modeled.to_bits(),
+        0.0_f64.to_bits(),
+        "neither -0 nor a trace"
     );
 }
 
@@ -771,4 +779,90 @@ fn a_free_slot_only_some_students_have_is_not_the_degrees_own() {
       - { id: a, name: A, requirements: [{ type: select, category: elective, credits: 9, from: { include: ['*:*'] } }] }\n",
     );
     assert_eq!((m.open_credits, m.free_elective_credits), (9.0, Some(0.0)));
+}
+
+/// (major required, major elective, other elective, other required, not modeled)
+fn composition(m: &DocumentMetrics) -> [f64; 5] {
+    let c = m
+        .credit_composition
+        .as_ref()
+        .expect("the degree has credits");
+    [
+        c.major_required,
+        c.major_elective,
+        c.other_elective,
+        c.other_required,
+        c.not_modeled,
+    ]
+}
+
+/// 100 stated credits, so that each share is its credits.
+const HUNDRED: &str = "  total_credits: 100\n";
+
+#[test]
+fn each_requirement_goes_to_its_part_of_the_composition() {
+    let part =
+        |requirement: &str| composition(&metrics(HUNDRED, &format!("  r: {{ {requirement} }}\n")));
+    let pool = "count: 1, from: { courses: [X1, X2, X3, X4, X5] }";
+    for (requirement, expected) in [
+        (
+            "type: all, category: major, courses: [X1]".to_string(),
+            [0.03, 0.0, 0.0, 0.0, 0.97],
+        ),
+        (
+            "type: select, category: supporting, count: 1, from: { courses: [L1, L2] }".to_string(),
+            [0.04, 0.0, 0.0, 0.0, 0.96],
+        ),
+        (
+            format!("type: select, category: major, {pool}"),
+            [0.0, 0.03, 0.0, 0.0, 0.97],
+        ),
+        (
+            format!("type: select, category: elective, {pool}"),
+            [0.0, 0.0, 0.03, 0.0, 0.97],
+        ),
+        (
+            "type: select, category: gen_ed, credits: 6, from: { include: ['*:*'] }".to_string(),
+            [0.0, 0.0, 0.06, 0.0, 0.94],
+        ),
+        (
+            "type: all, category: gen_ed, courses: [X1, '{L1, L2}']".to_string(),
+            [0.0, 0.0, 0.0, 0.07, 0.93],
+        ),
+        (
+            "type: all, courses: [X1]".to_string(),
+            [0.0, 0.0, 0.0, 0.03, 0.97],
+        ),
+    ] {
+        assert_eq!(part(&requirement), expected, "{requirement}");
+    }
+}
+
+#[test]
+fn a_degree_that_lays_out_more_than_it_states_has_nothing_not_modeled() {
+    let m = metrics(
+        "  total_credits: 90\n",
+        &format!(
+            "  core: {{ type: all, category: major, courses: {} }}\n",
+            courses(1, 40)
+        ),
+    );
+    assert_eq!(composition(&m), [1.0, 0.0, 0.0, 0.0, 0.0]);
+    assert_eq!(
+        metrics("", "  r: { type: all, courses: [SEM1] }\n").credit_composition,
+        None
+    );
+}
+
+#[test]
+fn a_composition_adds_up_to_the_whole_degree() {
+    for degree in [
+        worked_example(),
+        "  r: { type: all, category: major, courses: [X1] }\n".to_string(),
+    ] {
+        for total in ["", TOTAL_120, "  total_credits: 7\n"] {
+            let sum: f64 = composition(&metrics(total, &degree)).iter().sum();
+            assert!((sum - 1.0).abs() < 1e-9, "{total}: {sum}");
+        }
+    }
 }
