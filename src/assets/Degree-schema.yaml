@@ -13,7 +13,6 @@
 #     Previously these were mutually exclusive; now they can be used together
 #     to create a pool of "specific courses + pattern-matched courses"
 #   - Added `include` as array of patterns (multiple pattern support)
-#   - Clarified that `exclude` applies to pattern matches, not explicit courses
 #   - Added examples for combined courses+pattern usage
 #
 # Changes from v5.0 (included in v5.1):
@@ -117,6 +116,10 @@ degree:
   id: string                          # Unique identifier, e.g., "uhm-ics-bscs-general"
   institution: string
   program: string                     # Full degree name including track
+  degree_type: string                 # BS, BA, MS, minor, ... Default: BS
+  cip_code: string | null             # Federal code of the field of study, e.g. "11.0701"
+  unitid: integer | null              # The school's IPEDS code
+  system_type: semester | quarter     # Default: semester
   catalog_year: string                # e.g., "2024-2025"
   source_url: string | null
 
@@ -185,7 +188,7 @@ requirements:
       # ----- Course Sources (can combine A, B, and/or C) -----
 
       # Option A: Explicit course list
-      courses: [course_ref]           # Specific courses always included in pool
+      courses: [course_ref]           # Specific courses in the pool
 
       # Option B: Pattern-based (single pattern - legacy support)
       pattern: string                 # e.g., "CS:400+"
@@ -193,7 +196,7 @@ requirements:
       # Option C: Multiple patterns (NEW in v5.2)
       include: [string]               # Array of patterns, e.g., ["CS:300-479", "MATH:300-479"]
 
-      # Exclusions (apply to pattern/include matches, NOT to explicit courses)
+      # Exclusions, for pattern/include matches. Do not list a course under `courses` too.
       exclude: [course_ref | pattern] # Courses/patterns to exclude from pattern matches
 
       # ----- Grouped Selection (alternative to A/B/C) -----
@@ -267,10 +270,10 @@ requirements:
 # Where:
 #   - explicit_courses: All courses listed in `courses` array
 #   - pattern_matches: All courses matching `pattern` or any pattern in `include`
-#   - exclusions: Courses/patterns in `exclude` (applied to pattern matches only)
+#   - exclusions: Courses/patterns in `exclude`
 #
-# IMPORTANT: `exclude` does NOT remove explicit courses from the pool.
-# If a course is explicitly listed in `courses`, it's always included.
+# IMPORTANT: do not put one course in both `courses` and `exclude`. The plans leave it out,
+# and the figures of the requirements (document_metrics) count it.
 #
 # EXAMPLES:
 #
@@ -466,14 +469,15 @@ courses:
 #        courses: [ENGW1111, ENGL1010]
 #      count: 1
 #
-# 2. Attribute-based requirement (courses tagged with gen-ed codes):
+# 2. Requirement that tagged courses help to fill. Courses of the major whose
+#    gen_ed_attributes contain "DP", the letters and digits in parentheses, count toward
+#    the 7 credits:
 #    gen_ed_natural_science:
-#      name: "Natural Science (AUCC 3A)"
+#      name: "Natural Science (DP)"
 #      type: select
 #      category: gen_ed
 #      from:
-#        # Courses with gen_ed_attributes containing "AUCC-3A"
-#        attribute: "AUCC-3A"
+#        courses: [CHEM111, PH121, PH141]
 #      credits: 7
 #
 # 3. Distribution requirement:
@@ -485,10 +489,10 @@ courses:
 #        groups:
 #          - id: arts
 #            name: "Arts"
-#            attribute: "GE-ART"
+#            courses: [ART100, MU100]
 #          - id: humanities
 #            name: "Humanities"
-#            attribute: "GE-HUM"
+#            courses: [HIST100, PHIL100]
 #        groups_required: 2
 #        per_group: 1
 #
@@ -578,12 +582,11 @@ courses:
 # 3. From block consistency (UPDATED in v5.2):
 #    - Must have at least one of: `courses`, `pattern`, `include`, or `groups`
 #    - `pattern` and `include` can coexist (include takes precedence if both present)
-#    - `exclude` only applies to pattern/include matches
+#    - `exclude` is for pattern/include matches: a course is not in both `courses` and `exclude`
 #    - `groups` is mutually exclusive with courses/pattern/include
 #
 # 4. Nested requirements in one_of:
-#    - Cannot have nested one_of (max depth = 1)
-#    - Nested requirements can only be `all` or `select`
+#    - `all` and `select` are the usual ones. A nested one_of is read and analyzed too
 #
 # 5. Pattern syntax:
 #    - Patterns must match: SUBJECT:(NUMBER+ | NUMBER-NUMBER | *)
@@ -701,8 +704,9 @@ courses:
 #
 # 4. Gen-Ed Mapping:
 #    - Use gen_ed_attributes to tag courses with institution codes
-#    - Create gen_ed requirements that filter by attribute
-#    - This enables "take any course with attribute X" requirements
+#    - A `gen_ed` requirement with the code in parentheses in its name then needs less. The
+#      code is letters and digits only there
+#    - A pool cannot select by attribute: list the courses, or use a pattern
 #
 # 5. External Requirements:
 #    - Use for minors, second majors, or requirements outside your data
@@ -716,7 +720,7 @@ courses:
 #
 # 7. Combined Courses + Patterns (NEW in v5.2):
 #    - Use when requirement allows specific courses PLUS a range
-#    - Explicit courses are always included (exclude doesn't affect them)
+#    - Do not exclude a course that is listed
 #    - Use `include` array for multiple patterns
 #    - Document the catalog source in comments
 #

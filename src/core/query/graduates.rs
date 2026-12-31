@@ -116,7 +116,10 @@ pub async fn for_degree(
     asked: AtSchool,
     program_key: Option<&str>,
 ) -> Result<Asked, GraduatesError> {
-    let own = match (degree.unitid, program_key) {
+    // A reference of digits only is an IPEDS code, as the registry writes one.
+    let referred = degree.institution_ref.as_deref();
+    let referred = referred.and_then(|school| school.parse().ok());
+    let own = match (degree.unitid.or(referred), program_key) {
         (None, Some(key)) => stored_for(client, key).await?,
         (unitid, _) => unitid,
     };
@@ -329,7 +332,6 @@ struct GroupRow {
     count: i64,
     baseline_completions: Option<i64>,
     representation_ratio: Option<f64>,
-    uptake_pct: Option<f64>,
     normalized_pct: Option<f64>,
     #[serde(default)]
     pooled: bool,
@@ -376,8 +378,9 @@ async fn read(
     let mut remarks = Vec::new();
     if let Some(kind) = kind.filter(|kind| program_demographics::is_part_of_a_major(kind)) {
         remarks.push(format!(
-            "IPEDS does not count a {kind} by itself, so these are the graduates of the major it \
-             belongs to."
+            "IPEDS does not count {} by itself, so these are the graduates of the major it \
+             belongs to.",
+            program_kinds::with_article(kind)
         ));
     }
     if latest.year < newest {
@@ -515,9 +518,13 @@ impl Near<'_> {
         let second = self.second_majors(cip, year).await?;
         // Then the code is the right one.
         if second > 0 {
+            let who = if second == 1 {
+                "one student completed it as a second major, who is".to_string()
+            } else {
+                format!("{second} students completed it as a second major, who are")
+            };
             return Ok(unknown(format!(
-                "{none} In {year} {second} completed it as a second major, which is not counted \
-                 here."
+                "{none} In {year}, {who} not counted here."
             )));
         }
         let codes = self.codes_with_graduates(cip, year).await?;
@@ -573,7 +580,7 @@ fn group_of(of: &GroupRow, total: i64, school_total: i64) -> GraduateGroup {
         school_share,
         school_count,
         ratio: of.representation_ratio,
-        uptake: of.uptake_pct.and(uptake),
+        uptake,
         normalized: of.normalized_pct.and(normalized),
         is_pooled: of.pooled,
     }
@@ -792,6 +799,14 @@ mod tests {
             institution_ref: Some("ca:example".to_string()),
             ..degree("BS", None, None)
         };
+        let by_reference = Degree {
+            institution_ref: Some("5".to_string()),
+            ..degree("BS", None, None)
+        };
+        let asked = for_degree(&backend.client, &by_reference, AtSchool::Own, None).await;
+        let asked = asked.expect("answers");
+        assert_eq!(asked.warning, None);
+        assert!(matches!(asked.answer, GraduatesAnswer::Known(_)));
         let abroad = for_degree(&backend.client, &abroad, AtSchool::Code(5), None).await;
         assert!(abroad
             .expect("answers")
@@ -825,7 +840,7 @@ mod tests {
     }
 
     /// Who graduated from the school: year, CIP, award level, first or second major, women, men.
-    const GRADUATED: [(i64, &str, i64, i64, i64, i64); 13] = [
+    const GRADUATED: [(i64, &str, i64, i64, i64, i64); 14] = [
         (2024, "11.0701", 5, 1, 3, 7),
         (2025, "11.0701", 5, 1, 3, 348),
         (2025, "11.0701", 5, 2, 1, 3),
@@ -841,6 +856,7 @@ mod tests {
         (2025, "11.0206", 5, 2, 800, 0),
         (2025, "52.0201", 5, 1, 700, 0),
         (2025, "11.0301", 5, 2, 62, 0),
+        (2025, "11.0302", 5, 2, 0, 1),
     ];
 
     /// What the per-CIP query answers over [`GRADUATED`], with all of the school as the baseline.
@@ -987,7 +1003,14 @@ mod tests {
         );
         // Second majors show that the code is right.
         let said = under("11.0301").await;
-        assert!(said.ends_with("first majors. In 2025 62 completed it as a second major, which is not counted here."), "{said}");
+        assert!(said.ends_with("first majors. In 2025, 62 students completed it as a second major, who are not counted here."), "{said}");
+        let said = under("11.0302").await;
+        assert!(
+            said.ends_with(
+                "In 2025, one student completed it as a second major, who is not counted here."
+            ),
+            "{said}"
+        );
         let said = under("30.0801").await;
         assert!(
             said.ends_with("The program may be too new to have any."),

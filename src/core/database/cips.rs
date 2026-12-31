@@ -178,12 +178,6 @@ pub fn is_cip(code: &str) -> bool {
         })
 }
 
-/// Whether an IPEDS award level is of a certificate and not of a degree.
-#[must_use]
-pub const fn is_certificate_level(award_level: i32) -> bool {
-    matches!(award_level, 1 | 2 | 4 | 6 | 8 | 20 | 21)
-}
-
 /// The IPEDS award level a degree type implies, when it implies one.
 ///
 /// Only the unambiguous ones. A certificate spans IPEDS levels 1, 2, 4, 6 and 8, and a

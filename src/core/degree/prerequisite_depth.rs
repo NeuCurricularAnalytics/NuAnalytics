@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::core::models::{Course, DegreeProgram};
+use crate::core::prerequisite_parser::parse_prerequisites;
 use crate::core::report::inputs::equivalence_groups;
 
 /// The most courses in a row that can be read. Real degrees have 13 at most.
@@ -26,26 +27,19 @@ pub(super) fn check_prerequisite_depth(program: &DegreeProgram) -> Result<(), St
     Ok(())
 }
 
-/// The names in a prerequisite, whatever joins them, without their minimum grades.
-pub(super) fn names_in(prerequisites: &str) -> impl Iterator<Item = &str> {
-    let words = prerequisites.split(|c: char| c.is_whitespace() || "()&|".contains(c));
-    words
-        .map(|word| word.split('[').next().unwrap_or(word))
-        .filter(|name| !name.is_empty())
-}
-
-/// Every course that `course` names as one to take before it or with it.
-fn needs(course: &Course) -> impl Iterator<Item = &str> {
-    let raw = course
-        .prerequisites_raw
-        .iter()
-        .flat_map(|raw| names_in(raw));
+/// Every course that `course` names as one to take before it or with it. A prerequisite is read
+/// as for the graph, which takes `[C]CS 4` for the course `CS 4`: read in another way, a chain of
+/// such names would pass.
+fn needs(course: &Course) -> impl Iterator<Item = String> + '_ {
+    let raw = course.prerequisites_raw.as_deref();
+    let edges = raw.map(|raw| parse_prerequisites(raw).edges);
+    let read = edges.into_iter().flatten().map(|(name, ..)| name);
     let lists = [
         &course.prerequisites,
         &course.corequisites,
         &course.strict_corequisites,
     ];
-    raw.chain(lists.into_iter().flatten().map(String::as_str))
+    read.chain(lists.into_iter().flatten().cloned())
 }
 
 /// The most courses on any way through the prerequisites, or somewhat more: of a circle all its
@@ -67,8 +61,9 @@ fn courses_in_a_row(program: &DegreeProgram) -> usize {
     }
     for (key, course) in &program.courses {
         for need in needs(course) {
-            let groups = groups_of.get(need).into_iter().flatten();
-            follow[ids[key.as_str()]].extend(ids.get(need).into_iter().chain(groups));
+            let groups = groups_of.get(&need).into_iter().flatten();
+            let own = ids.get(need.as_str()).into_iter();
+            follow[ids[key.as_str()]].extend(own.chain(groups));
         }
     }
     let circles = circles(&follow);
@@ -173,6 +168,7 @@ mod tests {
                 ("A2", "prerequisites: A1"),
                 ("A3", "prerequisites: \"A2[C]\""),
                 ("B1", "corequisites: [A3]"),
+                ("S1", "strict_corequisites: [A3]"),
                 ("Z1", last.as_str()),
             ];
             depth("Z1", &courses)
@@ -181,11 +177,24 @@ mod tests {
             ("GONE", 4),
             ("A3", 4),
             ("B1", 5),
+            ("S1", 5),
             ("A1 | B1", 5),
             ("A1 & (A2 | B1[C])", 5),
         ] {
             assert_eq!(after(needs), want, "{needs}");
         }
+    }
+
+    /// A program that was not read from a document can have its prerequisites as a list only.
+    #[test]
+    fn prerequisites_that_are_a_list_count() {
+        let courses = [("A1", String::new()), ("A2", String::new())];
+        let courses = courses.map(|(key, needs)| (key.to_string(), needs));
+        let (mut program, _) = parse_degree_auto(&degree("A2", &courses)).expect("a degree");
+        assert_eq!(courses_in_a_row(&program), 1);
+        let last = program.courses.get_mut("A2").expect("is there");
+        last.prerequisites = vec!["A1".to_string()];
+        assert_eq!(courses_in_a_row(&program), 2);
     }
 
     #[test]
@@ -213,6 +222,8 @@ mod tests {
         ];
         assert_eq!(depth("A2, X1", &courses), 2);
         assert_eq!(depth("A2, \"{A1, X1}\"", &courses), 3);
+        // Also where the one that is needed is not defined itself.
+        assert_eq!(depth("A2, \"{A1, X1}\"", &courses[1..]), 3);
     }
 
     #[test]
@@ -226,6 +237,24 @@ mod tests {
             parse_degree_auto(&degree("C1", &courses)).map(|_| ())
         };
         assert!(chain(MAX_COURSES_IN_A_ROW, 1).is_ok());
+        // However the names are written.
+        for (key, named) in [
+            ("C #", "C #"),
+            ("C#", "[C]C#"),
+            ("C#", "C[C]#"),
+            ("C#", "(C#)"),
+        ] {
+            let name = |form: &str, course: usize| form.replace('#', &course.to_string());
+            let courses = (0..=MAX_COURSES_IN_A_ROW).map(|course| {
+                let before = course.checked_sub(1).map(|before| name(named, before));
+                let needs = before.map(|before| format!("prerequisites: \"{before}\""));
+                (name(key, course), needs.unwrap_or_default())
+            });
+            let courses: Vec<_> = courses.collect();
+            let read = parse_degree_auto(&degree("C1", &courses));
+            let error = read.map(|_| ()).expect_err(named).to_string();
+            assert!(error.contains("up to 501 courses"), "{named}: {error}");
+        }
         assert!(chain(3_000, 10).is_ok(), "ten ways of 300 each");
         let error = chain(20_000, 1).expect_err("too long").to_string();
         assert!(error.contains("up to 20000 courses in a row"), "{error}");

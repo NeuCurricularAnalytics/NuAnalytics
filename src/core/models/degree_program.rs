@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use super::degree::Requirement;
 use super::{Course, Degree};
+use crate::core::prerequisite_parser::minimum_grades;
 
 /// Serialize `map` in key order, so writing a degree twice gives the same file.
 fn in_key_order<T, S>(map: &HashMap<String, T>, serializer: S) -> Result<S::Ok, S::Error>
@@ -119,11 +120,88 @@ impl DegreeProgram {
         equivalents.extend(self.get_cross_listed_courses(course_key));
         equivalents
     }
+
+    /// What a copy of this degree that keeps `kept` minimum grades of its prerequisites leaves
+    /// out, as a sentence. The unified JSON has no place for them.
+    #[must_use]
+    pub fn grades_left_out(&self, kept: usize) -> Option<String> {
+        let left_out = self.minimum_grades().saturating_sub(kept);
+        (left_out > 0).then(|| {
+            let (grades, are) = if left_out == 1 {
+                ("minimum grade", "is")
+            } else {
+                ("minimum grades", "are")
+            };
+            format!(
+                "{left_out} {grades} in prerequisites, such as the [C] of CS165[C], {are} not in \
+                 the copy"
+            )
+        })
+    }
+
+    /// How many minimum grades its prerequisites ask for.
+    #[must_use]
+    pub fn minimum_grades(&self) -> usize {
+        let raw = self
+            .courses
+            .values()
+            .map(|course| &course.prerequisites_raw);
+        raw.flatten().map(|raw| minimum_grades(raw)).sum()
+    }
+
+    /// What it means that `included` courses are ones the document does not define, as a
+    /// sentence. A misspelled one would otherwise be in every plan without a word.
+    #[must_use]
+    pub fn undefined_includes(&self, included: &[String]) -> Option<String> {
+        let unknown = included.iter().filter(|c| !self.courses.contains_key(*c));
+        let unknown: Vec<&str> = unknown.map(String::as_str).collect();
+        (!unknown.is_empty()).then(|| {
+            format!(
+                "included, but not defined in the document: {}. Each counts as a placeholder of \
+                 3 credits; check the spelling",
+                unknown.join(", ")
+            )
+        })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_copy_without_the_minimum_grades_says_how_many_it_leaves_out() {
+        let mut program = make_program();
+        assert_eq!(program.grades_left_out(0), None);
+        let raw = "[CHEM111, CHEM111L] & (CS101[C] | MATH124[B+])";
+        let course = program.courses.values_mut().next().expect("a course");
+        course.prerequisites_raw = Some(raw.to_string());
+        // A bundle has brackets too, and no grade.
+        assert_eq!(program.minimum_grades(), 2);
+        let said = program.grades_left_out(0).expect("some");
+        assert!(
+            said.starts_with("2 minimum grades in prerequisites"),
+            "{said}"
+        );
+        let said = program.grades_left_out(1).expect("one");
+        assert!(
+            said.starts_with("1 minimum grade in") && said.contains("is not in"),
+            "{said}"
+        );
+        assert_eq!(program.grades_left_out(2), None);
+    }
+
+    #[test]
+    fn an_included_course_that_is_not_defined_is_named() {
+        let program = make_program();
+        let of = |courses: &[&str]| {
+            let courses: Vec<String> = courses.iter().map(ToString::to_string).collect();
+            program.undefined_includes(&courses)
+        };
+        assert_eq!(of(&["CS101"]), None);
+        let said = of(&["CS101", "NOPE1", "NOPE2"]).expect("two");
+        assert!(said.contains("document: NOPE1, NOPE2."), "{said}");
+    }
 
     fn make_program() -> DegreeProgram {
         let mut courses = HashMap::new();

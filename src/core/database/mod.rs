@@ -124,6 +124,24 @@ pub mod program_kinds {
     /// The kinds IPEDS counts under the major they belong to, not as awards of their own.
     pub const COUNTED_UNDER_PARENT: &[&str] = &[CONCENTRATION, TRACK, SPECIALIZATION, EMPHASIS];
 
+    /// A kind with its article: "a track", "an emphasis".
+    #[must_use]
+    pub fn with_article(kind: &str) -> String {
+        let article = if kind.starts_with(['a', 'e', 'i', 'o', 'u']) {
+            "an"
+        } else {
+            "a"
+        };
+        format!("{article} {kind}")
+    }
+
+    /// Whether a degree type names a second major, which IPEDS counts apart from the first.
+    #[must_use]
+    pub fn is_second_major(degree_type: Option<&str>) -> bool {
+        let named = |t: &str| t.contains("additional major") || t.contains("second major");
+        degree_type.is_some_and(|t| named(&t.to_lowercase()))
+    }
+
     /// Whether a degree type names a minor, which IPEDS has no line for.
     #[must_use]
     pub fn is_minor(degree_type: Option<&str>) -> bool {

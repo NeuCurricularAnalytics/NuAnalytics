@@ -46,6 +46,9 @@ server. It also writes `.claude/settings.json`, which approves the server throug
 so accept the trust prompt the first time you open the project. `/mcp` lists the
 connected servers.
 
+The `command` in that file is the full path of the program that ran `init`, which can hold the name of
+your home folder. Before you share the project, change it to `nuanalytics`.
+
 To add the server to an existing project, write `.mcp.json` yourself:
 
 ```json
@@ -100,8 +103,10 @@ degree names none.
 
 ### Passing a degree
 
-Every tool that takes one degree takes exactly one of three arguments. `compare_degrees` takes
-a list of them, `sources=[{"degree": "sample:csu"}, {"path": "degree.yaml"}]`.
+Every tool that works on one degree takes exactly one of three arguments. `compare_degrees` takes
+a list of them, `sources=[{"degree": "sample:csu"}, {"path": "degree.yaml"}]`. The tools that only
+read stored programs differ: `get_stored_analysis` and `render_stored_report` take `degree`, and
+`get_degree` takes `program_key` or a `degree_id`.
 
 - **`degree`**, a reference. There are three kinds:
   - `sample:csu` is a bundled sample (`list_sample_degrees` lists them).
@@ -127,7 +132,8 @@ A **run** is one analysis of a degree: its plans, their statistics, and a few pl
 with the program, and compute nothing. The response's `source.run` names the run
 (`run_key`, `variant`, `created_at`, `analyzer_version`). `variant` picks `full` (the
 default), the degree as written, or `trimmed`, the degree
-[reduced to one path per course](degree.md#trim-trim).
+[reduced to one path per course](degree.md#trim-trim). `render_stored_report` is the exception:
+without `variant` it takes the newest run of any, so pass `variant="full"` for the degree as written.
 
 - **`document_metrics`** in `analyze_degree` and `compare_degrees` are read from the degree's
   requirements each time, so a stored program has them whatever version analyzed it.
@@ -152,6 +158,10 @@ default), the degree as written, or `trimmed`, the degree
 - **A program with no run of that variant** is reported as `source_not_found`. No fresh run
   is made in its place.
 - **Files, inline content and samples** are always analyzed fresh.
+- **The tools do not read your configuration.** A fresh analysis takes up to 500 plans unless
+  `max_plans` says otherwise, and three random ones in full, where the command takes 1,000 and five.
+  `audit_degree` counts a chain of 3 courses as deep, and the command one of 4. Pass the same numbers
+  to compare the two.
 
 The same degree, settings and analyzer version give the same figures every time. A fresh
 run can differ from a stored one that used other settings or an older version.
@@ -170,6 +180,8 @@ A call that fails comes back with `isError: true` and one envelope:
 ```json
 {"error": {"code": "source_not_found", "message": "...", "next_steps": ["..."], "details": {}}}
 ```
+
+An argument of the wrong type, such as a list for a text, comes back as plain text instead.
 
 | code | meaning |
 |---|---|

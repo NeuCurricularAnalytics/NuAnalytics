@@ -500,8 +500,9 @@ fn parse_error_response(error: &str) -> AnalysisResponse {
 
 /// Free-form notes the analyze pass produced as side effects (duplicate
 /// calc-ready suppression, clock-truncation), and for a stored run which run it was.
-fn build_response_notes(view: &AnalysisView<'_>) -> Vec<String> {
+fn build_response_notes(view: &AnalysisView<'_>, included: &[String]) -> Vec<String> {
     let mut notes = Vec::new();
+    notes.extend(view.program.undefined_includes(included));
     if let Run::Stored { run, .. } = view.run {
         notes.push(format!(
             "Read from the stored `{}` run {} (analyzer {}); nothing was enumerated. \
@@ -599,7 +600,7 @@ fn build_response(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> Analysi
     } else {
         "random_uniform"
     };
-    let notes = build_response_notes(view);
+    let notes = build_response_notes(view, opts.include_courses.unwrap_or_default());
 
     AnalysisResponse {
         success: true,
@@ -916,6 +917,24 @@ courses:
     credits: 4
     prerequisites_raw: "CS101"
 "#;
+
+    #[test]
+    fn an_included_course_that_is_not_defined_is_in_the_notes() {
+        let text = "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+         requirements:\n  core: {type: all, category: major, courses: [CS2]}\ncourses:\n  \
+         CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+         CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+        let notes = |course: &str| {
+            let include = [course.to_string()];
+            let opts = AnalyzeOptions {
+                include_courses: Some(&include),
+                ..AnalyzeOptions::default()
+            };
+            execute(text, &opts).notes.join(" ")
+        };
+        assert!(notes("NOPE1").contains("in the document: NOPE1."));
+        assert!(!notes("CS1").contains("not defined"));
+    }
 
     #[test]
     fn test_analyze_valid_degree() {

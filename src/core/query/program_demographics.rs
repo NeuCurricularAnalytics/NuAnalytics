@@ -20,6 +20,7 @@ use super::completions::{self, CompletionDemographicsRequest, DemographicsGroupB
 use crate::core::database::cips::{self, ProgramCip};
 use crate::core::database::{tables, DbClient, QueryFilters};
 use crate::core::json::{bad_arguments, coded_error, error_code, parse_json_array, to_json_pretty};
+use crate::core::models::degree::is_certificate_level;
 
 /// The stored-program columns this reads.
 const PROGRAM_COLS: &str =
@@ -332,8 +333,9 @@ async fn answer(
     let mut notes = Vec::new();
     if let Some(kind) = kind.as_deref().filter(|kind| is_part_of_a_major(kind)) {
         notes.push(format!(
-            "a {kind} is not an IPEDS award of its own: these are the numbers of the major it \
-             belongs to, filed under the same CIP"
+            "{} is not an IPEDS award of its own: these are the numbers of the major it belongs \
+             to, filed under the same CIP",
+            program_kinds::with_article(kind)
         ));
     }
     let award_level = award_level_for(req, &rows, &stored)?;
@@ -347,8 +349,12 @@ async fn answer(
     let years = years_with_a_cip(&rows, stated, &stored, &survey_years, &mut notes);
     let answers = yearly_answers(client, req, unitid, award_level, &years).await?;
 
+    let counted = Counted {
+        award_level,
+        major_num: req.major_num,
+    };
     let used: BTreeSet<&str> = years.iter().map(|y| y.cip_code.as_str()).collect();
-    let shared = shared_with(client, unitid, degree_id, &used, award_level)
+    let shared = shared_with(client, unitid, degree_id, &used, counted)
         .await
         .map_err(|e| e.to_json("reading the school's other programs"))?;
     if !shared.is_empty() {
@@ -428,7 +434,11 @@ pub(super) async fn under_cip(
     };
     let answers = yearly_answers(client, &req, unitid, award_level, &years).await?;
     // No program of the database has an empty id, so none is left out as this one.
-    let shared = shared_with(client, unitid, "", &BTreeSet::from([cip]), award_level)
+    let counted = Counted {
+        award_level,
+        major_num: Some(major_num),
+    };
+    let shared = shared_with(client, unitid, "", &BTreeSet::from([cip]), counted)
         .await
         .map_err(|e| e.to_json("reading the school's other programs"))?;
     Ok(Answered {
@@ -493,7 +503,7 @@ async fn shared_with(
     unitid: i32,
     degree_id: &str,
     cips_used: &BTreeSet<&str>,
-    award_level: i32,
+    counted: Counted,
 ) -> crate::core::database::DatabaseResult<Vec<serde_json::Value>> {
     // An empty `in_list` adds no filter, which would read every program at the school.
     if cips_used.is_empty() {
@@ -518,25 +528,54 @@ async fn shared_with(
         &registered,
         degree_id,
         cips_used,
-        award_level,
+        counted,
     ))
 }
 
-/// Whether a program of this `kind` or `degree_type` can be counted at `award_level`. Of one
-/// whose level is not known it is only known that a certificate is no degree.
-fn can_be_at(kind: Option<&str>, degree_type: Option<&str>, award_level: i32) -> bool {
-    if let Some(level) = degree_type.and_then(cips::default_award_level) {
-        return level == award_level;
+/// Which graduates numbers are of.
+#[derive(Clone, Copy)]
+struct Counted {
+    award_level: i32,
+    /// 1 or 2, or both majors.
+    major_num: Option<i32>,
+}
+
+impl Counted {
+    /// Whether graduates of a program of this `kind` or `degree_type` can be among them. Of one
+    /// whose level is not known it is only known that a certificate is no degree.
+    fn can_have(self, kind: Option<&str>, degree_type: Option<&str>) -> bool {
+        if self.major_num == Some(1) && program_kinds::is_second_major(degree_type) {
+            return false;
+        }
+        if let Some(level) = degree_type.and_then(cips::default_award_level) {
+            return level == self.award_level;
+        }
+        if program_kinds::is_minor(kind) || program_kinds::is_minor(degree_type) {
+            return false;
+        }
+        let is = |name: &str| {
+            let of = |text: Option<&str>| text.is_some_and(|t| t.trim().eq_ignore_ascii_case(name));
+            of(kind) || of(degree_type)
+        };
+        let is_certificate = is(program_kinds::CERTIFICATE) || is(program_kinds::MICRO);
+        !is_certificate || is_certificate_level(self.award_level)
     }
-    if program_kinds::is_minor(kind) || program_kinds::is_minor(degree_type) {
-        return false;
+
+    /// The same for a registered program, whose level can be recorded.
+    fn can_have_registered(self, program: &ProgramCip) -> bool {
+        let degree_type = program.degree_type.as_deref();
+        // Its type can rule it out, whatever its level.
+        if program_kinds::is_minor(degree_type)
+            || self.major_num == Some(1) && program_kinds::is_second_major(degree_type)
+        {
+            return false;
+        }
+        let level = program.award_level;
+        level.map_or_else(
+            || self.can_have(None, degree_type),
+            |level| level == self.award_level,
+        )
     }
-    let is = |name: &str| {
-        let of = |text: Option<&str>| text.is_some_and(|t| t.trim().eq_ignore_ascii_case(name));
-        of(kind) || of(degree_type)
-    };
-    let is_certificate = is(program_kinds::CERTIFICATE) || is(program_kinds::MICRO);
-    !is_certificate || cips::is_certificate_level(award_level)
 }
 
 /// Of the school's stored and registered programs, those IPEDS counts with this one: the
@@ -546,7 +585,7 @@ fn shared_programs(
     registered: &[ProgramCip],
     degree_id: &str,
     cips_used: &BTreeSet<&str>,
-    award_level: i32,
+    counted: Counted,
 ) -> Vec<serde_json::Value> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
@@ -554,11 +593,7 @@ fn shared_programs(
         let Some(id) = p.degree_id.as_deref() else {
             continue;
         };
-        let counts = can_be_at(
-            p.program_kind.as_deref(),
-            p.degree_type.as_deref(),
-            award_level,
-        );
+        let counts = counted.can_have(p.program_kind.as_deref(), p.degree_type.as_deref());
         if id == degree_id || !counts || !seen.insert(id) {
             continue;
         }
@@ -569,10 +604,7 @@ fn shared_programs(
     for r in registered {
         if r.degree_id == degree_id
             || !cips_used.contains(r.cip_code.as_str())
-            || !r.award_level.map_or_else(
-                || can_be_at(None, r.degree_type.as_deref(), award_level),
-                |level| level == award_level && !program_kinds::is_minor(r.degree_type.as_deref()),
-            )
+            || !counted.can_have_registered(r)
             || !seen.insert(r.degree_id.as_str())
         {
             continue;
@@ -587,6 +619,36 @@ fn shared_programs(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// First majors at this level.
+    const fn first(award_level: i32) -> Counted {
+        Counted {
+            award_level,
+            major_num: Some(1),
+        }
+    }
+
+    #[test]
+    fn a_second_major_is_beside_a_program_only_where_second_majors_count() {
+        let both = Counted {
+            major_num: None,
+            ..first(5)
+        };
+        for degree_type in ["Additional Major", "Second Major"] {
+            assert!(!first(5).can_have(Some("major"), Some(degree_type)));
+            assert!(both.can_have(Some("major"), Some(degree_type)));
+            let mut of = registered(None, "11.0701");
+            of.degree_type = Some(degree_type.into());
+            assert!(!first(5).can_have_registered(&of) && both.can_have_registered(&of));
+        }
+        // A micro-credential is no degree, and a minor no award, whatever level is recorded.
+        assert!(!first(5).can_have(Some("micro"), Some("Badge")));
+        let mut minor = registered(None, "11.0701");
+        (minor.degree_type, minor.award_level) = (Some("Minor".into()), Some(5));
+        assert!(!first(5).can_have_registered(&minor));
+        assert!(first(5).can_have(Some("major"), Some("BS")));
+        assert!(!first(5).can_have(None, Some("MS")) && first(7).can_have(None, Some("MS")));
+    }
 
     fn registered(from_year: Option<i32>, cip: &str) -> ProgramCip {
         ProgramCip {
@@ -824,7 +886,7 @@ mod tests {
         let mut registered_ba = registered(None, "11.0701");
         registered_ba.degree_id = "cs-ba".into();
         let used = BTreeSet::from(["11.0701"]);
-        let shared = shared_programs(&[ba, ba_later], &[registered_ba], "cs", &used, 5);
+        let shared = shared_programs(&[ba, ba_later], &[registered_ba], "cs", &used, first(5));
         assert_eq!(shared.len(), 1, "{shared:?}");
         assert_eq!(shared[0]["degree_id"], "cs-ba");
     }
@@ -853,6 +915,8 @@ mod tests {
             );
         }
         assert!(is_part_of_a_major("track") && !is_part_of_a_major("major"));
+        assert_eq!(program_kinds::with_article("emphasis"), "an emphasis");
+        assert_eq!(program_kinds::with_article("track"), "a track");
     }
 
     #[test]
@@ -911,7 +975,7 @@ mod tests {
         ])
         .await;
         let used = BTreeSet::from(["11.0701"]);
-        let shared = shared_with(&backend.client, 1, "cs", &used, 5)
+        let shared = shared_with(&backend.client, 1, "cs", &used, first(5))
             .await
             .unwrap();
         let ids: Vec<&str> = shared
@@ -920,7 +984,7 @@ mod tests {
             .collect();
         // One whose level cannot be told may be inside. A certificate is not among bachelor's.
         assert_eq!(ids, ["cs-ba", "cs-odd", "cs-new"]);
-        let of_certificates = shared_with(&backend.client, 1, "cs", &used, 2)
+        let of_certificates = shared_with(&backend.client, 1, "cs", &used, first(2))
             .await
             .unwrap();
         let ids = of_certificates.iter().map(|v| v["degree_id"].as_str());
@@ -935,7 +999,7 @@ mod tests {
             1,
             "cs",
             &BTreeSet::new(),
-            5,
+            first(5),
         )
         .await
         .unwrap();

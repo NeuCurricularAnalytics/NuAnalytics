@@ -1393,29 +1393,42 @@ fn a_worker_reads_the_graduates_from_its_pool() {
 #[test]
 fn no_control_character_of_a_degree_reaches_the_terminal() {
     const HOSTILE: &str = "\\u001b[2J\\u0007\\u009b31mX";
+    // Of a course, without the bracket, which would make its end a minimum grade.
+    const HOSTILE_KEY: &str = "\\u0007\\u009b31mX";
     let dir = tempfile::tempdir().expect("a directory");
     let file = dir.path().join("hostile.json");
     let text = r#"{
-      "degree": { "id": "h", "name": "N%", "degree_type": "BS%", "system_type": "s%",
-        "institution": "I%", "total_credits": 120, "major_subjects": ["A%"] },
+      "degree": { "id": "h%", "name": "N%", "degree_type": "BS%", "system_type": "s%",
+        "institution": "I%", "total_credits": 120, "major_subjects": ["A^"] },
       "requirements": {
-        "r%": { "name": "R%", "type": "all", "category": "major", "courses": ["A%1", "A%2", "Z%9"] },
+        "r%": { "name": "R%", "type": "all", "category": "major", "courses": ["A^1", "A^2", "Z^9"] },
         "free%": { "name": "Free electives%", "type": "select", "category": "elective",
           "credits": 60, "from": { "include": ["*:*"] } }
       },
       "courses": {
-        "A%1": { "name": "C%", "prefix": "A%", "number": "3001", "credit_hours": 3 },
-        "A%2": { "name": "C%", "prefix": "A%", "number": "4002", "credit_hours": 3,
-          "prerequisites": "A%1" },
-        "B%3": { "name": "C%", "prefix": "B%", "number": "3", "credit_hours": 3,
-          "prerequisites": "Q%7", "corequisites": ["B%4"] },
-        "B%4": { "name": "C%", "prefix": "B%", "number": "4", "credit_hours": 3,
-          "prerequisites": "B%3" }
+        "A^1": { "name": "C%", "prefix": "A^", "number": "3001", "credit_hours": 3 },
+        "A^2": { "name": "C%", "prefix": "A^", "number": "4002", "credit_hours": 3,
+          "prerequisites": "A^1" },
+        "B^3": { "name": "C%", "prefix": "B^", "number": "3", "credit_hours": 3,
+          "prerequisites": "Q^7", "corequisites": ["B^4"] },
+        "B^4": { "name": "C%", "prefix": "B^", "number": "4", "credit_hours": 3,
+          "prerequisites": "B^3" },
+        "L^1": { "name": "C%", "prefix": "L^", "number": "1", "credit_hours": 3, "prerequisites": "L^2" },
+        "L^2": { "name": "C%", "prefix": "L^", "number": "2", "credit_hours": 3, "prerequisites": "L^1" },
+        "A^5": { "name": "C%", "prefix": "A^", "number": "5001", "credit_hours": 3, "prerequisites": "A^2" },
+        "A^6": { "name": "C%", "prefix": "A^", "number": "6001", "credit_hours": 3, "prerequisites": "A^5" },
+        "A^7": { "name": "C%", "prefix": "A^", "number": "7001", "credit_hours": 3, "prerequisites": "A^6" }
       }
     }"#;
-    std::fs::write(&file, text.replace('%', HOSTILE)).expect("writes");
+    let text = text.replace('%', HOSTILE).replace('^', HOSTILE_KEY);
+    std::fs::write(&file, &text).expect("writes");
+    // The message about a file that cannot be read quotes it.
+    let broken = dir.path().join("broken.json");
+    let unknown = text.replace(r#""type": "all""#, &format!(r#""type": "all{HOSTILE}""#));
+    assert_ne!(unknown, text);
+    std::fs::write(&broken, unknown).expect("writes");
     let out = dir.path().join("out");
-    for command in [
+    let commands = [
         &["validate"][..],
         &["audit"],
         &["print-graph"],
@@ -1428,18 +1441,19 @@ fn no_control_character_of_a_degree_reaches_the_terminal() {
             "--no-metrics",
             "--report-dir",
         ],
-    ] {
+    ];
+    for (command, file) in commands.iter().flat_map(|c| [(*c, &file), (*c, &broken)]) {
         let mut run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"));
         run.args(["-v", "degree"]).args(command);
         if command.len() > 1 {
             run.arg(&out);
         }
-        let output = run.arg(&file).output().expect("runs");
+        let output = run.arg(file).output().expect("runs");
         let said = [output.stdout, output.stderr].concat();
         let said = String::from_utf8_lossy(&said);
         let found = said
             .chars()
-            .find(|c| c.is_control() && !matches!(c, '\n' | '\r' | '\t'));
+            .find(|c| c.is_control() && !matches!(c, '\n' | '\t'));
         assert_eq!(found, None, "{command:?}: {said:?}");
         assert!(
             said.contains('\u{fffd}'),
@@ -1447,4 +1461,117 @@ fn no_control_character_of_a_degree_reaches_the_terminal() {
         );
         let _ = std::fs::remove_dir_all(&out).or_else(|_| std::fs::remove_file(&out));
     }
+}
+
+/// A copy that has less than its original says so, and so does a course that is not there.
+#[test]
+fn what_a_copy_leaves_out_and_an_unknown_include_are_said() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("grades.yaml");
+    let text = "degree: {id: g, institution: E, program: G, total_credits: 6}\n\
+                requirements:\n  core: {name: C, type: all, category: major, courses: [CS1, CS2]}\n\
+                courses:\n  CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+                CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+    std::fs::write(&file, text).expect("writes");
+    let run = |args: &[&str]| {
+        let out = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+            .current_dir(dir.path())
+            .arg("degree")
+            .args(args)
+            .output()
+            .expect("runs");
+        assert!(out.status.success(), "{args:?}: {out:?}");
+        String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).into_owned()
+    };
+    let grades = "1 minimum grade in prerequisites";
+    let unknown = "included, but not defined in the document: NOPE1.";
+    assert!(run(&["convert", "grades.yaml"]).contains(grades));
+    let as_yaml = run(&[
+        "convert",
+        "grades.yaml",
+        "--format",
+        "yaml",
+        "-o",
+        "copy.yaml",
+    ]);
+    assert!(!as_yaml.contains("minimum grade"), "{as_yaml}");
+    let copy = std::fs::read_to_string(dir.path().join("copy.yaml")).expect("the copy");
+    assert!(copy.contains("CS1[C]"), "{copy}");
+    let trimmed = run(&["trim", "grades.yaml", "--include", "NOPE1"]);
+    assert!(
+        trimmed.contains(grades) && trimmed.contains(unknown),
+        "{trimmed}"
+    );
+    let analyze = ["analyze", "grades.yaml", "--no-report", "--no-metrics"];
+    assert!(run(&[&analyze[..], &["--include", "CS1,NOPE1"]].concat()).contains(unknown));
+    assert!(!run(&analyze).contains("not defined"));
+}
+
+/// `| head` closes the pipe while there is more to print. There is more here than a pipe holds, so
+/// the command cannot be done before.
+#[test]
+#[cfg(unix)]
+fn output_that_nobody_reads_ends_the_command_quietly() {
+    use std::process::Stdio;
+
+    let mut run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "validate"])
+        .args(["samples/degrees/csu-cs-bscs-general.yaml"; 12])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("starts");
+    drop(run.stdout.take());
+    let out = run.wait_with_output().expect("ends");
+    assert_eq!(out.status.code(), Some(141), "{out:?}");
+    let said = String::from_utf8_lossy(&out.stderr);
+    assert!(!said.contains("panicked"), "{said}");
+}
+
+/// A degree whose prerequisites have too many paths to follow: the audit says how many courses it
+/// did not check, and not that there is nothing to find.
+#[test]
+fn an_audit_says_how_many_courses_it_did_not_check() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let file = dir.path().join("ladder.json");
+    let mut courses = serde_json::Map::new();
+    for term in 0..40 {
+        for side in ["A", "B"] {
+            let mut course = serde_json::json!({
+                "name": "C", "prefix": side, "number": term.to_string(), "credit_hours": 3,
+            });
+            if term > 0 {
+                course["prerequisites"] = format!("A{0} & B{0}", term - 1).into();
+            }
+            courses.insert(format!("{side}{term}"), course);
+        }
+    }
+    let degree = serde_json::json!({
+        "degree": { "id": "l", "name": "L", "degree_type": "BS", "system_type": "semester",
+                    "major_subjects": ["A", "B"] },
+        "requirements": { "core": { "type": "all", "courses": ["A39"] } },
+        "courses": courses,
+    });
+    std::fs::write(&file, degree.to_string()).expect("writes");
+    let audit = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .args(["degree", "audit"])
+        .arg(&file)
+        .output()
+        .expect("runs");
+    let said = String::from_utf8_lossy(&audit.stdout);
+    assert!(
+        said.contains("course(s) were not checked: the prerequisites have too many paths"),
+        "{said}"
+    );
+    // Nor that it found nothing, when no chain it looked at is as deep as that.
+    let settings = "[audit]\nprerequisite_chain_threshold = 1000\n";
+    std::fs::write(dir.path().join("nuanalytics.toml"), settings).expect("writes");
+    let audit = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .current_dir(dir.path())
+        .args(["degree", "audit", "ladder.json"])
+        .output()
+        .expect("runs");
+    let said = String::from_utf8_lossy(&audit.stdout);
+    assert!(said.contains("were not checked"), "{said}");
+    assert!(!said.contains("prerequisite chains >="), "{said}");
 }

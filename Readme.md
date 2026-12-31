@@ -58,8 +58,8 @@ changes.
 - **Reports**: HTML, PDF (through headless Chrome or Chromium) and Markdown. The HTML report of a
   degree has [charts](docs/degree.md#the-html-report) of what it requires and leaves to choose,
   which electives need a course from elsewhere, how much the plans differ and why they are
-  complex, and each plan's term-by-term schedule and curriculum graph. With a database it can also
-  show who graduates from the program.
+  complex, and each plan's term-by-term schedule and curriculum graph. With a database,
+  `--include-demographics` adds [who graduates from the program](docs/degree.md#graduates).
 - **Database** (optional): a Supabase backend, cloud or self-hosted. It holds IPEDS data
   (the U.S. Department of Education's college data: institutions, and who earns which
   degrees) and a store of degree programs with their analysis. `db import` stores analyzed

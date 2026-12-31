@@ -139,6 +139,10 @@ pub struct TrimResponse {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_path: Option<String>,
 
+    /// What the trimmed degree leaves out, or was asked to include and does not define.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<String>,
+
     /// Structured summary of the trim's protected-subject decision and the
     /// orphans it pruned.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -211,6 +215,13 @@ pub fn execute(
         trimmed_yaml: Some(yaml),
         trimmed_degree: Some(handle),
         output_path: written_path,
+        notes: [
+            program.grades_left_out(trimmed.minimum_grades()),
+            program.undefined_includes(include),
+        ]
+        .into_iter()
+        .flatten()
+        .collect(),
         report: Some(report.into()),
         tool_followups: followups,
     }
@@ -267,6 +278,7 @@ const fn empty_response() -> TrimResponse {
         code: None,
         trimmed_degree: None,
         output_path: None,
+        notes: Vec::new(),
         report: None,
         tool_followups: Vec::new(),
     }
@@ -346,6 +358,24 @@ courses:
     number: "241"
     credits: 4
 "#;
+
+    #[test]
+    fn what_a_trimmed_degree_leaves_out_or_does_not_define_is_in_the_notes() {
+        let text = "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+         requirements:\n  core: {type: all, category: major, courses: [CS2]}\ncourses:\n  \
+         CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+         CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+        let include = ["CS1".to_string(), "NOPE1".to_string()];
+        let output = TrimOutput {
+            path: None,
+            overwrite: false,
+            source_path: None,
+        };
+        let notes = execute(text, &[], &include, &output).notes;
+        assert_eq!(notes.len(), 2, "{notes:?}");
+        assert!(notes[0].starts_with("1 minimum grade"), "{notes:?}");
+        assert!(notes[1].contains("in the document: NOPE1."), "{notes:?}");
+    }
 
     #[test]
     fn trim_happy_path_returns_yaml_report_and_cache_id() {

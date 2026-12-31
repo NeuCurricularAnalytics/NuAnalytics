@@ -51,7 +51,7 @@ catalog course for course.
 - **University pools** such as "6 credits of humanities" are a `select` over a pattern
   (`"HUM:100+"`) that matches nothing listed. Validate with
   `allow_unmatched_patterns=true` so the error becomes a warning.
-- **`exclude` removes pattern matches only**, never a course listed in `from.courses`.
+- **`exclude` is for pattern matches.** Do not exclude a course listed in `from.courses`.
 - **"Choose N of M" is never `all`.** If the credits don't add up, a choice was flattened.
 - **Free electives** are a `select` with `fills_to_total: true`, so each plan sizes
   them to reach `total_credits`.
@@ -71,5 +71,5 @@ catalog course for course.
 
 - `catalog-patterns.md`: open it before mapping requirements, and whenever a catalog
   phrase doesn't obviously fit a requirement type.
-- `example.yaml`: a small degree with every construct above. It validates with
+- `example.yaml`: a small degree with most of the constructs above. It validates with
   `allow_unmatched_patterns=true`. Open it to see one written out.

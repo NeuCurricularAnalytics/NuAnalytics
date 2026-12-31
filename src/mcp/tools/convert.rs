@@ -270,7 +270,10 @@ pub fn execute(text: &str, opts: &ConvertOptions<'_>) -> ConvertResponse {
         conversion_warnings: warnings,
         programs: Vec::new(),
         cache_id,
-        note: None,
+        note: program.grades_left_out(match opts.format {
+            OutputFormat::Json => 0,
+            OutputFormat::Yaml => program.minimum_grades(),
+        }),
         tool_followups: followups,
     }
 }
@@ -374,6 +377,28 @@ mod tests {
             }}
         }
     }"#;
+
+    /// The unified JSON has no place for a minimum grade, and YAML has.
+    #[test]
+    fn the_minimum_grades_a_copy_leaves_out_are_in_the_note() {
+        let text = "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+         requirements:\n  core: {type: all, category: major, courses: [CS2]}\ncourses:\n  \
+         CS1: {title: A, prefix: CS, number: \"1\", credits: 3}\n  \
+         CS2: {title: B, prefix: CS, number: \"2\", credits: 3, prerequisites_raw: \"CS1[C]\"}\n";
+        let note = |format| {
+            let opts = ConvertOptions {
+                format,
+                ..ConvertOptions::default()
+            };
+            execute(text, &opts).note
+        };
+        let said = note(OutputFormat::Json).expect("a note");
+        assert!(
+            said.starts_with("1 minimum grade in prerequisites"),
+            "{said}"
+        );
+        assert_eq!(note(OutputFormat::Yaml), None);
+    }
 
     #[test]
     fn convert_single_ai_landscape_returns_unified_json() {

@@ -642,6 +642,13 @@ fn closing_bracket(text: &str) -> Option<usize> {
     None
 }
 
+/// How many minimum grades, such as the `[C]` of `CS165[C]`, a prerequisite asks for.
+#[must_use]
+pub fn minimum_grades(raw: &str) -> usize {
+    // The other use of brackets is a bundle.
+    with_bundles_written_out(raw).matches('[').count()
+}
+
 /// Remove grade requirements like `[B]` or `[C]` from an expression
 fn remove_grade_requirements(s: &str) -> String {
     let mut result = String::with_capacity(s.len());

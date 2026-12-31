@@ -8,7 +8,7 @@ use crate::core::models::DegreeProgram;
 use crate::core::prerequisite_parser::with_bundles_written_out;
 use std::path::Path;
 
-use super::prerequisite_depth::{check_prerequisite_depth, names_in};
+use super::prerequisite_depth::check_prerequisite_depth;
 
 /// Error type for degree YAML parsing.
 #[derive(Debug)]
@@ -54,12 +54,16 @@ impl DegreeParseError {
 }
 
 impl std::fmt::Display for DegreeParseError {
+    /// A message can quote the document, whose text could steer a terminal, so without the
+    /// control characters.
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Self::IoError(msg) => write!(f, "IO Error: {msg}"),
-            Self::YamlError { message, .. } => write!(f, "YAML Parse Error: {message}"),
-            Self::JsonError(msg) => write!(f, "JSON Parse Error: {msg}"),
-        }
+        let (kind, message) = match self {
+            Self::IoError(message) => ("IO", message),
+            Self::YamlError { message, .. } => ("YAML Parse", message),
+            Self::JsonError(message) => ("JSON Parse", message),
+        };
+        let message = message.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}");
+        write!(f, "{kind} Error: {message}")
     }
 }
 
@@ -182,6 +186,14 @@ fn settle_course_credits(program: &mut DegreeProgram) {
     for course in program.courses.values_mut() {
         course.credit_hours = course.actual_credits();
     }
+}
+
+/// The names in a prerequisite, whatever joins them, without their minimum grades.
+fn names_in(prerequisites: &str) -> impl Iterator<Item = &str> {
+    let words = prerequisites.split(|c: char| c.is_whitespace() || "()&|".contains(c));
+    words
+        .map(|word| word.split('[').next().unwrap_or(word))
+        .filter(|name| !name.is_empty())
 }
 
 /// Write out the bundles in every course's prerequisites, then populate its `prerequisites`

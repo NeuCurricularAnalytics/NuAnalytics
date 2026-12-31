@@ -45,19 +45,19 @@ const SAMPLES: &[SampleMeta] = &[
         key: "csu",
         institution: "Colorado State University - Fort Collins",
         program: "B.S. Computer Science (General)",
-        catalog_year: "2024-2025",
+        catalog_year: "2025-2026",
         total_credits: 120,
         summary:
-            "R1 public; CS major with calculus track + tech-elective pool; 65 modelled courses.",
+            "R1 public; a CS major with a choice of calculus and a pool of technical electives; 145 courses.",
         yaml: SAMPLE_CSU,
     },
     SampleMeta {
         key: "neu-khoury",
         institution: "Northeastern University",
         program: "B.S. Computer Science (Khoury, Boston)",
-        catalog_year: "2024-2025",
+        catalog_year: "2025-2026",
         total_credits: 134,
-        summary: "Private R1; co-op program; quarter-system schedule semantics with one_of tracks.",
+        summary: "Private R1; a co-op program with a choice of tracks (one_of); 124 courses.",
         yaml: SAMPLE_NEU,
     },
     SampleMeta {
@@ -69,7 +69,7 @@ const SAMPLES: &[SampleMeta] = &[
         program: "B.S. Information and Computer Sciences (General)",
         catalog_year: "2024-2025",
         total_credits: 120,
-        summary: "R2 public; ICS major + math/science cores; smaller modelled corpus.",
+        summary: "R1 public; an ICS major with math and science cores; 89 courses.",
         yaml: SAMPLE_UHM,
     },
 ];
@@ -188,6 +188,28 @@ pub fn execute_json(include_yaml: bool) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What the list says of a sample is what its document says.
+    #[test]
+    fn the_samples_are_described_as_they_are() {
+        for sample in SAMPLES {
+            let (program, _) = crate::core::degree::parse_degree_auto(sample.yaml).expect("reads");
+            let degree = &program.degree;
+            assert_eq!(degree.catalog_year.as_deref(), Some(sample.catalog_year));
+            assert_eq!(
+                degree.total_credits,
+                Some(sample.total_credits),
+                "{}",
+                sample.key
+            );
+            let courses = format!("{} courses", program.courses.len());
+            assert!(
+                sample.summary.contains(&courses),
+                "{}: {courses}",
+                sample.key
+            );
+        }
+    }
 
     #[test]
     fn test_list_samples_returns_all_three_entries_without_yaml_by_default() {

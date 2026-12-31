@@ -25,7 +25,7 @@ prerequisites), and the sample four-year plan.
 | "Lecture with its lab" | a bundle, `"[CHEM111, CHEM111L]"`, in any course list |
 | "Choose 3 of the following" | `type: select`, `count: 3`, `from.courses` |
 | "12 credits from SUBJ 300 or above" | `type: select`, `credits: 12`, `from.pattern: "SUBJ:300+"` |
-| "…excluding SUBJ 390" | `from.exclude: [SUBJ390]`. It removes pattern matches only |
+| "…excluding SUBJ 390" | `from.exclude: [SUBJ390]` |
 | "These courses, or any SUBJ 400-level" | `from.courses` plus `from.pattern` in one `from` |
 | "One course from each of three areas" | `from.groups`, `per_group: 1` |
 | "Courses from two of these three areas" | `from.groups`, `groups_required: 2`, `per_group: 1` |
@@ -40,8 +40,8 @@ converted or trimmed copy shows the `one_of`. It works only in the course list o
 `all` requirement, at the top level or inside a `one_of` option. In a `select` pool or a
 group, write the `one_of` yourself; validation says so.
 
-**`exclude` never removes an explicitly listed course.** Only pattern matches are
-excluded. To drop a course, leave it out of `from.courses`.
+**Never list a course and exclude it too.** `exclude` is for pattern matches. A course in both
+is left out of the plans and counted in the figures of the requirements.
 
 ## Checking the mapping
 

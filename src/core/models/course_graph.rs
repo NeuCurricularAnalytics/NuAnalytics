@@ -696,6 +696,18 @@ impl CourseGraph {
         self.min_depth_recursive(course_key, &mut Walk::default())
     }
 
+    /// [`Self::min_prerequisite_depth`] of several courses, whose ways are searched once for all.
+    pub fn min_prerequisite_depths<'a>(
+        &self,
+        courses: impl IntoIterator<Item = &'a String>,
+    ) -> Vec<Option<usize>> {
+        let mut walk = Walk::default();
+        let courses = courses.into_iter();
+        courses
+            .map(|course| self.min_depth_recursive(course, &mut walk))
+            .collect()
+    }
+
     /// Recursive helper for minimum depth calculation
     ///
     /// Uses cycle detection to compute minimum depth through prerequisites.
@@ -2742,11 +2754,41 @@ courses:
             Some(&whole)
         );
         assert!((1..100).contains(&left), "{left}");
+        // The work: 15 courses looked at, and chains of 6, of 4 twice and of 2 four times.
+        assert_eq!(100 - left, 15 + 6 + 2 * 4 + 4 * 2);
         let mut none = 5;
         let cut = graph
             .structured_prerequisite_chain_within("A3", &mut none)
             .expect("a chain");
         assert_eq!((none, cut.branches.len(), cut.total_courses), (0, 1, 6));
+    }
+
+    /// The answers for several courses are those for each of them, with a cycle too.
+    #[test]
+    fn depths_are_the_same_together_and_apart() {
+        let needs = [
+            ("A", None),
+            ("B", Some("A | C")),
+            ("C", Some("B & A")),
+            ("D", Some("C")),
+        ];
+        let needs = needs.map(|(course, needs)| (course.to_string(), needs.map(str::to_string)));
+        let graph = graph_of(&needs);
+        let courses = ["D", "C", "B", "A", "GONE"].map(str::to_string);
+        let apart = courses
+            .iter()
+            .map(|course| graph.min_prerequisite_depth(course));
+        assert_eq!(
+            graph.min_prerequisite_depths(&courses),
+            apart.collect::<Vec<_>>()
+        );
+    }
+
+    /// A real search works out up to 49 courses, and one with cycles must not be cut there.
+    #[test]
+    fn the_limits_are_above_what_a_real_degree_takes() {
+        const { assert!(MOST_STEPS_AROUND_CYCLES >= 1_000) };
+        const { assert!(MOST_STRUCTURED_STEPS >= 60_000) };
     }
 
     /// Each course needs any two of the twelve, itself among them, in as many ways as there are.
