@@ -144,6 +144,22 @@ pub struct AuditConfig {
     /// Courses with prerequisite chains >= this value will be highlighted
     #[serde(default = "default_prerequisite_chain_threshold")]
     pub prerequisite_chain_threshold: usize,
+    /// Below which part of its courses having a prerequisite recorded a degree gets a warning
+    #[serde(default = "default_prerequisite_share_warning")]
+    pub prerequisite_share_warning: f64,
+    /// Up to which part it gets a note
+    #[serde(default = "default_prerequisite_share_note")]
+    pub prerequisite_share_note: f64,
+}
+
+/// Default part of courses with a prerequisite below which there is a warning (0.15)
+fn default_prerequisite_share_warning() -> f64 {
+    crate::core::degree::audit::PrerequisiteShareLimits::default().warning
+}
+
+/// Default part of courses with a prerequisite up to which there is a note (0.25)
+fn default_prerequisite_share_note() -> f64 {
+    crate::core::degree::audit::PrerequisiteShareLimits::default().note
 }
 
 /// Default prerequisite chain threshold (3)
@@ -151,10 +167,25 @@ const fn default_prerequisite_chain_threshold() -> usize {
     3
 }
 
+impl AuditConfig {
+    /// The limits of the part of courses with a prerequisite recorded.
+    #[must_use]
+    pub const fn prerequisite_share_limits(
+        &self,
+    ) -> crate::core::degree::audit::PrerequisiteShareLimits {
+        crate::core::degree::audit::PrerequisiteShareLimits {
+            warning: self.prerequisite_share_warning,
+            note: self.prerequisite_share_note,
+        }
+    }
+}
+
 impl Default for AuditConfig {
     fn default() -> Self {
         Self {
             prerequisite_chain_threshold: default_prerequisite_chain_threshold(),
+            prerequisite_share_warning: default_prerequisite_share_warning(),
+            prerequisite_share_note: default_prerequisite_share_note(),
         }
     }
 }
@@ -221,6 +252,15 @@ fn parse_count(key: &str, value: &str) -> Result<usize, String> {
         .ok()
         .filter(|&count| i64::try_from(count).is_ok())
         .ok_or_else(|| format!("Invalid number for '{key}': '{value}'"))
+}
+
+/// Read a part of a whole for `key`: a number from 0 to 1.
+fn parse_part(key: &str, value: &str) -> Result<f64, String> {
+    let part = value.parse::<f64>().ok();
+    part.filter(|part| (0.0..=1.0).contains(part))
+        .ok_or_else(|| {
+            format!("Invalid value for '{key}': '{value}'. Give a part from 0 to 1, such as 0.15")
+        })
 }
 
 impl Default for DegreeAnalysisConfig {
@@ -1214,6 +1254,8 @@ impl Config {
             "prerequisite_chain_threshold" => {
                 Some(self.audit.prerequisite_chain_threshold.to_string())
             }
+            "prerequisite_share_warning" => Some(self.audit.prerequisite_share_warning.to_string()),
+            "prerequisite_share_note" => Some(self.audit.prerequisite_share_note.to_string()),
             "calc_strategy" | "calc-strategy" => Some(self.degree_analysis.calc_strategy.clone()),
             "sample_plan_count" | "sample-plan-count" => {
                 Some(self.degree_analysis.sample_plan_count.to_string())
@@ -1293,6 +1335,13 @@ impl Config {
             "prerequisite_chain_threshold" => {
                 self.audit.prerequisite_chain_threshold =
                     parse_count("prerequisite_chain_threshold", value)?;
+            }
+            "prerequisite_share_warning" => {
+                self.audit.prerequisite_share_warning =
+                    parse_part("prerequisite_share_warning", value)?;
+            }
+            "prerequisite_share_note" => {
+                self.audit.prerequisite_share_note = parse_part("prerequisite_share_note", value)?;
             }
             "calc_strategy" | "calc-strategy" => {
                 if value != "median" && value != "mean" {
@@ -1400,6 +1449,12 @@ impl Config {
                 self.audit.prerequisite_chain_threshold =
                     defaults.audit.prerequisite_chain_threshold;
             }
+            "prerequisite_share_warning" => {
+                self.audit.prerequisite_share_warning = defaults.audit.prerequisite_share_warning;
+            }
+            "prerequisite_share_note" => {
+                self.audit.prerequisite_share_note = defaults.audit.prerequisite_share_note;
+            }
             "calc_strategy" | "calc-strategy" => {
                 self.degree_analysis
                     .calc_strategy
@@ -1489,6 +1544,16 @@ impl fmt::Display for Config {
             f,
             "  prerequisite_chain_threshold = {}",
             self.audit.prerequisite_chain_threshold
+        )?;
+        writeln!(
+            f,
+            "  prerequisite_share_warning = {}",
+            self.audit.prerequisite_share_warning
+        )?;
+        writeln!(
+            f,
+            "  prerequisite_share_note = {}",
+            self.audit.prerequisite_share_note
         )?;
 
         writeln!(f, "\n[degree_analysis]")?;
@@ -1800,6 +1865,28 @@ mod tests {
             config.set(key, &i64::MAX.to_string()).expect(key);
             let written = toml::to_string(&config).expect("the largest can be written");
             toml::from_str::<Config>(&written).expect("and read back");
+        }
+    }
+
+    #[test]
+    fn test_the_prerequisite_share_limits_are_parts_of_one() {
+        let defaults = Config::default();
+        for (key, usual) in [
+            ("prerequisite_share_warning", "0.15"),
+            ("prerequisite_share_note", "0.25"),
+        ] {
+            let mut config = Config::default();
+            assert_eq!(config.get(key).as_deref(), Some(usual));
+            for refused in ["1.1", "-0.1", "15", "NaN", "low"] {
+                assert!(config.set(key, refused).is_err(), "{key} = {refused}");
+            }
+            config.set(key, "0.4").expect(key);
+            assert_eq!(config.get(key).as_deref(), Some("0.4"));
+            let limits = config.audit.prerequisite_share_limits();
+            assert!([limits.warning, limits.note].contains(&0.4), "{limits:?}");
+            assert!(config.to_string().contains(&format!("{key} = 0.4")));
+            config.unset(key, &defaults).expect(key);
+            assert_eq!(config.get(key).as_deref(), Some(usual));
         }
     }
 

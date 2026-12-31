@@ -11,6 +11,8 @@ reports_dir = "./reports"
 
 # [audit]
 # prerequisite_chain_threshold = 4
+# prerequisite_share_warning = 0.15
+# prerequisite_share_note = 0.25
 
 # [degree_analysis]
 # calc_strategy = "median"        # mean | median

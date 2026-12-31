@@ -292,12 +292,16 @@ pub fn audit_degree(degree_path: &Path, config: &Config, verbose: bool) -> Resul
     let threshold = config.audit.prerequisite_chain_threshold;
     let deep_chains = print_deep_chains_section(&program, &graph_result, threshold, verbose);
 
+    // Section 4: How many prerequisites are recorded at all
+    let remark = print_recorded_prereqs_section(&program, config);
+
     // Summary
     print_audit_summary(
         &validation_result,
         &missing_prereqs,
         &deep_chains,
         threshold,
+        remark.as_ref(),
     );
 
     if verbose {
@@ -406,12 +410,38 @@ fn print_deep_chains_section(
         .collect()
 }
 
+/// Print how many courses have a prerequisite recorded, and return the remark on a low number.
+fn print_recorded_prereqs_section(
+    program: &nu_analytics::core::DegreeProgram,
+    config: &Config,
+) -> Option<nu_analytics::core::degree::audit::Remark> {
+    use nu_analytics::core::degree::audit::prerequisite_remark;
+    use nu_analytics::core::degree::document_metrics::RecordedPrerequisites;
+    println!("4. Prerequisites Recorded");
+    println!("-------------------------");
+    let recorded = RecordedPrerequisites::of(&program.courses);
+    let remark = prerequisite_remark(recorded, config.audit.prerequisite_share_limits());
+    match (&remark, recorded.share()) {
+        (Some(remark), _) => println!("⚠ {}", remark.message),
+        (None, Some(share)) => println!(
+            "✓ {} of {} courses ({:.1}%) have a prerequisite recorded.",
+            recorded.with,
+            recorded.defined,
+            share * 100.0
+        ),
+        (None, None) => println!("The document defines no courses."),
+    }
+    println!();
+    remark
+}
+
 /// Print the audit summary
 fn print_audit_summary(
     validation_result: &nu_analytics::core::ValidationResult,
     missing_prereqs: &[(String, u32)],
     deep_chains: &[(String, usize, String)],
     threshold: usize,
+    remark: Option<&nu_analytics::core::degree::audit::Remark>,
 ) {
     println!("Audit Summary");
     println!("-------------");
@@ -420,7 +450,7 @@ fn print_audit_summary(
     let missing_prereq_count = missing_prereqs.len();
     let deep_chain_count = deep_chains.len();
 
-    if error_count == 0 && missing_prereq_count == 0 && deep_chain_count == 0 {
+    if error_count == 0 && missing_prereq_count == 0 && deep_chain_count == 0 && remark.is_none() {
         println!("✓ Audit passed with no critical issues.");
     } else {
         if error_count > 0 {
@@ -434,6 +464,9 @@ fn print_audit_summary(
         }
         if deep_chain_count > 0 {
             println!("  ⚠ Courses with deep chains (≥{threshold}): {deep_chain_count}");
+        }
+        if remark.is_some() {
+            println!("  ⚠ Few courses have a prerequisite recorded");
         }
     }
 }
@@ -500,6 +533,10 @@ pub fn run_print_graph(files: &[PathBuf], verbose: bool) {
 
 /// Run `degree audit` over one or more files.
 pub fn run_audit(files: &[PathBuf], config: &Config, verbose: bool) {
+    if let Err(why) = config.audit.prerequisite_share_limits().checked() {
+        eprintln!("Error: in the configuration, {why}");
+        process::exit(1);
+    }
     run_batch(files, |path| audit_degree(path, config, verbose));
 }
 
@@ -3050,6 +3087,9 @@ courses:
             needs_set_aside: Vec::new(),
             incomplete_requirements: Vec::new(),
             effective_choice_cut: false,
+            prerequisite_share: Some(50.0 / 89.0),
+            courses_with_prerequisites: 50,
+            courses_defined: 89,
             by_requirement: None,
         }
     }

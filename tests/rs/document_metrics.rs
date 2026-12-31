@@ -319,3 +319,25 @@ fn an_option_that_takes_the_place_of_a_needed_course_says_so() {
         );
     }
 }
+
+/// The courses of each document that have a prerequisite recorded, and all of its courses.
+const RECORDED_PREREQUISITES: [(&str, usize, usize); 8] = [
+    ("computer science", 126, 197),
+    ("artificial intelligence", 66, 107),
+    ("computing for creatives", 52, 98),
+    ("computer science education", 56, 98),
+    ("human-centered computing", 78, 144),
+    ("networks and security", 129, 201),
+    ("software engineering", 50, 89),
+    ("computing systems", 126, 197),
+];
+
+#[test]
+fn recorded_prerequisites_match_the_values_worked_out_separately() {
+    for (name, with, defined) in RECORDED_PREREQUISITES {
+        let metrics = metrics_of(name);
+        assert_eq!(metrics.courses_with_prerequisites, with, "{name}");
+        assert_eq!(metrics.courses_defined, defined, "{name}");
+        assert!(metrics.prerequisite_share.expect(name) > 0.5, "{name}");
+    }
+}

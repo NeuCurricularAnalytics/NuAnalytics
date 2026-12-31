@@ -1383,3 +1383,43 @@ fn a_number_of_ways_never_shows_floating_point_leftovers() {
         }
     }
 }
+
+#[test]
+fn a_prerequisite_counts_when_it_names_a_course() {
+    let with = |field: &str| {
+        let text = format!(
+            "degree: {{ name: T }}\nrequirements: {{}}\ncourses:\n  \
+             CS1: {{ title: A, prefix: CS, number: '1', credits: 3 }}\n  \
+             lab: {{ title: L, prefix: CS, number: '1', credits: 1 }}\n  \
+             CS2: {{ title: B, prefix: CS, number: '2', credits: 3, {field} }}\n"
+        );
+        let (program, _) = parse_degree_auto(&text).expect("parses");
+        let m = DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS);
+        assert_eq!(m.courses_defined, 3);
+        let share = m.prerequisite_share.expect("three courses") * 3.0;
+        assert!(
+            (share - f64::from(u8::try_from(m.courses_with_prerequisites).unwrap())).abs() < 1e-12
+        );
+        m.courses_with_prerequisites
+    };
+    for names_one in [
+        "prerequisites: CS1",
+        "prerequisites: 'CS1[C] & consent of instructor'",
+        "prerequisites: 'MATH 120 | CS9'",
+        "prerequisites: 15-112",
+        "prerequisites: lab",
+        "prerequisites: { and: [CS1, { or: [CS3, CS4] }] }",
+    ] {
+        assert_eq!(with(names_one), 1, "{names_one}");
+    }
+    for names_none in [
+        "prerequisites: ''",
+        "prerequisites: consent of instructor",
+        "prerequisites: '60 credits'",
+        "prerequisites: Junior standing | permission",
+        "corequisites: [CS1]",
+        "strict_corequisites: [CS1]",
+    ] {
+        assert_eq!(with(names_none), 0, "{names_none}");
+    }
+}

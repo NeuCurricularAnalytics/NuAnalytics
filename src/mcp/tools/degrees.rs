@@ -10,8 +10,10 @@
 use rmcp::schemars;
 use serde::Deserialize;
 
-use crate::core::degree::document_metrics::DocumentMetrics;
+use crate::core::degree::audit::{prerequisite_remark, PrerequisiteShareLimits, RemarkLevel};
+use crate::core::degree::document_metrics::{DocumentMetrics, RecordedPrerequisites};
 use crate::core::degree::parse_degree_auto;
+use crate::core::DegreeProgram;
 use crate::mcp::tools::shared::DegreeSourceArgs;
 
 /// Where a comparison's metrics come from. Omitted, each entry follows its source: a
@@ -184,10 +186,13 @@ pub fn compare_json(
     elective_min_options: usize,
     stored: &dyn Fn(&str) -> Result<serde_json::Value, String>,
 ) -> String {
+    let mut warnings: Vec<String> = Vec::new();
     let entries: Vec<serde_json::Value> = degrees
         .into_iter()
         .map(|d| {
-            let mut entry = identity(&d, elective_min_options);
+            let program = parse_degree_auto(&d.text).ok().map(|(program, _)| program);
+            warnings.extend(program.as_ref().and_then(|program| warning(&d, program)));
+            let mut entry = identity(&d, program.as_ref(), elective_min_options);
             let this = mode.unwrap_or_else(|| {
                 if d.program_key.is_some() {
                     CompareMetrics::Stored
@@ -206,11 +211,15 @@ pub fn compare_json(
             entry
         })
         .collect();
-    crate::core::json::to_json_pretty(&serde_json::json!({
+    let mut comparison = serde_json::json!({
         "count": entries.len(),
         "metrics": mode.map_or("by_source", CompareMetrics::name),
         "degrees": entries,
-    }))
+    });
+    if !warnings.is_empty() {
+        comparison["warnings"] = warnings.into();
+    }
+    crate::core::json::to_json_pretty(&comparison)
 }
 
 /// A stored program's newest run, or `{"error": why}` when it has none.
@@ -226,11 +235,26 @@ fn stored_metrics(
     stored(key).unwrap_or_else(|why| serde_json::json!({ "error": why }))
 }
 
+/// What makes comparing a degree with others misleading: too few prerequisites recorded.
+fn warning(d: &LoadedDegree, program: &DegreeProgram) -> Option<String> {
+    let recorded = RecordedPrerequisites::of(&program.courses);
+    let remark = prerequisite_remark(recorded, PrerequisiteShareLimits::default())?;
+    let degree = &program.degree;
+    let name = d.label.as_ref().unwrap_or(&degree.name);
+    // Many schools have a degree of the same name.
+    let of = degree.institution.as_ref();
+    let of = of.map_or_else(String::new, |institution| format!(" ({institution})"));
+    (remark.level == RemarkLevel::Warning).then(|| format!("{name}{of}: {}", remark.message))
+}
+
 /// Who a degree is, and what its document says whichever run its metrics come from: label,
 /// source, facts and `document_metrics`.
-fn identity(d: &LoadedDegree, elective_min_options: usize) -> serde_json::Value {
-    let parsed = parse_degree_auto(&d.text).ok().map(|(p, _)| p);
-    let degree = parsed.as_ref().map(|p| &p.degree);
+fn identity(
+    d: &LoadedDegree,
+    program: Option<&DegreeProgram>,
+    elective_min_options: usize,
+) -> serde_json::Value {
+    let degree = program.map(|p| &p.degree);
     serde_json::json!({
         "label": d.label.clone().or_else(|| degree.map(|g| g.name.clone())),
         "source": d.source,
@@ -238,8 +262,8 @@ fn identity(d: &LoadedDegree, elective_min_options: usize) -> serde_json::Value 
         "name": degree.map(|g| g.name.clone()),
         "institution": degree.and_then(|g| g.institution.clone()),
         "total_credits": degree.and_then(|g| g.total_credits),
-        "course_count": parsed.as_ref().map(|p| p.courses.len()),
-        "document_metrics": parsed.as_ref().map(|p| DocumentMetrics::figures_of(p, elective_min_options)),
+        "course_count": program.map(|p| p.courses.len()),
+        "document_metrics": program.map(|p| DocumentMetrics::figures_of(p, elective_min_options)),
     })
 }
 
@@ -435,6 +459,38 @@ courses:
         ))
         .expect("json");
         assert!(out["degrees"][0].get("metrics").is_none());
+    }
+
+    #[test]
+    fn a_degree_with_few_prerequisites_recorded_is_warned_of() {
+        let degree = |prerequisites: &str| {
+            format!(
+                "degree: {{ id: t, name: T }}\nrequirements: {{}}\ncourses:\n  \
+                 CS1: {{ title: A, prefix: CS, number: '1', credits: 3 }}\n  \
+                 CS2: {{ title: B, prefix: CS, number: '2', credits: 3{prerequisites} }}\n"
+            )
+        };
+        let never = |_: &str| panic!("no stored run is read");
+        let compare = |texts: [&str; 2]| -> serde_json::Value {
+            let degrees = texts.map(|text| loaded(text, None)).into();
+            let none = Some(CompareMetrics::None);
+            let json = compare_json(degrees, none, None, DEFAULT_ELECTIVE_MIN_OPTIONS, &never);
+            serde_json::from_str(&json).expect("json")
+        };
+        let (none, half) = (degree(""), degree(", prerequisites: CS1"));
+        let warnings = &compare([&half, &none])["warnings"];
+        assert_eq!(warnings.as_array().map(Vec::len), Some(1), "{warnings}");
+        let warning = warnings[0].as_str().expect("text");
+        assert!(warning.contains("0 of 2 courses (0.0%)"), "{warning}");
+        // Two schools can have a degree of the same name.
+        let named = none.replace("name: T }", "name: T, institution: 'Example State' }");
+        let warning = &compare([&half, &named])["warnings"][0];
+        let warning = warning.as_str().expect("text");
+        assert!(
+            warning.starts_with("T (Example State): 0 of 2"),
+            "{warning}"
+        );
+        assert!(compare([&half, &half]).get("warnings").is_none());
     }
 
     /// They come from the document, so no choice of run changes them or leaves them out.
