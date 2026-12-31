@@ -75,7 +75,8 @@ cargo test --lib                    # unit tests only
 cargo test --test integration       # the integration target only
 ```
 
-`tests/scripts/test_mcp_server.py` drives a running MCP server over stdio; see
+`tests/scripts/test_ipeds_download.py` tests `scripts/ipeds_download.py`, which gets the yearly
+IPEDS files, and `tests/scripts/test_mcp_server.py` drives a running MCP server over stdio; see
 [tests/scripts/README.md](tests/scripts/README.md) for its options. The
 [MCP Inspector](https://github.com/modelcontextprotocol/inspector) gives a web UI for
 calling tools by hand:

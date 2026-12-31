@@ -41,17 +41,39 @@ degrees, it compares it with the group's share of all degrees at the same instit
 
 ## Where to download
 
-Start at <https://nces.ed.gov/ipeds/use-the-data>. The complete list of files is at
-<https://nces.ed.gov/ipeds/datacenter/DataFiles.aspx>. Past years download directly:
+A script in the repository gets both files of a year. It needs Python 3.9 or newer and nothing
+else, and it is not part of the installed program:
 
 ```sh
-mkdir -p ~/ipeds && cd ~/ipeds
-curl -L -O https://nces.ed.gov/ipeds/datacenter/data/HD2024.zip
-curl -L -O https://nces.ed.gov/ipeds/datacenter/data/C2024_A.zip
+python3 scripts/ipeds_download.py --dir ~/ipeds             # the newest year there is
+python3 scripts/ipeds_download.py --dir ~/ipeds 2022 2023   # these years
 ```
 
-**The newest year may not download this way.** If `curl` gets a 404, save the files from the
-Data Center in a browser.
+```
+IPEDS 2025, degrees awarded in 2024-2025
+  HD2025: saved /home/you/ipeds/HD2025.zip (1,009,677 bytes), hd2025.csv with 5,985 rows
+  C2025_A: saved /home/you/ipeds/C2025_A.zip (4,456,174 bytes), c2025_a.csv with 313,566 rows
+
+To import, after `nuanalytics db login`:
+  nuanalytics db ipeds-import --year 2025 --dir /home/you/ipeds
+```
+
+- **Once a year** is enough: the 2025 files came out in July 2026. Run it for the year before as
+  well, with `--force`, to get the [revised release](#things-the-files-do-that-the-importer-handles)
+  of its completions. Without `--force` it keeps a file that is there, and says when the server has
+  another version.
+- It saves a file only when all of it has arrived and it holds the data it should. If IPEDS has not
+  published a file or refuses the download, the script says which, leaves nothing behind and exits
+  with 1.
+
+**By hand:** the complete list of files is at
+<https://nces.ed.gov/ipeds/datacenter/DataFiles.aspx>. Take `HD{year}` and `C{year}_A` from the
+column "Data File". IPEDS has two addresses, and not every year is at both:
+
+```sh
+curl -fL -O https://nces.ed.gov/ipeds/complete-data-files/HD2025.zip    # 2023 and later
+curl -fL -O https://nces.ed.gov/ipeds/datacenter/data/HD2022.zip        # up to 2024
+```
 
 ## Things the files do that the importer handles
 

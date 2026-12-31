@@ -198,8 +198,8 @@ See [docs/config.md](docs/config.md) for every setting.
   self-hosted, and the stored-program tables.
 - [Reading the database](docs/design/CLI.md#db-query): the `db query`, `db report` and
   `db prune` commands.
-- [IPEDS data](docs/database/ipeds-data.md): which survey files to download and how to
-  import them.
+- [IPEDS data](docs/database/ipeds-data.md): the yearly survey files, the script that downloads
+  them, and how to import them.
 - [Development.md](Development.md): building, testing and running from a checkout.
 
 ## Project structure
