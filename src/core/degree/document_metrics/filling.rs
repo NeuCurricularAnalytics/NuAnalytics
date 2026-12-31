@@ -468,29 +468,26 @@ impl<'a> Counter<'a> {
         let scopes: Vec<Scope> = in_order.iter().map(|req| self.scope_of(req)).collect();
         let with = |scopes: &[Scope]| scopes.iter().fold(around, |all, scope| all.and(*scope));
         let mut ways = one_way();
+        let mut can_be_taken = true;
         for (place, req) in in_order.iter().enumerate() {
             let is_listed = place < lists.len();
+            if is_optional && is_listed {
+                can_be_taken &= !self.list(req, None, Scope::EVERYTHING)?.is_empty();
+            }
             let beside = [&scopes[..place], &scopes[place + 1..]].concat();
             self.look = self.look.with_optional(is_optional && !is_listed);
             let own = self.ways(req, None, with(&beside));
             self.look = self.look.with_optional(is_optional);
-            ways = self.join(&ways, &own?, with(&scopes[place + 1..]))?;
-            // The courses a path names are of use together or not at all.
-            if is_optional && place + 1 == lists.len() && self.can_all_be_taken(&lists)? {
-                self.add(&mut ways, Effects::none(), 1)?;
-            }
+            let own = own?;
+            can_be_taken &= is_listed || !own.is_empty();
+            ways = self.join(&ways, &own, with(&scopes[place + 1..]))?;
         }
-        self.narrow(&ways, around)
-    }
-
-    /// Whether every one of these lists can be filled, whatever its courses need.
-    fn can_all_be_taken(&mut self, lists: &[&Requirement]) -> Result<bool, TooMany> {
-        for list in lists {
-            if self.list(list, None, Scope::EVERYTHING)?.is_empty() {
-                return Ok(false);
-            }
+        let mut ways = self.narrow(&ways, around)?;
+        // What a path offers comes with all the courses it names, so it is of no use without.
+        if is_optional && can_be_taken {
+            self.add(&mut ways, Effects::none(), 1)?;
         }
-        Ok(true)
+        Ok(ways)
     }
 
     /// A `select`: the sets of its options. One that has too few is one way, which takes them

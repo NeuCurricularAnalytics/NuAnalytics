@@ -311,13 +311,20 @@ fn a_course_that_every_way_needs_more_is_added_for_all() {
             ("A1", ""),
             ("A2", ""),
             ("B1", "X1"),
-            ("B2", ""),
+            ("B2", "X1 & A2"),
             ("X1", "X2"),
         ],
     );
-    assert_eq!(counted(&m), (2.0, 1));
+    assert_eq!(counted(&m), (1.0, 1));
     assert_eq!(set_aside(&m), ["R1 needs X1 (outside)"]);
-    assert_eq!(limited(&m), ["A2 no leaves_out_needed"]);
+    // Everyone has X1 then, so nothing is said of it.
+    assert_eq!(
+        limited(&m),
+        [
+            "A2 no leaves_out_needed",
+            "B2 no leaves_out_needed; needs A2"
+        ]
+    );
 
     // One of two would do, and so do both of what else needs one of them.
     let m = metrics(
@@ -411,6 +418,15 @@ fn a_need_that_an_added_course_meets_is_not_counted_again() {
         &[("R1", "X1 | (X2 & E1)"), ("E1", ""), ("E2", "")],
     );
     assert_eq!((counted(&m), usable(&m)), ((2.0, 1), vec![("e", 2, 0, 0)]));
+    // Four needs in a chain, two in each pool: X2 and X4 do for all.
+    let chain = [
+        ("A1", "(X1 | X2) & (X2 | X3)"),
+        ("A2", "(X1 | X2) & (X2 | X3)"),
+        ("B1", "(X3 | X4) & (X4 | X5)"),
+        ("B2", "(X3 | X4) & (X4 | X5)"),
+    ];
+    let pools = format!("{}{}", pool("a", 1, "A1, A2"), pool("b", 1, "B1, B2"));
+    assert_eq!(counted(&metrics(&pools, &chain)), (4.0, 2));
     // X1 meets the need of E2 too.
     let m = metrics(&either, &[("E1", "X1"), ("E2", "X1 | E1")]);
     assert_eq!(counted(&m), (2.0, 1));
@@ -430,6 +446,20 @@ fn a_required_course_that_not_every_way_has_room_for_is_said() {
         ["R1 needs A1; A2 (offered)", "R2 needs A1 (offered)"]
     );
     assert_empty(&m.incomplete_requirements);
+    // R2 needs what general education gives: no way that counts is without it.
+    let gen_ed = "  g: { type: select, category: gen_ed, count: 1, from: { courses: [G1, G2] } }\n";
+    let m = metrics(
+        &format!("{required}{gen_ed}{}", pool("a", 1, "A1, A2")),
+        &[
+            ("R1", "A1 & A2"),
+            ("R2", "G1"),
+            ("A1", ""),
+            ("A2", ""),
+            ("G1", ""),
+            ("G2", ""),
+        ],
+    );
+    assert_eq!(set_aside(&m), ["R1 needs A1; A2 (offered)"]);
     // One that needs a course more on some way only when that way needs another as well.
     let required = "  r: { type: all, category: major, courses: [R1, R2, R3] }\n";
     let m = metrics(
@@ -513,6 +543,25 @@ fn an_option_that_never_works_says_why() {
         only(paths("major", "'[G1, G2]'"), &courses),
         ((1.0, 0), one("p no outside_degree; needs X1; outside X1"))
     );
+    // Nothing a path leaves to choose does without one.
+    let choice = "  o: { type: one_of, category: major, options: [{ id: p, name: p, requirements: [{ type: select, count: 1, from: { courses: [G2, G3] } }] }, { id: q, name: q, requirements: [{ type: all, courses: [Q1] }] }] }\n";
+    assert_eq!(
+        only(choice.into(), &[("G2", "X1"), ("G3", "X2"), ("Q1", "")]),
+        ((1.0, 0), one("p no outside_degree; outside X1, X2"))
+    );
+    // What a path names comes with all that can be chosen inside it, however deep.
+    for inside in [
+        "{ type: select, count: 1, from: { courses: [G1, G3] } }",
+        "{ type: one_of, options: [{ id: s, name: s, requirements: [{ type: all, courses: [G1] }] }, { id: t, name: t, requirements: [{ type: all, courses: [G3] }] }] }",
+    ] {
+        let path = format!("{{ id: p, name: p, requirements: [{{ type: all, courses: [G2] }}, {inside}] }}");
+        let paths = format!("  o: {{ type: one_of, category: gen_ed, options: [{path}] }}\n");
+        let m = metrics(
+            &format!("{either}{paths}"),
+            &[("E1", "G1"), ("E2", ""), ("G1", ""), ("G2", "X1"), ("G3", "")],
+        );
+        assert_eq!(limited(&m), never, "{inside}");
+    }
     // The groups take all the picks, so there is no room for E3.
     let groups = "  g: { type: select, category: major, from: { courses: [E3], groups: [{ id: a, courses: [E1, E2] }] } }\n";
     assert_eq!(
@@ -952,6 +1001,70 @@ fn an_option_with_two_forms_that_need_the_same_course_needs_it() {
         (Some(8.0), Some(6.0))
     );
     assert_eq!(usable(&m)[2], ("p", 1, 1, 0));
+    assert_eq!(
+        limited(&m),
+        ["{P1, P2} some other_choice; needs M1 & N1 | M1 & N2"]
+    );
+    // What both need is said once.
+    let m = metrics(
+        &format!("{}{}", pool("m", 1, "M1, N1"), pool("p", 1, "'{P1, P2}'")),
+        &[("M1", ""), ("N1", ""), ("P1", "M1"), ("P2", "M1")],
+    );
+    assert_eq!(limited(&m), ["N1 no leaves_out_needed"]);
+    let m = metrics(
+        &format!(
+            "{}{}",
+            pool("m", 1, "M1, N1"),
+            pool("p", 1, "'{P1, P2}', P3")
+        ),
+        &[
+            ("M1", ""),
+            ("N1", ""),
+            ("P1", "M1"),
+            ("P2", "M1"),
+            ("P3", ""),
+        ],
+    );
+    assert_eq!(limited(&m), ["{P1, P2} some other_choice; needs M1"]);
+}
+
+#[test]
+fn courses_of_two_pairs_in_a_list_are_told_apart() {
+    // Both need A2: A1 takes its place, and B1 is beside it.
+    let m = metrics(
+        "  r: { type: all, category: major, courses: ['{A1, A2}', '{B1, B2}'] }\n",
+        &[("A1", "A3"), ("A2", ""), ("B1", "A3"), ("B2", "")],
+    );
+    assert_eq!(
+        limited(&m),
+        [
+            "A1 no outside_degree; needs A3; outside A3",
+            "B1 no outside_degree; needs A3; outside A3"
+        ]
+    );
+    // Without a pair of its own, A2 is no equivalent of A1 in the list.
+    let m = metrics(
+        &format!(
+            "{}{}",
+            "  r: { type: all, category: major, courses: ['{A1, C1}', '{B1, B2}'] }\n",
+            pool("p", 1, "P1, P2")
+        ),
+        &[
+            ("A1", "C1 & P1"),
+            ("B1", "C1 & P1"),
+            ("B2", ""),
+            ("C1", ""),
+            ("P1", ""),
+            ("P2", ""),
+        ],
+    );
+    assert_eq!(
+        limited(&m),
+        [
+            "A1 no not_together; needs C1 & P1",
+            "B1 some other_choice; needs C1 & P1"
+        ]
+    );
 }
 
 #[test]
@@ -974,4 +1087,28 @@ fn a_pool_with_more_sets_than_a_number_holds_is_drawn_from() {
     let share = m.usable_choice_share.expect("share");
     assert!((share - 0.5).abs() < 1e-9, "{share}");
     assert_eq!(usable(&m), [("a", 1, 0, 1), ("b", 200, 0, 0)]);
+
+    // One option of the large pool needs another one of it. Both are picked in a quarter of the
+    // ways, and the first alone in a quarter, near enough: 100/200 * 100/199.
+    courses[0].1 = "B1";
+    courses.push(("C1", "X1"));
+    let m = metrics(&pool("b", 100, &names.join(", ")), &courses);
+    let share = m.usable_choice_share.expect("share");
+    let margin = m.effective_choice_error_bits.expect("an estimate");
+    let expected = 1.0 - 0.5 * 100.0 / 199.0;
+    assert!(
+        (share.log2() - f64::log2(expected)).abs() < 2.0 * margin && margin < 0.01,
+        "{share} ± {margin} bits"
+    );
+}
+
+#[test]
+fn only_the_whole_of_a_free_elective_is_cut_to_the_credits_left() {
+    // The list in it takes the two it asks for, as it does when the ways are counted on paper.
+    let list = "{ type: select, count: 2, from: { courses: [A1, A2, A3] } }";
+    let m = metrics(
+        &format!("  o: {{ type: one_of, category: major, fills_to_total: true, credits: 200, options: [{{ id: p, name: p, requirements: [{list}] }}] }}\n  r: {{ type: select, category: gen_ed, count: 1, credits: 118, from: {{ courses: [G1] }} }}\n"),
+        &[("A1", ""), ("A2", ""), ("A3", "A1"), ("G1", "")],
+    );
+    assert_eq!((m.nominal_choice_ways, counted(&m)), (Some(3.0), (2.0, 0)));
 }

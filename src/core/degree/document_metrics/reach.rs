@@ -149,14 +149,12 @@ fn offer_option(
     }
 }
 
-/// What taking `courses` does.
+/// What taking `courses` does, on top of what comes with them.
 fn effect_of(requisites: &Requisites<'_>, courses: &[&str]) -> Effect {
-    let met: Needs = courses.iter().map(|c| requisites.meets(c)).collect();
     let others = courses.iter().filter(|c| !requisites.is_everyones(c));
-    let needs: Needs = others.map(|c| requisites.needs(c)).collect();
     Effect {
-        met,
-        open: needs.without(met),
+        met: courses.iter().map(|c| requisites.meets(c)).collect(),
+        open: others.map(|c| requisites.needs(c)).collect(),
         added: 0,
     }
 }

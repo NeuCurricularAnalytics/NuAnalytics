@@ -13,6 +13,7 @@ pub mod degree_fixtures;
 pub mod degree_yaml;
 /// The metrics read from a degree document alone, on real degrees.
 pub mod document_metrics;
+pub mod effective_choice_cases;
 pub mod end_to_end;
 pub mod group_choice;
 pub mod large_one_of;
