@@ -56,6 +56,7 @@ pub use effective::ChoiceMethod;
 use effective::EffectiveChoice;
 pub use extent::Extent;
 use pool::{is_open, PoolReader};
+pub(super) use prerequisites::names_a_course;
 pub use prerequisites::RecordedPrerequisites;
 pub use usable::{Because, LimitedOption, SetAside, UsableOptions, Works};
 

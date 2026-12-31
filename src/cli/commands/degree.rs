@@ -298,8 +298,7 @@ fn audit_degree(degree_path: &Path, config: &Config, verbose: bool) -> Result<Au
     let remark = print_recorded_prereqs_section(&program, config);
 
     // Section 5: What to look at first
-    let limits = config.audit.prerequisite_share_limits();
-    let score = AuditScore::of(&program, &validation_result, &graph_result, limits);
+    let score = AuditScore::of(&program, &validation_result, remark);
     print_findings_section(&score);
 
     // Summary
@@ -308,7 +307,7 @@ fn audit_degree(degree_path: &Path, config: &Config, verbose: bool) -> Result<Au
         &missing_prereqs,
         &deep_chains,
         threshold,
-        remark.as_ref(),
+        &score,
     );
 
     if verbose {
@@ -357,11 +356,14 @@ fn findings_lines(score: &AuditScore) -> Vec<String> {
     findings.chain([total]).collect()
 }
 
-/// The audited files, those to look at first at the top: by the highest severity, then by
-/// score, then in the order given.
-fn ranking_lines(audited: &[(String, Audited)]) -> Vec<String> {
+/// The audited files, those to look at first at the top: the `unread` ones, then by the highest
+/// severity, then by score, then in the order given.
+fn ranking_lines(audited: &[(String, Audited)], unread: &[String]) -> Vec<String> {
     let mut ranked: Vec<&(String, Audited)> = audited.iter().collect();
     ranked.sort_by_key(|(_, one)| std::cmp::Reverse((one.score.worst_severity, one.score.score)));
+    let unread = unread.iter();
+    let unread =
+        unread.map(|file| super::one_line(&format!("    -      -  {file}  could not be read")));
     let rows = ranked.into_iter().map(|(file, one)| {
         let (worst, score) = (one.score.worst_severity, one.score.score);
         super::one_line(&format!("{worst:>5} {score:>6}  {file}  {}", one.title))
@@ -372,6 +374,7 @@ fn ranking_lines(audited: &[(String, Audited)]) -> Vec<String> {
         "Worst  Score  File".to_string(),
     ]
     .into_iter()
+    .chain(unread)
     .chain(rows)
     .collect()
 }
@@ -501,7 +504,7 @@ fn print_audit_summary(
     missing_prereqs: &[(String, u32)],
     deep_chains: &[(String, usize, String)],
     threshold: usize,
-    remark: Option<&nu_analytics::core::degree::audit::Remark>,
+    score: &AuditScore,
 ) {
     println!("Audit Summary");
     println!("-------------");
@@ -510,7 +513,8 @@ fn print_audit_summary(
     let missing_prereq_count = missing_prereqs.len();
     let deep_chain_count = deep_chains.len();
 
-    if error_count == 0 && missing_prereq_count == 0 && deep_chain_count == 0 && remark.is_none() {
+    let finding_count = score.findings.len();
+    if error_count + missing_prereq_count + deep_chain_count + finding_count == 0 {
         println!("✓ Audit passed with no critical issues.");
     } else {
         if error_count > 0 {
@@ -525,8 +529,11 @@ fn print_audit_summary(
         if deep_chain_count > 0 {
             println!("  ⚠ Courses with deep chains (≥{threshold}): {deep_chain_count}");
         }
-        if remark.is_some() {
-            println!("  ⚠ Few courses have a prerequisite recorded");
+        if finding_count > 0 {
+            println!(
+                "  ⚠ Document findings: {finding_count} (score {})",
+                score.score
+            );
         }
     }
 }
@@ -599,9 +606,10 @@ pub fn run_audit(files: &[PathBuf], config: &Config, verbose: bool) {
         process::exit(1);
     }
     let mut audited = Vec::new();
-    let mut unread = 0;
+    let mut unread = Vec::new();
     let had_failure = each_file(files, |path| {
-        let one = audit_degree(path, config, verbose).inspect_err(|_| unread += 1)?;
+        let one = audit_degree(path, config, verbose);
+        let one = one.inspect_err(|_| unread.push(path.display().to_string()))?;
         let is_valid = one.is_valid;
         audited.push((path.display().to_string(), one));
         if is_valid {
@@ -610,13 +618,10 @@ pub fn run_audit(files: &[PathBuf], config: &Config, verbose: bool) {
             Err("Audit found validation errors".to_string())
         }
     });
-    if audited.len() > 1 {
+    if audited.len() + unread.len() > 1 {
         print_separator();
-        for line in ranking_lines(&audited) {
+        for line in ranking_lines(&audited, &unread) {
             println!("{line}");
-        }
-        if unread > 0 {
-            println!("Not in this list, since they could not be read: {unread}");
         }
     }
     if had_failure {
@@ -3183,9 +3188,10 @@ courses:
         ];
         let files = files.map(|(file, one)| (file.to_string(), one));
         assert_eq!(
-            ranking_lines(&files)[2..],
+            ranking_lines(&files, &["x.yaml".to_string()])[2..],
             [
                 "Worst  Score  File",
+                "    -      -  x.yaml  could not be read",
                 "    3     13  a.yaml  A\u{fffd}[2J",
                 "    3      9  e.yaml  E",
                 "    2     12  b.yaml  B",

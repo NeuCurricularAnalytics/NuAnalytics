@@ -9,7 +9,7 @@ use crate::core::degree::audit::{
     find_upper_level_without_prereqs, prerequisite_remark, MissingIntermediateFinding,
     PrerequisiteShareLimits, Remark,
 };
-use crate::core::degree::audit_score::AuditScore;
+use crate::core::degree::audit_score::{AuditScore, LIKELY_WRONG};
 use crate::core::degree::document_metrics::RecordedPrerequisites;
 use crate::core::degree::{parse_degree_auto, DegreeParseError};
 use crate::core::models::CourseGraph;
@@ -154,9 +154,10 @@ pub struct AuditResponse {
     /// Whether the degree has no critical issues
     pub passed: bool,
     /// What is likely wrong with the document, with a severity for each finding, and what
-    /// they come to. It ranks documents by which to look at first.
+    /// they come to. It ranks documents by which to look at first. Not there for text that
+    /// cannot be read, which goes before all of them.
     #[serde(flatten)]
-    pub score: AuditScore,
+    pub score: Option<AuditScore>,
     /// Parse error if YAML couldn't be parsed
     pub parse_error: Option<String>,
 
@@ -223,7 +224,7 @@ pub fn execute(
         Err(e) => {
             return AuditResponse {
                 passed: false,
-                score: AuditScore::default(),
+                score: None,
                 parse_error: Some(format_parse_error(&e)),
                 validation_errors: 0,
                 validation_warnings: 0,
@@ -298,17 +299,21 @@ pub fn execute(
         Vec::new()
     };
 
+    let recorded = RecordedPrerequisites::of(&program.courses);
+    let remark = prerequisite_remark(recorded, limits);
+    let score = AuditScore::of(&program, &validation, remark.clone());
     // `passed` reflects hard problems only — missing-intermediate findings
     // are heuristic warnings, so they don't flip `passed` to false.
-    let passed =
-        validation.errors.is_empty() && missing_prereqs.is_empty() && deep_chains.is_empty();
+    let passed = validation.errors.is_empty()
+        && missing_prereqs.is_empty()
+        && deep_chains.is_empty()
+        && score.worst_severity < LIKELY_WRONG;
 
     let tool_followups = build_audit_followups(passed, &missing_prereqs, &deep_chains);
-    let recorded = RecordedPrerequisites::of(&program.courses);
 
     AuditResponse {
         passed,
-        score: AuditScore::of(&program, &validation, &graph_result, limits),
+        score: Some(score),
         parse_error: None,
         validation_errors: validation.errors.len(),
         validation_warnings: validation.warnings.len(),
@@ -322,7 +327,7 @@ pub fn execute(
         total_courses: program.courses.len(),
         courses_with_prerequisites: recorded.with,
         prerequisite_share: recorded.share(),
-        prerequisite_remark: prerequisite_remark(recorded, limits),
+        prerequisite_remark: remark,
         tool_followups,
     }
 }
@@ -933,6 +938,7 @@ courses:
         };
         // X1 counts 3 credits, so 9 of 14 are laid out.
         let one = audit("CS1, CS2, X1");
+        assert_eq!(one["passed"], false);
         assert_eq!(
             (&one["score"], &one["worst_severity"]),
             (&9.into(), &3.into())
@@ -945,7 +951,7 @@ courses:
         );
         assert_eq!(two["findings"][0]["code"], "credit_gap");
         assert_eq!(two["findings"].as_array().map(Vec::len), Some(1));
-        // A text that is no degree has no findings, and says so in parse_error.
+        // A text that is no degree has no score, which would rank it as a clean one.
         let none = serde_json::to_value(execute(
             "no: degree",
             None,
@@ -953,10 +959,7 @@ courses:
             PrerequisiteShareLimits::default(),
         ));
         let none = none.expect("json");
-        assert_eq!(
-            (&none["score"], &none["findings"]),
-            (&0.into(), &serde_json::json!([]))
-        );
+        assert!(none.get("score").is_none() && none.get("worst_severity").is_none());
         assert!(none["parse_error"].is_string());
     }
 

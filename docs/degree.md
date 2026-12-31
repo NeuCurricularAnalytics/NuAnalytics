@@ -572,17 +572,19 @@ prerequisite counts when it names a course; "consent of instructor" and corequis
 The audit also looks for signs of mistakes in the document and gives each a severity: 3 for
 likely wrong, 2 for needs checking and 1 for a note. There is at most one finding of each kind:
 
-| Finding | Severity |
-|---|---|
-| `undefined_course`: a requirement lists a course the document does not define | 3 |
-| `short_pool`: a requirement asks for more courses than it lists | 3 |
-| `credit_gap`: the credits the requirements lay out are 15 or more from the stated total | 3 |
-| the same, more than 6 and less than 15 | 2 |
-| `missing_prerequisite`: courses need one the document does not define, with no alternative: more than 3 of those | 3 |
-| the same, 3 or fewer | 2 |
-| `few_prerequisites`: less than 15% of the courses have a prerequisite recorded | 2 |
-| the same, 15% to 25% | 1 |
-| `long_chain`: 12 or more courses in a row that each need the one before | 2 |
+| Finding | Severity | What to do |
+|---|---|---|
+| `undefined_course`: a requirement lists a course the document does not define | 3 | Add the course under `courses:`, or correct its key |
+| `short_pool`: a requirement cannot be filled with the courses it lists | 3 | Add the missing options. Give a course that is taken more than once `repeatable: true` |
+| `invalid`: another validation error, such as a prerequisite loop | 3 | See the validation report above it |
+| `credit_gap`: the credits the requirements lay out are 15 or more from the stated total, or more than 6 | 3, 2 | Too few: look for a requirement that is missing, often free electives. Too many: a choice written as if all of it were required |
+| `missing_prerequisite`: courses need more than 3 courses the document does not define, or up to 3 | 3, 2 | Add them, or an alternative that is there |
+| `few_prerequisites`: less than 15% of the courses have a prerequisite recorded, or up to 25% | 2, 1 | Look up the prerequisites in the catalog |
+| `long_chain`: 12 or more courses in a row that each need the one before | 2 | Follow the chain back for a prerequisite that should be an alternative |
+
+A requirement outside the major that lists no courses, only a subject such as `HUM:100+`, is no
+finding: such pools are often left to the catalog. Corequisites count as prerequisites do. Of
+alternatives, one that is defined is enough.
 
 The **score** adds up the squares of the severities, so that one serious finding outweighs
 several small ones: a course that is not defined and a small credit gap come to 9 + 4 = 13,
@@ -594,8 +596,8 @@ other requirements pass the total or that some are missing. The 6 and 15 are for
 credits. Where a degree counts quarter credits, units or courses, they are in proportion to its
 total: 9 and 22.5 of 180 quarter credits.
 
-With several files the audit ends with a list of them, those to look at first at the top: by
-the highest severity, and then by score.
+With several files the audit ends with a list of them, those to look at first at the top: files
+that cannot be read, then by the highest severity, and then by score.
 
 ```bash
 nuanalytics degree audit degrees/*.yaml
@@ -605,9 +607,10 @@ nuanalytics degree audit degrees/*.yaml
 Documents to Look at First
 --------------------------
 Worst  Score  File
-    3     13  degrees/a.yaml  Computer Science (BS)
-    2     12  degrees/b.yaml  Data Science (BS)
-    0      0  degrees/c.yaml  Artificial Intelligence (BS)
+    -      -  degrees/d.yaml  could not be read
+    3     13  degrees/a.yaml  BS Computer Science
+    2     12  degrees/b.yaml  BS Data Science
+    0      0  degrees/c.yaml  BS Artificial Intelligence
 ```
 
 The report on each file ends with a summary:

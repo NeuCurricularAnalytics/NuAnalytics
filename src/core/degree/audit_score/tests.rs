@@ -1,8 +1,9 @@
 //! Each check, and the issue's examples of what the findings come to.
 
 use super::*;
+use crate::core::degree::audit::{prerequisite_remark, PrerequisiteShareLimits};
+use crate::core::degree::document_metrics::RecordedPrerequisites;
 use crate::core::degree::parse_degree_auto;
-use crate::core::models::CourseGraph;
 use crate::core::validate_degree_program;
 use crate::test_util::assert_empty;
 
@@ -13,13 +14,9 @@ fn score(head: &str, requirements: &str, courses: &str) -> AuditScore {
     );
     let (program, _) = parse_degree_auto(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
     let validation = validate_degree_program(&program);
-    let graph = CourseGraph::from_degree_program(&program);
-    AuditScore::of(
-        &program,
-        &validation,
-        &graph,
-        PrerequisiteShareLimits::default(),
-    )
+    let recorded = RecordedPrerequisites::of(&program.courses);
+    let remark = prerequisite_remark(recorded, PrerequisiteShareLimits::default());
+    AuditScore::of(&program, &validation, remark)
 }
 
 /// `CS{from}` to `CS{to}` of `credits` each, every one but the first needing the one before.
@@ -100,7 +97,8 @@ fn courses_and_prerequisites_the_document_does_not_define_are_found() {
     assert_eq!(found(&undefined), [(3, FindingCode::UndefinedCourse)]);
     assert_eq!(
         undefined.findings[0].message,
-        "Requirements list 2 courses the document does not define: X1, X2."
+        "Requirements list 2 courses the document does not define: X1, X2. Add them under \
+         `courses`, or correct the key."
     );
     let missing = |needs: &str| {
         let last = format!(
@@ -112,7 +110,8 @@ fn courses_and_prerequisites_the_document_does_not_define_are_found() {
     assert_eq!(found(&few), [(2, FindingCode::MissingPrerequisite)]);
     assert_eq!(
         few.findings[0].message,
-        "Prerequisites and corequisites name 3 courses the document does not define: X1, X2, X3."
+        "Courses need 3 courses the document does not define, before or with them: X1, X2, X3. \
+         Add them under `courses`, or an alternative that is there."
     );
     assert_eq!(
         found(&missing("X1 & X2 & X3 & X4")),
@@ -121,7 +120,7 @@ fn courses_and_prerequisites_the_document_does_not_define_are_found() {
     let many = missing("X1 & X2 & X3 & X4 & X5 & X6 & X7");
     assert!(many.findings[0]
         .message
-        .ends_with("X1, X2, X3, X4, X5 and 2 more."));
+        .contains("X1, X2, X3, X4, X5 and 2 more. "));
     // One that is to be taken along with it counts the same.
     let last =
         "  CS6: { name: C, prefix: CS, number: '6', credits: 3, corequisites: [X1], prerequisites: 'CS5' }\n";
@@ -129,30 +128,125 @@ fn courses_and_prerequisites_the_document_does_not_define_are_found() {
     assert_eq!(found(&along), [(2, FindingCode::MissingPrerequisite)]);
     // Another course would do, so it can be left out.
     assert_empty(&missing("X1 | CS5").findings);
+    // With none that is there, one of them has to be added: the way that lacks the fewest.
+    let either = missing("(X1 & X2) | X3");
+    assert_eq!(found(&either), [(2, FindingCode::MissingPrerequisite)]);
+    assert!(either.findings[0]
+        .message
+        .starts_with("Courses need 1 course "));
+    assert!(either.findings[0].message.contains(": X3. "));
+    // Text is no course.
+    assert_empty(&missing("consent of instructor & CS5").findings);
+}
+
+/// A `select` of the major or another category that asks for `what` from `from`.
+fn pool(id: &str, category: &str, what: &str, from: &str) -> String {
+    format!("  {id}: {{ type: select, category: {category}, {what}, from: {{ {from} }} }}\n")
 }
 
 #[test]
-fn a_list_that_is_shorter_than_what_it_asks_for_is_found_wherever_it_is() {
-    let pool = |id: &str, category: &str, count: usize| {
-        format!("  {id}: {{ type: select, category: {category}, count: {count}, from: {{ courses: [CS1, CS2] }} }}\n")
-    };
+fn a_requirement_that_its_courses_cannot_fill_is_found_wherever_it_is() {
     let of = |requirements: &str| score("system_type: semester", requirements, &chain(1, 5, 3));
-    assert_empty(&of(&pool("a", "major", 2)).findings);
-    let short = of(&format!(
-        "{}{}",
-        pool("a", "major", 3),
-        pool("b", "gen_ed", 6)
-    ));
+    let two = "courses: [CS1, CS2]";
+    assert_empty(&of(&pool("a", "major", "count: 2", two)).findings);
+    let short = of(&[
+        pool("a", "major", "count: 3", two),
+        pool("b", "gen_ed", "count: 6", two),
+    ]
+    .concat());
     assert_eq!(found(&short), [(3, FindingCode::ShortPool)]);
     assert_eq!(
         short.findings[0].message,
-        "2 requirements ask for more courses than they list: a, b. Options are missing, or one \
-         course is to be taken more than once."
+        "2 requirements cannot be filled with the courses listed: a, b. Add the missing options, \
+         or mark a course that is taken more than once as `repeatable`."
     );
-    let one = of(&pool("a", "major", 3));
-    assert!(one.findings[0]
+    let is_short = |requirement: &str| !of(requirement).findings.is_empty();
+    // By credits, all there is has to reach them, and no more than that.
+    for (what, expected) in [("credits: 6", false), ("credits: 7", true)] {
+        assert_eq!(is_short(&pool("a", "major", what, two)), expected, "{what}");
+    }
+    // Two of three groups with two each, where only one has two.
+    let groups = "groups: [{ id: x, courses: [CS1, CS2] }, { id: y, courses: [CS3] }, { id: z, courses: [CS4] }], groups_required: 2";
+    assert!(!is_short(&pool(
+        "a",
+        "major",
+        "count: 2",
+        &format!("{groups}, per_group: 1")
+    )));
+    assert!(is_short(&pool(
+        "a",
+        "major",
+        "count: 4",
+        &format!("{groups}, per_group: 2")
+    )));
+    // In a path of a choice.
+    let nested = "{ type: select, count: 3, from: { courses: [CS1, CS2] } }";
+    let path = format!("  a: {{ type: one_of, category: major, options: [{{ id: p, name: p, requirements: [{nested}] }}] }}\n");
+    assert!(is_short(&path));
+    // A subject without its courses says enough in general education, and not in the major.
+    let subject = "include: ['HUM:100+']";
+    assert!(!is_short(&pool("a", "gen_ed", "credits: 6", subject)));
+    assert!(is_short(&pool("a", "major", "credits: 6", subject)));
+    // Where the courses left by `exclude_used` are too few.
+    let used = [
+        list("r", 1, 1),
+        pool("a", "major", "count: 2", two)
+            .replace(" }\n", ", constraints: { exclude_used: true } }\n"),
+    ];
+    assert!(is_short(&used.concat()));
+}
+
+#[test]
+fn a_course_that_can_be_repeated_fills_more_than_one_place() {
+    let of = |course: &str, what: &str| {
+        let courses = format!(
+            "  CS1: {{ name: Seminar, prefix: CS, number: '1', {course} }}\n{}",
+            chain(2, 5, 3)
+        );
+        let pool = pool("a", "major", what, "courses: [CS1]");
+        !score("system_type: semester", &pool, &courses)
+            .findings
+            .is_empty()
+    };
+    let once = "credits: 1";
+    let six = "credits: 1, repeatable: true, max_repeat_credits: 6";
+    let always = "credits: 1, repeatable: true";
+    for what in ["count: 6", "credits: 6"] {
+        assert!(
+            of(once, what) && !of(six, what) && !of(always, what),
+            "{what}"
+        );
+    }
+    assert!(of(six, "count: 7") && of(six, "credits: 7") && !of(always, "count: 70"));
+    // A thesis of 1 to 12 credits, and one that does not say.
+    assert!(!of("credit_range: { min: 1, max: 12 }", "credits: 12"));
+    assert!(of("credit_range: { min: 1, max: 12 }", "credits: 13"));
+    assert!(!of("credits: 0", "credits: 3"));
+}
+
+#[test]
+fn one_mistake_is_one_finding() {
+    // X1 is not defined, so CS1 alone is left of the two that are asked for.
+    let one = score(
+        "system_type: semester",
+        &pool("a", "major", "count: 2", "courses: [CS1, X1]"),
+        &chain(1, 5, 3),
+    );
+    assert_eq!(found(&one), [(3, FindingCode::UndefinedCourse)]);
+}
+
+#[test]
+fn an_error_that_no_other_check_finds_is_one_too() {
+    let looped = "  CS6: { name: C, prefix: CS, number: '6', credits: 3, prerequisites: CS7 }\n  CS7: { name: C, prefix: CS, number: '7', credits: 3, prerequisites: CS6 }\n";
+    let looped = score(
+        "system_type: semester",
+        &list("r", 1, 7),
+        &format!("{}{looped}", chain(1, 5, 3)),
+    );
+    assert_eq!(found(&looped), [(3, FindingCode::Invalid)]);
+    assert!(looped.findings[0]
         .message
-        .starts_with("1 requirement asks for more courses than it lists: a."));
+        .starts_with("Validation finds 1 other error,"));
 }
 
 #[test]
@@ -212,7 +306,8 @@ fn credits_that_are_not_those_stated_are_found_in_proportion_to_the_degree() {
     );
     assert_eq!(
         few.findings[0].message,
-        "The requirements lay out 15 credits and the degree states 40. Requirements may be missing."
+        "The requirements lay out 15 credits and the degree states 40. Look for requirements \
+         that are missing, such as free electives."
     );
     let many = score(
         "system_type: semester, total_credits: 8",
@@ -269,12 +364,9 @@ fn a_chain_is_courses_in_a_row_and_not_all_that_is_needed() {
             courses.collect::<String>()
         );
         let (program, _) = parse_degree_auto(&text).expect("parses");
-        let graph = CourseGraph::from_degree_program(&program);
-        let order = graph.graph.topological_order().expect("no loop is left");
-        let (course, length) = longest_chain(&program.courses, order).expect("a course");
-        (course.to_string(), length)
+        longest_chain(&program.courses)
     };
-    let is = |course: &str, length: usize| (course.to_string(), length);
+    let is = |course: &str, length: usize| Some((course.to_string(), length));
     let free = [("A1", ""), ("A2", ""), ("A3", ""), ("A4", "")];
     assert_eq!(longest(&free), is("A1", 1));
     // Four before it and none of those needs another.
@@ -290,6 +382,43 @@ fn a_chain_is_courses_in_a_row_and_not_all_that_is_needed() {
     assert_eq!(longest(&deep[..7]), is("C1", 3), "D1 needs only A1");
     // One the document does not define is a course too.
     assert_eq!(longest(&[("A1", "X1"), ("A2", "")]), is("A1", 2));
+    // The same course twice in one expression is one.
+    let twice = [&deep[..], &[("E1", "(D2 & A1) | (D2 & A2)"), ("E2", "E1")]].concat();
+    assert_eq!(longest(&twice), is("E2", 6));
+    assert_eq!(longest(&[]), None);
+}
+
+#[test]
+fn a_loop_does_not_hide_a_chain() {
+    let longest = |needs: &[(&str, &str)]| {
+        let courses = needs.iter().map(|(key, needs)| {
+            let mut course = Course::new((*key).to_string(), "C".into(), "1".into(), 3.0);
+            course.prerequisites_raw = Some((*needs).to_string()).filter(|raw| !raw.is_empty());
+            ((*key).to_string(), course)
+        });
+        longest_chain(&courses.collect())
+    };
+    let is = |course: &str, length: usize| Some((course.to_string(), length));
+    // L1 and L2 need each other or nothing: a student takes either first.
+    let avoidable = [
+        ("L1", "L2 | A1"),
+        ("L2", "L1 | A1"),
+        ("A1", ""),
+        ("B1", "L1 & L2"),
+        ("B2", "B1"),
+    ];
+    assert_eq!(longest(&avoidable), is("B2", 4));
+    // Without a way out they have no chain, nor has what needs them, and the others do.
+    let stuck = [
+        ("L1", "L2"),
+        ("L2", "L1"),
+        ("B1", "L1"),
+        ("A1", ""),
+        ("A2", "A1"),
+        ("A3", "A2"),
+    ];
+    assert_eq!(longest(&stuck), is("A3", 3));
+    assert_eq!(longest(&stuck[..3]), None);
 }
 
 #[test]

@@ -70,10 +70,11 @@ project uses semantic versioning.
   arguments), `compare_degrees` repeats the warning, and it is in `document_metrics`.
 - **Audit score**: `audit_degree` and `degree audit` list signs of a mistake in the document as
   `findings`, each with a severity from 3 (likely wrong) to 1 (a note), a `code` and a
-  `message`: courses that are not defined, lists shorter than what they ask for, credits that
-  are not those stated, missing prerequisites, few prerequisites and very long chains. `score`
-  adds up the squared severities and `worst_severity` is the highest. `degree audit` with
-  several files ends with a list of them, those to look at first at the top.
+  `message`: courses that are not defined, requirements that their courses cannot fill, credits
+  that are not those stated, missing prerequisites, few prerequisites and very long chains.
+  `score` adds up the squared severities and `worst_severity` is the highest. An audit no longer
+  passes with a finding of severity 3. `degree audit` with several files ends with a list of
+  them, those to look at first at the top.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

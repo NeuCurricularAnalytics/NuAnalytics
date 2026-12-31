@@ -5,15 +5,14 @@
 //! serious finding outweighs several notes. It says something of the document and nothing of
 //! the degree.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use serde::Serialize;
 
-use super::audit::{prerequisite_remark, PrerequisiteShareLimits, RemarkLevel};
-use super::document_metrics::{Extent, RecordedPrerequisites};
+use super::audit::{Remark, RemarkLevel};
+use super::document_metrics::{names_a_course, Extent};
 use super::validation::{ValidationError, ValidationResult};
 use crate::core::models::course::Course;
-use crate::core::models::CourseGraphResult;
 use crate::core::prerequisite_parser::{parse_to_ast, PrereqExpr};
 use crate::core::DegreeProgram;
 
@@ -36,6 +35,9 @@ const FEW_MISSING: usize = 3;
 /// The courses in a chain that is longer than nearly any degree has terms for.
 const LONG_CHAIN: usize = 12;
 
+/// The most rounds to look for the end of a chain in a loop. Real ones take fewer than ten.
+const MOST_ROUNDS: usize = 100;
+
 /// The most names one message gives.
 const MOST_NAMES: usize = 5;
 
@@ -45,7 +47,7 @@ const MOST_NAMES: usize = 5;
 pub enum FindingCode {
     /// A requirement lists a course the document does not define.
     UndefinedCourse,
-    /// A requirement asks for more courses than it lists.
+    /// A requirement cannot be filled with the courses it lists.
     ShortPool,
     /// The credits laid out are not those stated.
     CreditGap,
@@ -56,6 +58,8 @@ pub enum FindingCode {
     FewPrerequisites,
     /// A very long prerequisite chain.
     LongChain,
+    /// Another error that validation finds, such as a prerequisite loop.
+    Invalid,
 }
 
 /// Something about a document that is, or may be, a mistake.
@@ -82,17 +86,16 @@ pub struct AuditScore {
 }
 
 impl AuditScore {
-    /// Check `program`, whose validation and course graph are at hand.
+    /// Check `program`, whose `validation` is at hand, as is what there is to say of how many
+    /// of its courses have a prerequisite recorded ([`super::audit::prerequisite_remark`]).
     #[must_use]
     pub fn of(
         program: &DegreeProgram,
         validation: &ValidationResult,
-        graph: &CourseGraphResult,
-        limits: PrerequisiteShareLimits,
+        few_prerequisites: Option<Remark>,
     ) -> Self {
         let extent = Extent::of(program);
-        let recorded = RecordedPrerequisites::of(&program.courses);
-        let few_prerequisites = prerequisite_remark(recorded, limits).map(|remark| Finding {
+        let few_prerequisites = few_prerequisites.map(|remark| Finding {
             severity: match remark.level {
                 RemarkLevel::Warning => NEEDS_CHECKING,
                 RemarkLevel::Note => NOTE,
@@ -104,9 +107,10 @@ impl AuditScore {
             undefined_courses(validation),
             short_pools(&extent),
             credit_gap(&extent),
-            missing_prerequisites(validation),
+            missing_prerequisites(&program.courses),
+            other_errors(validation),
             few_prerequisites,
-            long_chain(program, graph),
+            long_chain(&program.courses),
         ];
         Self::from_findings(checks.into_iter().flatten().collect())
     }
@@ -131,24 +135,22 @@ fn undefined_courses(validation: &ValidationResult) -> Option<Finding> {
     Some(Finding {
         severity: LIKELY_WRONG,
         code: FindingCode::UndefinedCourse,
-        message: format!("Requirements list {number} the document does not define: {list}."),
+        message: format!(
+            "Requirements list {number} the document does not define: {list}. Add them under \
+             `courses`, or correct the key."
+        ),
     })
 }
 
 fn short_pools(extent: &Extent) -> Option<Finding> {
-    let pools = names(extent.short_pools.iter().map(String::as_str));
+    let pools = names(extent.unfillable.iter().map(String::as_str));
     let (number, list) = counted(&pools, "requirement")?;
-    let asks = if pools.len() == 1 {
-        "asks for more courses than it lists"
-    } else {
-        "ask for more courses than they list"
-    };
     Some(Finding {
         severity: LIKELY_WRONG,
         code: FindingCode::ShortPool,
         message: format!(
-            "{number} {asks}: {list}. Options are missing, or one course is to be taken more \
-             than once."
+            "{number} cannot be filled with the courses listed: {list}. Add the missing options, \
+             or mark a course that is taken more than once as `repeatable`."
         ),
     })
 }
@@ -170,9 +172,9 @@ fn credit_gap(extent: &Extent) -> Option<Finding> {
         return None;
     };
     let why = if laid_out > stated {
-        "A choice may be written as if all of it were required, or a course counts twice."
+        "Look for a choice written as if all of it were required, or a course that counts twice."
     } else {
-        "Requirements may be missing."
+        "Look for requirements that are missing, such as free electives."
     };
     Some(Finding {
         severity,
@@ -183,18 +185,19 @@ fn credit_gap(extent: &Extent) -> Option<Finding> {
     })
 }
 
-fn missing_prerequisites(validation: &ValidationResult) -> Option<Finding> {
-    let missing = names(validation.errors.iter().filter_map(|error| match error {
-        ValidationError::MissingPrerequisite {
-            prerequisite_key: key,
-            ..
-        }
-        | ValidationError::MissingCorequisite {
-            corequisite_key: key,
-            ..
-        } => Some(key.as_str()),
-        _ => None,
-    }));
+fn missing_prerequisites(courses: &HashMap<String, Course>) -> Option<Finding> {
+    let needs = courses.values().flat_map(|course| {
+        let before = course.prerequisites_raw.iter();
+        let with = course
+            .corequisites
+            .iter()
+            .chain(&course.strict_corequisites);
+        before.chain(with).filter_map(|raw| parse_to_ast(raw))
+    });
+    let missing: Vec<String> = needs
+        .flat_map(|need| undefined_in(&need, courses))
+        .collect();
+    let missing = names(missing.iter().map(String::as_str));
     let (number, list) = counted(&missing, "course")?;
     Some(Finding {
         severity: if missing.len() > FEW_MISSING {
@@ -204,49 +207,150 @@ fn missing_prerequisites(validation: &ValidationResult) -> Option<Finding> {
         },
         code: FindingCode::MissingPrerequisite,
         message: format!(
-            "Prerequisites and corequisites name {number} the document does not define: {list}."
+            "Courses need {number} the document does not define, before or with them: {list}. \
+             Add them under `courses`, or an alternative that is there."
         ),
     })
 }
 
-fn long_chain(program: &DegreeProgram, graph: &CourseGraphResult) -> Option<Finding> {
-    let (course, length) = longest_chain(&program.courses, graph.graph.topological_order()?)?;
+/// The courses that have to be defined for `expression` to be met, and are not: of
+/// alternatives, those of the one that lacks the fewest. Text that names no course can be met.
+fn undefined_in(expression: &PrereqExpr, courses: &HashMap<String, Course>) -> Vec<String> {
+    match expression {
+        PrereqExpr::Course(name) => {
+            let is_missing = names_a_course(name, courses) && !courses.contains_key(name);
+            is_missing.then(|| name.clone()).into_iter().collect()
+        }
+        PrereqExpr::All(parts) => {
+            let parts = parts.iter();
+            parts.flat_map(|part| undefined_in(part, courses)).collect()
+        }
+        PrereqExpr::Any(parts) => {
+            let parts = parts.iter().map(|part| undefined_in(part, courses));
+            parts.min_by_key(Vec::len).unwrap_or_default()
+        }
+    }
+}
+
+/// What validation finds and no other check here does.
+fn other_errors(validation: &ValidationResult) -> Option<Finding> {
+    let others = validation.errors.iter().filter(|error| {
+        !matches!(
+            error,
+            ValidationError::MissingCourse { .. }
+                | ValidationError::MissingPrerequisite { .. }
+                | ValidationError::MissingCorequisite { .. }
+                // A pool can say which subjects count without listing their courses.
+                | ValidationError::PatternMatchesNoCourses { .. }
+        )
+    });
+    let count = others.count();
+    let unit = if count == 1 { "error" } else { "errors" };
+    (count > 0).then(|| Finding {
+        severity: LIKELY_WRONG,
+        code: FindingCode::Invalid,
+        message: format!(
+            "Validation finds {count} other {unit}, such as a prerequisite loop. The validation \
+             report says which."
+        ),
+    })
+}
+
+fn long_chain(courses: &HashMap<String, Course>) -> Option<Finding> {
+    let (course, length) = longest_chain(courses)?;
     (length >= LONG_CHAIN).then(|| Finding {
         severity: NEEDS_CHECKING,
         code: FindingCode::LongChain,
         message: format!(
             "{course} is the last of a chain of {length} courses that each need the one before, \
-             more than nearly any degree has terms for."
+             more than nearly any degree has terms for. Check the prerequisites along it for one \
+             that should be an alternative."
         ),
     })
 }
 
 /// The course at the end of the longest prerequisite chain, and how many courses that has, it
-/// included. Of alternatives the one with the shortest chain counts. `in_order` has every
-/// course after those it needs.
+/// included. Of alternatives the one with the shortest chain counts. A course in a loop that no
+/// alternative avoids has no chain, and neither has one that needs it.
 ///
 /// The audit's deep chains are longer: they list everything a course needs, one way or another.
-fn longest_chain<'a>(
-    courses: &HashMap<String, Course>,
-    in_order: &'a [String],
-) -> Option<(&'a str, usize)> {
+fn longest_chain(courses: &HashMap<String, Course>) -> Option<(String, usize)> {
+    let needs: BTreeMap<&str, Option<PrereqExpr>> = courses
+        .iter()
+        .map(|(key, course)| {
+            let raw = course.prerequisites_raw.as_deref();
+            (key.as_str(), raw.and_then(parse_to_ast))
+        })
+        .collect();
+    // Each course after those it names, as far as there is such an order.
+    let mut waits_for: HashMap<&str, usize> = HashMap::new();
+    let mut named_by: HashMap<&str, Vec<&str>> = HashMap::new();
+    for (key, expression) in &needs {
+        let mut named = HashSet::new();
+        if let Some(expression) = expression {
+            add_courses(expression, &mut named);
+        }
+        named.retain(|course| *course != *key && needs.contains_key(course));
+        waits_for.insert(key, named.len());
+        for course in named {
+            named_by.entry(course).or_default().push(key);
+        }
+    }
     let mut chains: HashMap<&str, usize> = HashMap::new();
-    for key in in_order {
-        let needs = courses
-            .get(key)
-            .and_then(|c| c.prerequisites_raw.as_deref());
-        let before = needs.and_then(parse_to_ast);
-        let before = before.map_or(0, |expression| chain_before(&expression, &chains));
-        chains.insert(key, before + 1);
+    let mut ready: Vec<&str> = needs
+        .keys()
+        .copied()
+        .filter(|key| waits_for[key] == 0)
+        .collect();
+    while let Some(key) = ready.pop() {
+        chains.insert(key, chain_to(needs[key].as_ref(), &chains));
+        for course in named_by.get(key).into_iter().flatten() {
+            let left = waits_for.entry(course).or_default();
+            *left -= 1;
+            if *left == 0 {
+                ready.push(course);
+            }
+        }
+    }
+    // The rest is in a loop or needs a course in one. A chain that some alternative keeps short
+    // is found in as many rounds as it is long, and one that has no end grows in every round.
+    let rest: Vec<&str> = needs
+        .keys()
+        .copied()
+        .filter(|key| !chains.contains_key(key))
+        .collect();
+    chains.extend(rest.iter().map(|key| (*key, 1)));
+    let mut growing = rest.clone();
+    for _ in 0..MOST_ROUNDS {
+        growing = rest
+            .iter()
+            .copied()
+            .filter(|key| {
+                let length = chain_to(needs[key].as_ref(), &chains);
+                chains.insert(key, length) != Some(length)
+            })
+            .collect();
+        if growing.is_empty() {
+            break;
+        }
+    }
+    for key in growing {
+        chains.remove(key);
     }
     let longest = chains.into_iter();
-    longest.max_by(|(a, one), (b, other)| one.cmp(other).then_with(|| b.cmp(a)))
+    let longest = longest.max_by(|(a, one), (b, other)| one.cmp(other).then_with(|| b.cmp(a)));
+    longest.map(|(course, length)| (course.to_string(), length))
+}
+
+/// How many courses in a row end with one that needs `expression`.
+fn chain_to(expression: Option<&PrereqExpr>, chains: &HashMap<&str, usize>) -> usize {
+    1 + expression.map_or(0, |expression| chain_before(expression, chains))
 }
 
 /// How many courses in a row are needed for `expression`.
 fn chain_before(expression: &PrereqExpr, chains: &HashMap<&str, usize>) -> usize {
     match expression {
-        // Every course has its chain by now, but for one in a loop.
+        // One the document does not define is at least one course.
         PrereqExpr::Course(course) => chains.get(course.as_str()).copied().unwrap_or(1),
         PrereqExpr::All(parts) => {
             let parts = parts.iter().map(|part| chain_before(part, chains));
@@ -255,6 +359,20 @@ fn chain_before(expression: &PrereqExpr, chains: &HashMap<&str, usize>) -> usize
         PrereqExpr::Any(parts) => {
             let parts = parts.iter().map(|part| chain_before(part, chains));
             parts.min().unwrap_or(0)
+        }
+    }
+}
+
+/// Add the courses that `expression` names to `named`.
+fn add_courses<'e>(expression: &'e PrereqExpr, named: &mut HashSet<&'e str>) {
+    match expression {
+        PrereqExpr::Course(course) => {
+            named.insert(course);
+        }
+        PrereqExpr::All(parts) | PrereqExpr::Any(parts) => {
+            for part in parts {
+                add_courses(part, named);
+            }
         }
     }
 }
