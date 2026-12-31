@@ -192,7 +192,7 @@ impl NuAnalyticsMcpServer {
 
     /// Audit a degree program YAML
     #[tool(
-        description = "Audit a degree beyond validity: upper-level courses missing prerequisites, and deep prerequisite chains, each given as structured branches. chain_threshold sets the depth that counts as deep.",
+        description = "Audit a degree beyond validity: upper-level courses missing prerequisites, and deep prerequisite chains, each given as structured branches. chain_threshold sets the depth that counts as deep. findings lists what looks like a mistake in the document, with a severity (3 likely wrong, 2 needs checking, 1 note); score adds up their squares, to rank documents by which to look at first.",
         annotations(read_only_hint = true)
     )]
     fn audit_degree(&self, Parameters(req): Parameters<AuditDegreeRequest>) -> String {

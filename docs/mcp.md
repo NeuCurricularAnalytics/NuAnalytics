@@ -225,7 +225,9 @@ cargo test mcp::                                      # unit tests
 
 ## Validation reference
 
-`validate_degree` reports these as `error_type` and `warning_type`.
+`validate_degree` reports these as `error_type` and `warning_type`. The findings of
+`audit_degree`, with their severities and the score they add up to, are in
+[What to look at first](degree.md#what-to-look-at-first).
 
 ### Errors
 

@@ -550,7 +550,8 @@ as a gen-ed `select` over `"HUM:100+"` or `"*:100+"`. For those, pass
 nuanalytics degree audit path/to/degree.yaml
 ```
 
-Validates the degree, then adds three checks:
+Validates the degree, adds three checks, and says [what to look at
+first](#what-to-look-at-first):
 
 - upper-level courses that have no prerequisites;
 - major courses at the end of a long prerequisite chain. A chain counts as long at 4 courses;
@@ -566,7 +567,50 @@ mistake: some fields have few prerequisites by design. Change the limits with
 `nuanalytics config set prerequisite_share_warning 0.1` and `prerequisite_share_note`. A
 prerequisite counts when it names a course; "consent of instructor" and corequisites do not.
 
-The report ends with a summary:
+### What to look at first
+
+The audit also looks for signs of mistakes in the document and gives each a severity: 3 for
+likely wrong, 2 for needs checking and 1 for a note. There is at most one finding of each kind:
+
+| Finding | Severity |
+|---|---|
+| `undefined_course`: a requirement lists a course the document does not define | 3 |
+| `short_pool`: a requirement asks for more courses than it lists | 3 |
+| `credit_gap`: the credits the requirements lay out are 15 or more from the stated total | 3 |
+| the same, more than 6 and less than 15 | 2 |
+| `missing_prerequisite`: courses need one the document does not define, with no alternative: more than 3 of those | 3 |
+| the same, 3 or fewer | 2 |
+| `few_prerequisites`: less than 15% of the courses have a prerequisite recorded | 2 |
+| the same, 15% to 25% | 1 |
+| `long_chain`: 12 or more courses in a row that each need the one before | 2 |
+
+The **score** adds up the squares of the severities, so that one serious finding outweighs
+several small ones: a course that is not defined and a small credit gap come to 9 + 4 = 13,
+three things to check to 12. A clean document scores 0. The score is about the document and
+says nothing of the degree.
+
+Free electives are sized to the total before the credits are compared, so a gap means that the
+other requirements pass the total or that some are missing. The 6 and 15 are for semester
+credits. Where a degree counts quarter credits, units or courses, they are in proportion to its
+total: 9 and 22.5 of 180 quarter credits.
+
+With several files the audit ends with a list of them, those to look at first at the top: by
+the highest severity, and then by score.
+
+```bash
+nuanalytics degree audit degrees/*.yaml
+```
+
+```
+Documents to Look at First
+--------------------------
+Worst  Score  File
+    3     13  degrees/a.yaml  Computer Science (BS)
+    2     12  degrees/b.yaml  Data Science (BS)
+    0      0  degrees/c.yaml  Artificial Intelligence (BS)
+```
+
+The report on each file ends with a summary:
 
 ```
 Audit Summary

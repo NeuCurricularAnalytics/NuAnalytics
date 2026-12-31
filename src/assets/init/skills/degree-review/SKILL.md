@@ -14,8 +14,10 @@ change explained.
 - `validate_degree(path=…)` returns `is_valid`, `errors`, `warnings` and
   `suggestions`. A failing file is a finding, not a failed call.
 - `audit_degree(path=…)` finds upper-level courses with no prerequisites and deep
-  prerequisite chains. `chain_threshold` sets how deep counts as deep. Findings are
-  scoped by the degree's `major_subjects`.
+  prerequisite chains. `chain_threshold` sets how deep counts as deep. Both are scoped by
+  the degree's `major_subjects`. `findings` are signs of a mistake in the file: `severity` 3
+  is likely wrong, 2 needs checking and 1 is a note. To review several files, audit each and
+  start with the highest `worst_severity`, then the highest `score`.
 - `get_course_detail(path=…, course_id="CS3500")` shows one course's prerequisites,
   dependents, and the requirements that name it. Use it before changing a course
   others depend on.
@@ -27,7 +29,8 @@ change explained.
 
 1. Validate first and record the errors that were already there, so your changes can be
    told apart from them.
-2. Audit. Group the findings: prerequisites, chains, credits, structure.
+2. Audit. Start with `findings`, the most severe first. Group the rest: prerequisites,
+   chains, credits, structure.
 3. If the user gave a catalog, check the file against it.
 4. Fix or propose fixes. Show each change as the corrected YAML block.
 5. Validate again. Every error you introduced must be gone.

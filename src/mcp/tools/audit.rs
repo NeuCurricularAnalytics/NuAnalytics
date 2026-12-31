@@ -9,6 +9,7 @@ use crate::core::degree::audit::{
     find_upper_level_without_prereqs, prerequisite_remark, MissingIntermediateFinding,
     PrerequisiteShareLimits, Remark,
 };
+use crate::core::degree::audit_score::AuditScore;
 use crate::core::degree::document_metrics::RecordedPrerequisites;
 use crate::core::degree::{parse_degree_auto, DegreeParseError};
 use crate::core::models::CourseGraph;
@@ -152,6 +153,10 @@ pub struct DeepChainInfo {
 pub struct AuditResponse {
     /// Whether the degree has no critical issues
     pub passed: bool,
+    /// What is likely wrong with the document, with a severity for each finding, and what
+    /// they come to. It ranks documents by which to look at first.
+    #[serde(flatten)]
+    pub score: AuditScore,
     /// Parse error if YAML couldn't be parsed
     pub parse_error: Option<String>,
 
@@ -218,6 +223,7 @@ pub fn execute(
         Err(e) => {
             return AuditResponse {
                 passed: false,
+                score: AuditScore::default(),
                 parse_error: Some(format_parse_error(&e)),
                 validation_errors: 0,
                 validation_warnings: 0,
@@ -302,6 +308,7 @@ pub fn execute(
 
     AuditResponse {
         passed,
+        score: AuditScore::of(&program, &validation, &graph_result, limits),
         parse_error: None,
         validation_errors: validation.errors.len(),
         validation_warnings: validation.warnings.len(),
@@ -904,6 +911,53 @@ courses:
             !json.contains("missing_intermediate_prereqs"),
             "field must be skipped from JSON when empty"
         );
+    }
+
+    #[test]
+    fn test_audit_scores_what_it_finds() {
+        let yaml = |courses: &str| {
+            format!(
+                "degree: {{ name: T, degree_type: BS, system_type: semester, total_credits: 14 }}
+requirements:
+  r: {{ type: all, category: major, courses: [{courses}] }}
+courses:
+  CS1: {{ name: A, prefix: CS, number: '1', credits: 3 }}
+  CS2: {{ name: B, prefix: CS, number: '2', credits: 3, prerequisites: CS1 }}
+"
+            )
+        };
+        let audit = |courses: &str| -> serde_json::Value {
+            let limits = PrerequisiteShareLimits::default();
+            let response = execute(&yaml(courses), None, true, limits);
+            serde_json::to_value(response).expect("json")
+        };
+        // X1 counts 3 credits, so 9 of 14 are laid out.
+        let one = audit("CS1, CS2, X1");
+        assert_eq!(
+            (&one["score"], &one["worst_severity"]),
+            (&9.into(), &3.into())
+        );
+        assert_eq!(one["findings"][0]["code"], "undefined_course");
+        let two = audit("CS1, CS2");
+        assert_eq!(
+            (&two["score"], &two["worst_severity"]),
+            (&4.into(), &2.into())
+        );
+        assert_eq!(two["findings"][0]["code"], "credit_gap");
+        assert_eq!(two["findings"].as_array().map(Vec::len), Some(1));
+        // A text that is no degree has no findings, and says so in parse_error.
+        let none = serde_json::to_value(execute(
+            "no: degree",
+            None,
+            true,
+            PrerequisiteShareLimits::default(),
+        ));
+        let none = none.expect("json");
+        assert_eq!(
+            (&none["score"], &none["findings"]),
+            (&0.into(), &serde_json::json!([]))
+        );
+        assert!(none["parse_error"].is_string());
     }
 
     #[test]

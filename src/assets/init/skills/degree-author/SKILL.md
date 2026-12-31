@@ -25,7 +25,8 @@ catalog course for course.
 - `validate_degree(path=…)` lists errors and warnings. These are findings about the
   file, not a failed call.
 - `audit_degree(path=…)` looks past validity: upper-level courses without
-  prerequisites, and deep prerequisite chains.
+  prerequisites, and deep prerequisite chains. `findings` are signs of a mistake in the
+  file, 3 for likely wrong down to 1 for a note, and `score` is 0 when there are none.
 - `list_sample_degrees` lists three complete real degrees (`degree="sample:csu"`, …)
   to compare structure against.
 
@@ -36,7 +37,8 @@ catalog course for course.
    for.
 2. Write `degree:`, then `requirements:`, then `courses:`.
 3. Run `validate_degree`, fix what it reports, and repeat until there are 0 errors.
-4. Run `audit_degree`. Fix transcription errors and report anything else as a finding.
+4. Run `audit_degree`. Look at `findings` first, then the rest. Fix transcription errors and
+   report anything else as a finding.
 5. Report the credit arithmetic as a sum, with any difference from `total_credits`.
 
 ## What you would otherwise get wrong
