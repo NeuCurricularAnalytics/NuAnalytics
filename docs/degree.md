@@ -612,7 +612,8 @@ courses:
 | `CS:300+`, `MATH:300-499`, `*:100+` | a pattern, in a `select` pool |
 
 **Prerequisite expressions** (`prerequisites_raw`) use `&` (and), `|` (or), parentheses,
-and a `[GRADE]` suffix for a minimum grade (`ICS111[B]`). `&` binds tighter than `|`. In
+and a `[GRADE]` suffix for a minimum grade (`ICS111[B]`). Brackets on their own are a bundle,
+as in a course list: `[CHEM111, CHEM111L]` is both. `&` binds tighter than `|`. In
 unified JSON the same expression is a tree: `{"and": [...]}` / `{"or": [...]}`, a bare
 string being one course.
 
