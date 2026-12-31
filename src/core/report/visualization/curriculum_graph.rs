@@ -17,6 +17,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::metrics::{CourseMetrics, CurriculumMetrics};
 use crate::core::models::{School, DAG};
+use crate::core::report::inputs::Equivalences;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::report::term_scheduler::{course_credits_with_fallback, TermPlan};
 use crate::core::report::ReportContext;
@@ -220,7 +221,7 @@ pub fn spec_from_report_context(ctx: &ReportContext, graph_id: &str) -> Curricul
 #[must_use]
 pub fn spec_from_scored_plan(
     school: &School,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     plan: &crate::core::degree::ScoredPlan,
     aggregator: Option<&ReportStats>,
     graph_id: &str,
@@ -422,7 +423,7 @@ fn build_edges_from_dag(dag: &DAG, plan_courses: &HashSet<&str>) -> Vec<GraphEdg
 /// equivalences.
 fn build_edges_from_courses(
     school: &School,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     plan_courses: &HashSet<&str>,
     term_of: &HashMap<String, usize>,
 ) -> Vec<GraphEdge> {
@@ -504,7 +505,7 @@ fn select_best_prereq_path<'a>(
     dnf_paths: &'a [Vec<String>],
     dependent: &str,
     plan_courses: &HashSet<&str>,
-    equivalences: &HashMap<String, HashSet<String>>,
+    equivalences: &Equivalences,
     term_of: &HashMap<String, usize>,
     dependent_term: Option<usize>,
 ) -> Vec<String> {
@@ -565,6 +566,11 @@ fn select_best_prereq_path<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// One group of courses that stand in for each other.
+    fn interchangeable(group: &[&str]) -> Equivalences {
+        std::iter::once(group.iter().map(ToString::to_string).collect()).collect()
+    }
 
     #[test]
     fn edges_from_a_dag_are_emitted_in_sorted_target_order() {
@@ -637,7 +643,7 @@ mod tests {
                 .into_iter()
                 .collect();
             let got: Vec<(String, String)> =
-                build_edges_from_courses(&school, &HashMap::new(), &plan, &HashMap::new())
+                build_edges_from_courses(&school, &Equivalences::default(), &plan, &HashMap::new())
                     .into_iter()
                     .map(|e| (e.from, e.to))
                     .collect();
@@ -658,14 +664,7 @@ mod tests {
         let dnf = vec![vec!["MATH140".to_string()]];
         let plan: HashSet<&str> = ["MATH152", "MATH241", "MATH999"].into_iter().collect();
         for _ in 0..50 {
-            let mut equivalences = HashMap::new();
-            equivalences.insert(
-                "MATH140".to_string(),
-                ["MATH152", "MATH241", "MATH999"]
-                    .into_iter()
-                    .map(String::from)
-                    .collect::<HashSet<_>>(),
-            );
+            let equivalences = interchangeable(&["MATH140", "MATH152", "MATH241", "MATH999"]);
             assert_eq!(
                 select_best_prereq_path(
                     &dnf,
@@ -946,7 +945,7 @@ mod tests {
             &dnf,
             "DEPENDENT",
             &plan,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashMap::new(),
             None,
         );
@@ -967,7 +966,7 @@ mod tests {
             &dnf,
             "DEPENDENT",
             &plan,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashMap::new(),
             None,
         );
@@ -978,10 +977,7 @@ mod tests {
     fn test_select_best_prereq_path_with_equivalences() {
         let dnf = vec![vec!["CS101".to_string()]];
         let plan: HashSet<&str> = std::iter::once("CS101ALT").collect();
-        let mut equivs: HashMap<String, HashSet<String>> = HashMap::new();
-        let mut s = HashSet::new();
-        s.insert("CS101ALT".to_string());
-        equivs.insert("CS101".to_string(), s);
+        let equivs = interchangeable(&["CS101", "CS101ALT"]);
         let result =
             select_best_prereq_path(&dnf, "DEPENDENT", &plan, &equivs, &HashMap::new(), None);
         assert_eq!(result, vec!["CS101ALT"]);
@@ -1009,7 +1005,8 @@ mod tests {
         school.add_course(c2);
 
         let plan: HashSet<&str> = ["CS101", "CS101L"].iter().copied().collect();
-        let edges = build_edges_from_courses(&school, &HashMap::new(), &plan, &HashMap::new());
+        let edges =
+            build_edges_from_courses(&school, &Equivalences::default(), &plan, &HashMap::new());
 
         let coreq_edges: Vec<_> = edges
             .iter()
@@ -1085,14 +1082,21 @@ mod tests {
         };
 
         // Without an aggregator, medians stay None.
-        let spec_no_agg = spec_from_scored_plan(&school, &HashMap::new(), &plan, None, "no-agg");
+        let spec_no_agg =
+            spec_from_scored_plan(&school, &Equivalences::default(), &plan, None, "no-agg");
         assert!(spec_no_agg.nodes[0].median_complexity.is_none());
 
         // With an aggregator that has seen this course, medians populate.
         let mut agg = MetricsAggregator::new(AggregatorConfig::default());
         agg.add_plan(&course_metrics, 60.0);
         let stats = ReportStats::from_aggregator(&agg);
-        let spec_agg = spec_from_scored_plan(&school, &HashMap::new(), &plan, Some(&stats), "agg");
+        let spec_agg = spec_from_scored_plan(
+            &school,
+            &Equivalences::default(),
+            &plan,
+            Some(&stats),
+            "agg",
+        );
         assert_eq!(spec_agg.nodes[0].median_complexity, Some(6.0));
         assert_eq!(spec_agg.nodes[0].median_delay, Some(2.0));
         assert_eq!(spec_agg.nodes[0].median_blocking, Some(4.0));
@@ -1111,8 +1115,14 @@ mod tests {
         let dnf = vec![vec!["CS314".to_string()], vec!["CS370".to_string()]];
         let plan: HashSet<&str> = ["CS314", "CS370", "CS430"].into_iter().collect();
         let term_of = terms(&[("CS370", 4), ("CS314", 5), ("CS430", 5)]);
-        let picked =
-            select_best_prereq_path(&dnf, "DEPENDENT", &plan, &HashMap::new(), &term_of, Some(5));
+        let picked = select_best_prereq_path(
+            &dnf,
+            "DEPENDENT",
+            &plan,
+            &Equivalences::default(),
+            &term_of,
+            Some(5),
+        );
         assert_eq!(picked, ["CS370"], "chose an option not scheduled before");
     }
 
@@ -1122,8 +1132,14 @@ mod tests {
         let dnf = vec![vec!["CS314".to_string()], vec!["CS370".to_string()]];
         let plan: HashSet<&str> = ["CS314", "CS370", "CS430"].into_iter().collect();
         let term_of = terms(&[("CS314", 3), ("CS370", 4), ("CS430", 5)]);
-        let picked =
-            select_best_prereq_path(&dnf, "DEPENDENT", &plan, &HashMap::new(), &term_of, Some(5));
+        let picked = select_best_prereq_path(
+            &dnf,
+            "DEPENDENT",
+            &plan,
+            &Equivalences::default(),
+            &term_of,
+            Some(5),
+        );
         assert_eq!(picked, ["CS314"], "source order lost for no reason");
     }
 
@@ -1136,7 +1152,7 @@ mod tests {
             &dnf,
             "DEPENDENT",
             &plan,
-            &HashMap::new(),
+            &Equivalences::default(),
             &HashMap::new(),
             None,
         );
@@ -1150,8 +1166,14 @@ mod tests {
         let dnf = vec![vec!["CS314".to_string()], vec!["CS370".to_string()]];
         let plan: HashSet<&str> = ["CS314", "CS370", "CS430"].into_iter().collect();
         let term_of = terms(&[("CS314", 5), ("CS370", 6), ("CS430", 5)]);
-        let picked =
-            select_best_prereq_path(&dnf, "DEPENDENT", &plan, &HashMap::new(), &term_of, Some(5));
+        let picked = select_best_prereq_path(
+            &dnf,
+            "DEPENDENT",
+            &plan,
+            &Equivalences::default(),
+            &term_of,
+            Some(5),
+        );
         assert_eq!(picked, ["CS314"]);
     }
 
@@ -1165,8 +1187,14 @@ mod tests {
         ];
         let plan: HashSet<&str> = ["A", "B", "C", "D"].into_iter().collect();
         let term_of = terms(&[("A", 5), ("B", 1), ("C", 2), ("D", 5)]);
-        let picked =
-            select_best_prereq_path(&dnf, "DEPENDENT", &plan, &HashMap::new(), &term_of, Some(5));
+        let picked = select_best_prereq_path(
+            &dnf,
+            "DEPENDENT",
+            &plan,
+            &Equivalences::default(),
+            &term_of,
+            Some(5),
+        );
         assert_eq!(picked, ["C"], "a late member did not disqualify its path");
     }
 
@@ -1175,8 +1203,14 @@ mod tests {
         let dnf = vec![vec!["X".to_string(), "Y".to_string()]];
         let plan: HashSet<&str> = ["Y", "Z"].into_iter().collect();
         let term_of = terms(&[("Y", 1), ("Z", 4)]);
-        let picked =
-            select_best_prereq_path(&dnf, "DEPENDENT", &plan, &HashMap::new(), &term_of, Some(4));
+        let picked = select_best_prereq_path(
+            &dnf,
+            "DEPENDENT",
+            &plan,
+            &Equivalences::default(),
+            &term_of,
+            Some(4),
+        );
         assert_eq!(picked, ["Y"]);
     }
 
@@ -1217,9 +1251,7 @@ mod tests {
         cs4820.prerequisites_raw = Some("CS2800".to_string());
         school.add_course(Course::new("Logic".into(), "CS".into(), "2800".into(), 4.0));
         school.add_course(cs4820);
-        let slot: HashSet<String> = ["CS2800", "CS4820"].into_iter().map(String::from).collect();
-        let equivalences: HashMap<String, HashSet<String>> =
-            slot.iter().map(|c| (c.clone(), slot.clone())).collect();
+        let equivalences = interchangeable(&["CS2800", "CS4820"]);
         let cases: [Case; 2] = [
             (&["CS4820"], &[]),
             (&["CS2800", "CS4820"], &[("CS2800", "CS4820")]),

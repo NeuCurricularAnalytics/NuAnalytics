@@ -10,13 +10,11 @@
 //! A view offers reduced statistics — [`ReportStats`] — and nothing more, because that is
 //! all the database keeps: the aggregator's per-plan observations are never stored.
 
-use std::collections::{HashMap, HashSet};
-
 use crate::core::degree::analysis::{DegreeAnalysis, TargetCourseStats};
 use crate::core::degree::{PlanGenerator, PlanGeneratorConfig, SelectedPlans};
 use crate::core::models::{CourseGraph, School};
 use crate::core::query::report_source::{StoredReport, StoredRun};
-use crate::core::report::inputs::build_report_inputs;
+use crate::core::report::inputs::{build_report_inputs, Equivalences};
 use crate::core::report::ReportStats;
 use crate::core::DegreeProgram;
 
@@ -30,7 +28,7 @@ pub struct AnalysisView<'a> {
     /// Its courses, keyed by document key.
     pub school: &'a School,
     /// Each course's equivalents.
-    pub equivalences: &'a HashMap<String, HashSet<String>>,
+    pub equivalences: &'a Equivalences,
     /// Degree- and course-level five-number summaries.
     pub stats: &'a ReportStats,
     /// Shortest, longest, calc-ready and Random Sample plans.
@@ -152,7 +150,7 @@ pub struct StoredAnalysis {
     report: StoredReport,
     graph: CourseGraph,
     school: School,
-    equivalences: HashMap<String, HashSet<String>>,
+    equivalences: Equivalences,
     complete: bool,
 }
 

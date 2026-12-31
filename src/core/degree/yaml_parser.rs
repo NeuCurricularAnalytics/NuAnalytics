@@ -8,6 +8,8 @@ use crate::core::models::DegreeProgram;
 use crate::core::prerequisite_parser::with_bundles_written_out;
 use std::path::Path;
 
+use super::prerequisite_depth::{check_prerequisite_depth, names_in};
+
 /// Error type for degree YAML parsing.
 #[derive(Debug)]
 pub enum DegreeParseError {
@@ -117,8 +119,8 @@ pub fn parse_degree_yaml(yaml_content: &str) -> Result<DegreeProgram, DegreePars
 /// What a degree still needs once it is read, whatever its format was.
 ///
 /// # Errors
-/// The degree states credits no degree has: see [`check_course_credits`] and
-/// [`check_stated_credits`].
+/// The degree states what no degree has: see [`check_course_credits`], [`check_stated_credits`]
+/// and [`check_prerequisite_depth`].
 pub(super) fn ready_to_use(mut program: DegreeProgram) -> Result<DegreeProgram, String> {
     resolve_prerequisites(&mut program);
     settle_course_credits(&mut program);
@@ -127,6 +129,7 @@ pub(super) fn ready_to_use(mut program: DegreeProgram) -> Result<DegreeProgram, 
     // After the choices are written out, as the degree is saved: what is read can be read
     // again.
     check_stated_credits(&program)?;
+    check_prerequisite_depth(&program)?;
     Ok(program)
 }
 
@@ -190,20 +193,9 @@ pub(crate) fn resolve_prerequisites(program: &mut DegreeProgram) {
         }
         if let Some(raw) = &course.prerequisites_raw {
             if course.prerequisites.is_empty() {
-                // Parse raw string
-                // 1. Replace operators with spaces
-                let cleaned = raw.replace(['(', ')', '&', '|'], " ");
-
-                // 2. Split by whitespace
-                for part in cleaned.split_whitespace() {
-                    // 3. Handle grade requirements [X]
-                    let key = part.find('[').map_or(part, |idx| &part[..idx]);
-
-                    if !key.is_empty() {
-                        let key_string = key.to_string();
-                        if !course.prerequisites.contains(&key_string) {
-                            course.prerequisites.push(key_string);
-                        }
+                for name in names_in(raw) {
+                    if !course.prerequisites.iter().any(|known| known == name) {
+                        course.prerequisites.push(name.to_string());
                     }
                 }
             }

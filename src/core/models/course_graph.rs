@@ -354,6 +354,8 @@ struct Walk<T> {
     visiting: HashSet<String>,
     /// How often the way led back to one of them.
     cycles_met: usize,
+    /// How many courses were worked out.
+    steps: usize,
     /// The answers that do not depend on the way.
     known: HashMap<String, Option<T>>,
     /// Works every answer out again, to compare with.
@@ -376,6 +378,7 @@ impl<T> Default for Walk<T> {
         Self {
             visiting: HashSet::new(),
             cycles_met: 0,
+            steps: 0,
             known: HashMap::new(),
             #[cfg(test)]
             keeps_nothing: false,
@@ -388,15 +391,20 @@ impl<T> Default for Walk<T> {
 struct StructuredWalk {
     /// The courses on the way here.
     visiting: HashSet<String>,
-    /// How many courses were looked at.
+    /// The work done: the courses looked at, and those in the chains made of them.
     steps: usize,
-    /// How many may be.
+    /// How much may be done.
     most: usize,
 }
 
-/// The most courses a [`StructuredWalk`] looks at. Most real ones take some hundreds, and the
-/// longest 21,000.
-const MOST_STRUCTURED_STEPS: usize = 50_000;
+/// The most work of a [`StructuredWalk`]. Most real ones take some hundreds of steps, and the
+/// longest 31,000.
+const MOST_STRUCTURED_STEPS: usize = 100_000;
+
+/// The courses a [`Walk`] works out before it keeps every answer, those a cycle was met for too.
+/// Such an answer may not be the shortest, but there can be more ways around a tangle of cycles
+/// than anyone can walk. A search in a real degree works out 49 courses at most.
+const MOST_STEPS_AROUND_CYCLES: usize = 10_000;
 
 impl CourseGraph {
     /// Build a course graph from a degree program
@@ -707,7 +715,7 @@ impl CourseGraph {
     ///
     /// An answer is worked out once for each course, or a search would walk every way to it, of
     /// which twenty terms of two alternatives have a million. One that a cycle was met for is
-    /// only right on the way it was met on, and is not kept.
+    /// only right on the way it was met on, and is not kept (see [`MOST_STEPS_AROUND_CYCLES`]).
     fn walk_course<T: Clone>(
         &self,
         course_key: &str,
@@ -733,10 +741,11 @@ impl CourseGraph {
         }
 
         let cycles_before = walk.cycles_met;
+        walk.steps += 1;
         walk.visiting.insert(course_key.to_string());
         let answer = search(&prereq_edges, &node.or_branches, walk);
         walk.visiting.remove(course_key);
-        if walk.cycles_met == cycles_before {
+        if walk.cycles_met == cycles_before || walk.steps > MOST_STEPS_AROUND_CYCLES {
             walk.known.insert(course_key.to_string(), answer.clone());
         }
         #[cfg(test)]
@@ -1047,12 +1056,21 @@ impl CourseGraph {
         };
         let chain =
             self.build_structured_chain(course_key, subject.as_deref(), &mut walk, &HashSet::new());
-        *steps_left = steps_left.saturating_sub(walk.steps);
         if walk.steps <= most {
+            *steps_left -= walk.steps;
             return chain;
         }
         // Too many ways to look at each: the shortest chain, as one branch.
-        let chain = self.min_prerequisite_chain(course_key)?;
+        let mut shortest = Walk::default();
+        let chain = self.min_chain_recursive_with_exclusions(
+            course_key,
+            subject.as_deref(),
+            &HashSet::new(),
+            &HashSet::new(),
+            &mut shortest,
+        );
+        *steps_left = steps_left.saturating_sub(walk.steps + shortest.steps);
+        let chain = chain?;
         Some(PrerequisiteChain {
             total_courses: chain.len(),
             branches: vec![chain.into_iter().rev().collect()],
@@ -1130,6 +1148,7 @@ impl CourseGraph {
         // Merge overlapping branches and create result
         let merged = merge_overlapping_branches(all_branches);
         let total_courses = merged.iter().flatten().collect::<HashSet<_>>().len();
+        walk.steps += total_courses;
 
         Some(PrerequisiteChain {
             branches: merged,
@@ -2722,12 +2741,31 @@ courses:
                 .as_ref(),
             Some(&whole)
         );
-        assert!((50..100).contains(&left), "{left}");
+        assert!((1..100).contains(&left), "{left}");
         let mut none = 5;
         let cut = graph
             .structured_prerequisite_chain_within("A3", &mut none)
             .expect("a chain");
         assert_eq!((none, cut.branches.len(), cut.total_courses), (0, 1, 6));
+    }
+
+    /// Each course needs any two of the twelve, itself among them, in as many ways as there are.
+    #[test]
+    fn a_tangle_of_cycles_is_not_walked_every_way() {
+        let courses: Vec<(String, Option<String>)> = (0..12)
+            .map(|course| {
+                let ways = (0..12).map(|a| format!("(T{a} & T{})", (a + course + 1) % 12));
+                (
+                    format!("T{course}"),
+                    Some(ways.collect::<Vec<_>>().join(" | ")),
+                )
+            })
+            .collect();
+        let graph = graph_of(&courses);
+        // No way ends, so there is no chain.
+        assert_eq!(graph.min_prerequisite_chain("T0"), None);
+        assert_eq!(graph.min_prerequisite_depth("T0"), None);
+        assert_eq!(graph.structured_prerequisite_chain("T0"), None);
     }
 
     /// Kept answers are the ones that walking every way gives, in graphs with cycles too.

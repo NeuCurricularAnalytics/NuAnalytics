@@ -969,6 +969,8 @@ use; see [docs/config.md](config.md).
 - **The degree states too many credits.** The total and all the requirements may state 50,000
   credits together, far more than any degree. Look for an extra digit in `total_credits` or a
   requirement's `credits`.
+- **The prerequisites ask for too many courses in a row.** 500 is the most, and real degrees have
+  13 or fewer. Look for a converter that made each course need the one before it in a list.
 - **A course does not exist.** Every course a requirement or prerequisite names must be
   under `courses:`. `validate` names each one.
 - **A prerequisite loop.** `validate` reports one that no alternative avoids as an error.

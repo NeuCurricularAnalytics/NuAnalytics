@@ -4,7 +4,7 @@ use crate::args::DegreeFormat;
 
 use nu_analytics::config::Config;
 use nu_analytics::core::degree::audit::{
-    detect_lowest_course_level, find_deep_chains, find_upper_level_without_prereqs,
+    detect_lowest_course_level, find_deep_chains, find_upper_level_without_prereqs, DeepChains,
 };
 use nu_analytics::core::degree::audit_score::{AuditScore, LIKELY_WRONG, NEEDS_CHECKING};
 use nu_analytics::core::degree::json_parser::looks_like_landscape;
@@ -18,6 +18,7 @@ use nu_analytics::core::models::{CourseGraph, School};
 use nu_analytics::core::query::graduates::AtSchool;
 use nu_analytics::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
 use nu_analytics::core::report::graduates_section::GraduatesAnswer;
+use nu_analytics::core::report::inputs::Equivalences;
 use nu_analytics::core::report::plan_export::{
     export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
     PlanExportConfig, PlanGraphSource,
@@ -445,10 +446,15 @@ fn print_deep_chains_section(
     println!("3. Deep Prerequisite Chains");
     println!("---------------------------");
 
-    let deep_chains = find_deep_chains(program, graph_result, threshold);
+    let DeepChains {
+        found: deep_chains,
+        not_checked,
+    } = find_deep_chains(program, graph_result, threshold);
 
     if deep_chains.is_empty() {
-        println!("✓ No major courses have prerequisite chains >= {threshold} courses.");
+        if not_checked == 0 {
+            println!("✓ No major courses have prerequisite chains >= {threshold} courses.");
+        }
     } else {
         println!(
             "⚠ Found {} major course(s) with prerequisite chains >= {threshold}:",
@@ -462,6 +468,11 @@ fn print_deep_chains_section(
                 println!("    Chain: {}", super::one_line(&entry.chain));
             }
         }
+    }
+    if not_checked > 0 {
+        println!(
+            "⚠ {not_checked} course(s) were not checked: the prerequisites have too many paths."
+        );
     }
     println!();
     deep_chains
@@ -1422,7 +1433,7 @@ struct AnalysisContext<'a> {
     calc_strategy: String,
     verbose: bool,
     /// Map from course key to all equivalent courses (including itself)
-    equivalences: &'a HashMap<String, HashSet<String>>,
+    equivalences: &'a Equivalences,
     /// The run's statistics reduced to what the report and exports read.
     report_stats: &'a nu_analytics::core::report::ReportStats,
     /// What the degree's requirements say, apart from any plan.

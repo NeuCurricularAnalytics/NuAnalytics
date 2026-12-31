@@ -43,6 +43,7 @@ mod plan_order;
 pub mod plan_selector;
 pub mod plan_validation;
 pub mod plan_variant;
+mod prerequisite_depth;
 pub mod requirement_resolver;
 #[cfg(test)]
 pub(crate) mod test_degrees;

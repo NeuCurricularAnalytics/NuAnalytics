@@ -1,0 +1,233 @@
+//! How many courses in a row a degree's prerequisites can ask for.
+//!
+//! Everything that follows prerequisites does so one call inside another, so a chain of some
+//! thousand courses ends the whole process, an MCP server with it. The search here does not,
+//! and a degree is refused by it before anything else follows them.
+
+use std::collections::HashMap;
+
+use crate::core::models::{Course, DegreeProgram};
+use crate::core::report::inputs::equivalence_groups;
+
+/// The most courses in a row that can be read. Real degrees have 13 at most.
+const MAX_COURSES_IN_A_ROW: usize = 500;
+
+/// # Errors
+/// The prerequisites can ask for more than [`MAX_COURSES_IN_A_ROW`].
+pub(super) fn check_prerequisite_depth(program: &DegreeProgram) -> Result<(), String> {
+    let depth = courses_in_a_row(program);
+    if depth > MAX_COURSES_IN_A_ROW {
+        return Err(format!(
+            "the prerequisites ask for up to {depth} courses in a row, and \
+             {MAX_COURSES_IN_A_ROW} is the most that can be read. Check the `prerequisites` of \
+             the courses"
+        ));
+    }
+    Ok(())
+}
+
+/// The names in a prerequisite, whatever joins them, without their minimum grades.
+pub(super) fn names_in(prerequisites: &str) -> impl Iterator<Item = &str> {
+    let words = prerequisites.split(|c: char| c.is_whitespace() || "()&|".contains(c));
+    words
+        .map(|word| word.split('[').next().unwrap_or(word))
+        .filter(|name| !name.is_empty())
+}
+
+/// Every course that `course` names as one to take before it or with it.
+fn needs(course: &Course) -> impl Iterator<Item = &str> {
+    let raw = course
+        .prerequisites_raw
+        .iter()
+        .flat_map(|raw| names_in(raw));
+    let lists = [
+        &course.prerequisites,
+        &course.corequisites,
+        &course.strict_corequisites,
+    ];
+    raw.chain(lists.into_iter().flatten().map(String::as_str))
+}
+
+/// The most courses on any way through the prerequisites, or somewhat more: of a circle all its
+/// courses count, as a way through it can be any of them.
+fn courses_in_a_row(program: &DegreeProgram) -> usize {
+    let ids = program.courses.keys().map(String::as_str);
+    let ids: HashMap<&str, usize> = ids.zip(0..).collect();
+    // After the courses, a node for each group of interchangeable ones: a course that needs one
+    // of them can have any.
+    let mut follow: Vec<Vec<usize>> = vec![Vec::new(); ids.len()];
+    let mut groups_of: HashMap<String, Vec<usize>> = HashMap::new();
+    for group in equivalence_groups(&program.requirements) {
+        let members = group.iter().filter_map(|course| ids.get(course.as_str()));
+        let members = members.copied().collect();
+        for course in group {
+            groups_of.entry(course).or_default().push(follow.len());
+        }
+        follow.push(members);
+    }
+    for (key, course) in &program.courses {
+        for need in needs(course) {
+            let groups = groups_of.get(need).into_iter().flatten();
+            follow[ids[key.as_str()]].extend(ids.get(need).into_iter().chain(groups));
+        }
+    }
+    let circles = circles(&follow);
+
+    let mut circle_of = vec![0; follow.len()];
+    for (index, circle) in circles.iter().enumerate() {
+        for &node in circle {
+            circle_of[node] = index;
+        }
+    }
+    let mut before = vec![0; circles.len()];
+    let mut most = 0;
+    for (index, circle) in circles.iter().enumerate() {
+        let here = before[index] + circle.iter().filter(|&&node| node < ids.len()).count();
+        most = most.max(here);
+        for &next in circle.iter().flat_map(|&node| &follow[node]) {
+            if circle_of[next] != index {
+                before[circle_of[next]] = before[circle_of[next]].max(here);
+            }
+        }
+    }
+    most
+}
+
+/// The nodes by circle, those that every way back leads to together, each circle before the ones
+/// it leads to (Kosaraju's algorithm).
+fn circles(follow: &[Vec<usize>]) -> Vec<Vec<usize>> {
+    let mut back: Vec<Vec<usize>> = vec![Vec::new(); follow.len()];
+    for (from, next) in follow.iter().enumerate() {
+        for &to in next {
+            back[to].push(from);
+        }
+    }
+    let mut seen = vec![false; follow.len()];
+    let mut left_last_first = Vec::new();
+    for start in 0..follow.len() {
+        left_last_first.extend(left_in_order(start, follow, &mut seen));
+    }
+    left_last_first.reverse();
+    let mut seen = vec![false; follow.len()];
+    let circles = left_last_first.into_iter();
+    let circles = circles.map(|start| left_in_order(start, &back, &mut seen));
+    circles.filter(|circle| !circle.is_empty()).collect()
+}
+
+/// The nodes not seen yet that `start` leads to, in the order in which a search leaves them.
+fn left_in_order(start: usize, follow: &[Vec<usize>], seen: &mut [bool]) -> Vec<usize> {
+    let mut left = Vec::new();
+    if std::mem::replace(&mut seen[start], true) {
+        return left;
+    }
+    let mut way = vec![(start, 0)];
+    while let Some((node, looked_at)) = way.last_mut() {
+        if let Some(&next) = follow[*node].get(*looked_at) {
+            *looked_at += 1;
+            if !std::mem::replace(&mut seen[next], true) {
+                way.push((next, 0));
+            }
+        } else {
+            left.push(*node);
+            way.pop();
+        }
+    }
+    left
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::degree::parse_degree_auto;
+    use std::fmt::Write;
+
+    /// A degree of these courses, each with what it needs, and these entries in its one list.
+    fn degree(entries: &str, courses: &[(String, String)]) -> String {
+        let mut yaml = format!(
+            "degree: {{id: t, name: T, degree_type: BS, system_type: semester}}\n\
+             requirements:\n  core: {{type: all, courses: [{entries}]}}\ncourses:\n"
+        );
+        for (key, needs) in courses {
+            writeln!(
+                yaml,
+                "  {key}: {{title: C, prefix: C, number: \"1\", credits: 3, {needs}}}"
+            )
+            .expect("a string takes it");
+        }
+        yaml
+    }
+
+    fn depth(entries: &str, courses: &[(&str, &str)]) -> usize {
+        let owned = |(key, needs): &(&str, &str)| ((*key).to_string(), (*needs).to_string());
+        let courses: Vec<_> = courses.iter().map(owned).collect();
+        let (program, _) = parse_degree_auto(&degree(entries, &courses)).expect("a degree");
+        courses_in_a_row(&program)
+    }
+
+    #[test]
+    fn the_longest_way_is_counted_whatever_joins_it() {
+        let after = |needs: &str| {
+            let last = format!("prerequisites: \"{needs}\"");
+            let courses = [
+                ("A1", ""),
+                ("A2", "prerequisites: A1"),
+                ("A3", "prerequisites: \"A2[C]\""),
+                ("B1", "corequisites: [A3]"),
+                ("Z1", last.as_str()),
+            ];
+            depth("Z1", &courses)
+        };
+        for (needs, want) in [
+            ("GONE", 4),
+            ("A3", 4),
+            ("B1", 5),
+            ("A1 | B1", 5),
+            ("A1 & (A2 | B1[C])", 5),
+        ] {
+            assert_eq!(after(needs), want, "{needs}");
+        }
+    }
+
+    #[test]
+    fn a_circle_counts_with_all_its_courses_once() {
+        let courses = [
+            ("A1", "prerequisites: A3"),
+            ("A2", "prerequisites: A1"),
+            ("A3", "prerequisites: \"A2 | B1\""),
+            ("B1", ""),
+            ("Z1", "prerequisites: A2"),
+            ("Z2", "prerequisites: Z2"),
+        ];
+        assert_eq!(depth("Z1", &courses), 5);
+        assert_eq!(depth("Z2", &courses[5..]), 1);
+    }
+
+    /// `X1` can stand in for `A1`, so what needs `A1` can need what `X1` needs.
+    #[test]
+    fn interchangeable_courses_join_two_ways() {
+        let courses = [
+            ("A1", ""),
+            ("A2", "prerequisites: A1"),
+            ("X0", ""),
+            ("X1", "prerequisites: X0"),
+        ];
+        assert_eq!(depth("A2, X1", &courses), 2);
+        assert_eq!(depth("A2, \"{A1, X1}\"", &courses), 3);
+    }
+
+    #[test]
+    fn a_chain_longer_than_any_degree_has_is_refused() {
+        let chain = |count: usize, step: usize| {
+            let needs = |course: usize| {
+                let before = course.checked_sub(step);
+                before.map_or_else(String::new, |c| format!("prerequisites: C{c}"))
+            };
+            let courses: Vec<_> = (0..count).map(|c| (format!("C{c}"), needs(c))).collect();
+            parse_degree_auto(&degree("C1", &courses)).map(|_| ())
+        };
+        assert!(chain(MAX_COURSES_IN_A_ROW, 1).is_ok());
+        assert!(chain(3_000, 10).is_ok(), "ten ways of 300 each");
+        let error = chain(20_000, 1).expect_err("too long").to_string();
+        assert!(error.contains("up to 20000 courses in a row"), "{error}");
+    }
+}
