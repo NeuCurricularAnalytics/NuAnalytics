@@ -1,5 +1,16 @@
 # Test Scripts
 
+## IPEDS download test
+
+`test_ipeds_download.py` runs `scripts/ipeds_download.py` against a small local server: files at
+either address, a year that is not published, refusals, a busy server, a page in place of a file,
+downloads that break off, files with other contents, and files that are there already. It makes no
+connection to IPEDS and needs Python 3.9+.
+
+```bash
+python3 tests/scripts/test_ipeds_download.py
+```
+
 ## MCP server test
 
 `test_mcp_server.py` drives the MCP server over stdio as a client would, and checks:
