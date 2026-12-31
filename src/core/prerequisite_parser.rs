@@ -22,6 +22,7 @@
 //! - `CS101[B] & CS102[C]` - With grade requirements (stripped)
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashSet};
 
 /// Deepest parenthesis nesting an expression may have. No catalog comes near it.
@@ -577,6 +578,70 @@ fn parse_dnf_recursive(s: &str) -> Vec<Vec<String>> {
     }
 }
 
+/// `raw` with each bundle written out: `[A, B]` is both, as in a course list, so `(A & B)`.
+///
+/// Brackets right after a course are its minimum grade, `CS101[C]`, and stay. Read as a grade,
+/// a bundle was removed, and its course lost the prerequisite without a word.
+#[must_use]
+pub fn with_bundles_written_out(raw: &str) -> Cow<'_, str> {
+    if !raw.contains('[') {
+        return Cow::Borrowed(raw);
+    }
+    let mut written = String::with_capacity(raw.len());
+    let mut rest = raw;
+    while let Some(start) = rest.find('[') {
+        let (before, bracket) = rest.split_at(start);
+        written.push_str(before);
+        let end = closing_bracket(bracket).unwrap_or(bracket.len());
+        let (bracket, after) = bracket.split_at(end);
+        let is_grade = written
+            .trim_end()
+            .ends_with(|c| !matches!(c, '(' | '&' | '|'));
+        let courses = bracket
+            .trim_start_matches('[')
+            .strip_suffix(']')
+            .unwrap_or("");
+        let courses: Vec<&str> = courses
+            .split(',')
+            .map(str::trim)
+            .filter(|c| !c.is_empty())
+            .collect();
+        let names_courses = courses.len() > 1
+            || courses
+                .iter()
+                .any(|c| c.contains(|c: char| c.is_ascii_digit()));
+        if !is_grade && names_courses {
+            written.push('(');
+            written.push_str(&courses.join(" & "));
+            written.push(')');
+        } else {
+            written.push_str(bracket);
+        }
+        rest = after;
+    }
+    written.push_str(rest);
+    Cow::Owned(written)
+}
+
+/// Where the bracket that `text` opens with is closed, which can hold others: a bundle's
+/// courses have grades too.
+fn closing_bracket(text: &str) -> Option<usize> {
+    let mut depth = 0_usize;
+    for (at, c) in text.char_indices() {
+        match c {
+            '[' => depth += 1,
+            ']' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(at + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
 /// Remove grade requirements like `[B]` or `[C]` from an expression
 fn remove_grade_requirements(s: &str) -> String {
     let mut result = String::with_capacity(s.len());
@@ -718,6 +783,35 @@ mod tests {
             tree(r#"{"and":["A","B | C"]}"#),
             tree(r#"{"and":["A",{"or":["B","C"]}]}"#)
         );
+    }
+
+    #[test]
+    fn test_a_bundle_is_all_of_its_courses_and_a_grade_stays_one() {
+        for (raw, written) in [
+            ("[A, B]", "(A & B)"),
+            ("[A, B] | C", "(A & B) | C"),
+            ("C & [A, B]", "C & (A & B)"),
+            (
+                "([CS1, CS1L] | [CS2, CS2L]) & MA1",
+                "((CS1 & CS1L) | (CS2 & CS2L)) & MA1",
+            ),
+            ("[CS101[C], CS102]", "(CS101[C] & CS102)"),
+            ("[CS101]", "(CS101)"),
+            ("  [ A ,B, ] ", "  (A & B) "),
+            // Grades, one of them set apart from its course.
+            ("CS101[C] & CS102[C-]", "CS101[C] & CS102[C-]"),
+            ("(CS101[C] | CS102[B])", "(CS101[C] | CS102[B])"),
+            ("CS101 [C]", "CS101 [C]"),
+            ("CS101 & [C]", "CS101 & [C]"),
+            ("CS101", "CS101"),
+            ("", ""),
+            // Never closed: left as it is.
+            ("[A, B", "[A, B"),
+            ("CS101 | [", "CS101 | ["),
+            ("CS1] | [CS2, CS3]", "CS1] | (CS2 & CS3)"),
+        ] {
+            assert_eq!(with_bundles_written_out(raw), written, "{raw}");
+        }
     }
 
     #[test]

@@ -5,6 +5,7 @@
 
 use crate::core::models::degree::Requirement;
 use crate::core::models::DegreeProgram;
+use crate::core::prerequisite_parser::with_bundles_written_out;
 use std::path::Path;
 
 /// Error type for degree YAML parsing.
@@ -180,9 +181,13 @@ fn settle_course_credits(program: &mut DegreeProgram) {
     }
 }
 
-/// Helper to populate `prerequisites` vector from `prerequisites_raw` string.
+/// Write out the bundles in every course's prerequisites, then populate its `prerequisites`
+/// vector from them.
 pub(crate) fn resolve_prerequisites(program: &mut DegreeProgram) {
     for course in program.courses.values_mut() {
+        if let Some(raw) = &mut course.prerequisites_raw {
+            *raw = with_bundles_written_out(raw).into_owned();
+        }
         if let Some(raw) = &course.prerequisites_raw {
             if course.prerequisites.is_empty() {
                 // Parse raw string
@@ -295,6 +300,42 @@ mod tests {
         let again = crate::core::degree::parse_degree_json(&json).expect("json");
         assert_eq!(again.courses["CS1"], program.courses["CS1"]);
     }
+    /// `[A, B]` was taken for a grade and removed, in YAML and in both forms of JSON.
+    #[test]
+    fn a_prerequisite_bundle_is_read_and_saved_as_all_of_its_courses() {
+        let yaml = |prerequisites: &str| {
+            format!(
+                "degree: {{ id: t, name: T }}\nrequirements: {{}}\ncourses:\n  \
+                 D: {{ title: D, prefix: D, number: '1', credits: 3, prerequisites: {prerequisites} }}\n"
+            )
+        };
+        let json = |prerequisites: &str| {
+            format!(
+                r#"{{"degree": {{"id": "t", "name": "T"}}, "requirements": {{}}, "courses": {{"D":
+                 {{"name": "D", "prefix": "D", "number": "1", "credit_hours": 3, "prerequisites": {prerequisites}}}}}}}"#
+            )
+        };
+        let read = |text: &str| {
+            let (program, _) = crate::core::degree::parse_degree_auto(text).expect("parses");
+            let saved = crate::core::degree::to_unified_value(&program).expect("saves");
+            let course = &program.courses["D"];
+            let raw = course.prerequisites_raw.clone().expect("a prerequisite");
+            let tree = saved["courses"]["D"]["prerequisites"].to_string();
+            (raw, course.prerequisites.clone(), tree)
+        };
+        for text in [yaml("'[A1, B1]'"), json(r#""[A1, B1]""#)] {
+            let (raw, courses, tree) = read(&text);
+            assert_eq!(
+                (raw.as_str(), tree.as_str()),
+                ("(A1 & B1)", r#"{"and":["A1","B1"]}"#)
+            );
+            assert_eq!(courses, ["A1", "B1"]);
+        }
+        let (raw, _, tree) = read(&json(r#"{"and": ["C1[C]", "[A1, B1] | E1"]}"#));
+        assert_eq!(raw, "C1[C] & ((A1 & B1) | E1)");
+        assert_eq!(tree, r#"{"and":["C1",{"or":[{"and":["A1","B1"]},"E1"]}]}"#);
+    }
+
     #[test]
     fn a_course_with_impossible_credits_is_refused_by_name() {
         let degree = |credits: &str| {

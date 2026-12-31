@@ -413,7 +413,7 @@ courses:
 #   &   AND (both required)
 #   |   OR (either satisfies)
 #   ()  Grouping
-#   []  Grade requirement suffix
+#   []  Grade requirement suffix, or on its own a bundle: all of its courses
 #
 # Examples:
 #   "CS165"                           # Single prerequisite
@@ -422,6 +422,7 @@ courses:
 #   "(CS165 & CS220) | MATH301"       # Complex expression
 #   "ICS111[B] & ICS211[B]"           # Requires grade B or better
 #   "MATH241[B]"                      # Requires B in MATH241
+#   "[CHEM111, CHEM111L] | CHEM107"   # Lecture and lab, or CHEM107
 #   null                              # No prerequisites
 #
 # Grade Requirements:
@@ -432,8 +433,9 @@ courses:
 #
 # Grammar (informal):
 #   expr       := term (('&' | '|') term)*
-#   term       := course_req | '(' expr ')'
+#   term       := course_req | bundle | '(' expr ')'
 #   course_req := COURSE_ID ('[' GRADE ']')?
+#   bundle     := '[' course_req (',' course_req)* ']'      # the same as joining them with &
 #
 # Notes:
 #   - Operator tokens are `&` and `|` only (no `AND`/`OR` keyword forms).
