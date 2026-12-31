@@ -2243,7 +2243,8 @@ fn print_analysis_summary(
     println!("========================");
     println!(
         "Degree: {} {}",
-        ctx.program.degree.degree_type, ctx.program.degree.name
+        super::printable(&ctx.program.degree.degree_type),
+        super::printable(&ctx.program.degree.name)
     );
     println!("Plans analyzed: {plans_processed}");
 
@@ -2309,7 +2310,7 @@ fn document_summary(
     if !document.undecided_elective_blocks.is_empty() {
         lines.push(format!(
             "  As stated, since fills_to_total is not set: {}",
-            document.undecided_elective_blocks.join(", ")
+            super::printable(&document.undecided_elective_blocks.join(", "))
         ));
     }
     if let Some(parts) = &document.credit_composition {
@@ -2867,6 +2868,8 @@ courses:
             undecided[3],
             "  As stated, since fills_to_total is not set: free, open"
         );
+        let hostile = with(|d| d.undecided_elective_blocks = vec!["a\u{1b}[31m\u{7}\rb".into()]);
+        assert!(!hostile[3].chars().any(char::is_control), "{hostile:?}");
         let unknown = with(|d| (d.free_elective_share, d.free_elective_credits) = (None, None));
         assert!(
             unknown[2].starts_with("Free electives: unknown"),

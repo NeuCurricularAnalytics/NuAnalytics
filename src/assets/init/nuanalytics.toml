@@ -18,6 +18,7 @@ reports_dir = "./reports"
 # max_plans = 1000
 # ignore_duplicates = true
 # sampling_strategy = "shuffled"  # shuffled | sequential
+# elective_min_options = 5        # fewest options that make a list elective
 
 # [database]
 # enabled = false

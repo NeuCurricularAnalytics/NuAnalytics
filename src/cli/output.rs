@@ -13,6 +13,8 @@ use std::fmt::Write as _;
 
 use clap::ValueEnum;
 
+use crate::commands::printable;
+
 /// How `db query` prints its results.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum OutputFormat {
@@ -40,18 +42,11 @@ pub fn render(json_text: &str, format: OutputFormat) -> String {
         OutputFormat::Json => json_text.to_string(),
         // Not parseable as JSON: hand back what we got rather than swallow it. An engine
         // that failed before producing JSON still has something worth reading.
-        OutputFormat::Table => without_control_characters(
+        OutputFormat::Table => printable(
             &serde_json::from_str::<serde_json::Value>(json_text)
                 .map_or_else(|_| json_text.to_string(), |v| render_table(&v)),
         ),
     }
-}
-
-/// `text` with every control character but the line break replaced. Any member can write text
-/// to the database, and a control character in it could move the cursor or recolour the
-/// terminal. JSON escapes only some of them.
-fn without_control_characters(text: &str) -> String {
-    text.replace(|c: char| c.is_control() && c != '\n', "\u{fffd}")
 }
 
 /// Render a parsed response as a table, falling back to JSON when there is no single

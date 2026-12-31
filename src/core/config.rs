@@ -213,6 +213,16 @@ const fn default_elective_min_options() -> usize {
     crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS
 }
 
+/// Read a count for `key`. TOML has no whole number above `i64::MAX`: written to the file, one
+/// would make the file unreadable, and every other setting in it with it.
+fn parse_count(key: &str, value: &str) -> Result<usize, String> {
+    value
+        .parse::<usize>()
+        .ok()
+        .filter(|&count| i64::try_from(count).is_ok())
+        .ok_or_else(|| format!("Invalid number for '{key}': '{value}'"))
+}
+
 impl Default for DegreeAnalysisConfig {
     fn default() -> Self {
         Self {
@@ -1281,9 +1291,8 @@ impl Config {
             "metrics_dir" | "metrics-dir" => self.paths.metrics_dir = value.to_string(),
             "reports_dir" | "reports-dir" => self.paths.reports_dir = value.to_string(),
             "prerequisite_chain_threshold" => {
-                self.audit.prerequisite_chain_threshold = value.parse::<usize>().map_err(|_| {
-                    format!("Invalid number for 'prerequisite_chain_threshold': '{value}'")
-                })?;
+                self.audit.prerequisite_chain_threshold =
+                    parse_count("prerequisite_chain_threshold", value)?;
             }
             "calc_strategy" | "calc-strategy" => {
                 if value != "median" && value != "mean" {
@@ -1294,14 +1303,10 @@ impl Config {
                 self.degree_analysis.calc_strategy = value.to_string();
             }
             "sample_plan_count" | "sample-plan-count" => {
-                self.degree_analysis.sample_plan_count = value
-                    .parse::<usize>()
-                    .map_err(|_| format!("Invalid number for 'sample_plan_count': '{value}'"))?;
+                self.degree_analysis.sample_plan_count = parse_count("sample_plan_count", value)?;
             }
             "max_plans" | "max-plans" => {
-                self.degree_analysis.max_plans = value
-                    .parse::<usize>()
-                    .map_err(|_| format!("Invalid number for 'max_plans': '{value}'"))?;
+                self.degree_analysis.max_plans = parse_count("max_plans", value)?;
             }
             "ignore_duplicates" | "ignore-duplicates" => {
                 self.degree_analysis.ignore_duplicates = value
@@ -1319,9 +1324,8 @@ impl Config {
                 self.degree_analysis.sampling_strategy = lower;
             }
             "elective_min_options" | "elective-min-options" => {
-                self.degree_analysis.elective_min_options = value
-                    .parse::<usize>()
-                    .map_err(|_| format!("Invalid number for 'elective_min_options': '{value}'"))?;
+                self.degree_analysis.elective_min_options =
+                    parse_count("elective_min_options", value)?;
             }
             _ => return Err(format!("Unknown config key: '{key}'")),
         }
@@ -1779,6 +1783,24 @@ mod tests {
         let mut config = Config::default();
         let err = config.set("calc_strategy", "average").unwrap_err();
         assert!(err.contains("calc_strategy"));
+    }
+
+    #[test]
+    fn test_a_count_the_file_could_not_hold_is_refused() {
+        for key in [
+            "elective_min_options",
+            "max_plans",
+            "sample_plan_count",
+            "prerequisite_chain_threshold",
+        ] {
+            let mut config = Config::default();
+            let refused = config.set(key, "18446744073709551615").unwrap_err();
+            assert!(refused.contains(key), "{refused}");
+            assert!(config.set(key, "-1").is_err());
+            config.set(key, &i64::MAX.to_string()).expect(key);
+            let written = toml::to_string(&config).expect("the largest can be written");
+            toml::from_str::<Config>(&written).expect("and read back");
+        }
     }
 
     #[test]

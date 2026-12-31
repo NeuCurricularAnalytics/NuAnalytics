@@ -6,9 +6,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::core::degree::course_pattern::{
-    is_unrestricted, ExactNumber, StatedCourse, StatedPattern,
-};
+use crate::core::degree::course_pattern::{is_unrestricted, ExactNumber, PatternSet, StatedCourse};
 use crate::core::degree::course_reference::{courses_named, CourseReference};
 use crate::core::models::course::Course;
 use crate::core::models::degree::{FromClause, Requirement, RequirementType};
@@ -136,21 +134,21 @@ impl<'a> PoolReader<'a> {
             .filter_map(|option| plain(option, |key| self.courses.contains_key(key)))
             .collect();
 
-        let excluded: Vec<&String> = from.exclude.iter().flatten().collect();
-        let excluded_keys: HashSet<&str> = excluded.iter().map(|entry| entry.as_str()).collect();
+        let excluded_keys: HashSet<&str> =
+            from.exclude.iter().flatten().map(String::as_str).collect();
         // In `exclude`, `CS:399` is that one course.
-        let excluded = patterns(excluded, ExactNumber::Course);
+        let excluded = PatternSet::new(excluded_keys.iter().copied(), ExactNumber::Course);
         let included = from.pattern.iter().chain(from.include.iter().flatten());
-        let included = patterns(included, ExactNumber::Thousand);
+        let included = PatternSet::new(included.map(String::as_str), ExactNumber::Thousand);
         let named: HashSet<&str> = listed.iter().flat_map(CourseReference::courses).collect();
         let matched: Vec<CourseReference> = self
             .stated
             .iter()
             .filter(|(key, course)| {
-                !named.contains(key)
+                included.matches(course)
+                    && !excluded.matches(course)
+                    && !named.contains(key)
                     && !excluded_keys.contains(key)
-                    && included.iter().any(|pattern| pattern.matches(course))
-                    && !excluded.iter().any(|pattern| pattern.matches(course))
             })
             .map(|(key, _)| CourseReference::Single((*key).to_string()))
             .collect();
@@ -171,9 +169,8 @@ impl<'a> PoolReader<'a> {
             .all(|key| self.required.contains(*key))
     }
 
-    /// How many options a `select` takes: its count, else what its credits come to at the
-    /// median option, a half rounding up because a plan must reach them. Never fewer than its
-    /// groups ask for.
+    /// How many options a `select` takes: its count, else what its credits come to, a plan
+    /// having to reach them. Never fewer than its groups ask for.
     fn picks(&self, req: &Requirement, options: &[CourseReference]) -> usize {
         let from_groups = req.from.as_ref().and_then(|from| {
             let groups = from.groups.as_ref()?;
@@ -182,14 +179,19 @@ impl<'a> PoolReader<'a> {
                 .map_or(groups.len(), |required| required as usize);
             Some(required.saturating_mul(from.per_group.unwrap_or(1) as usize))
         });
+        let from_credits =
+            super::credits::stated(req).and_then(|credits| self.picks_worth(credits, options));
+        let own = req.count.map(|count| count as usize).or(from_credits);
+        own.max(from_groups).unwrap_or(1).max(1)
+    }
+
+    /// How many options come to `credits` at the median one, a half rounding up. `None` when
+    /// the options carry no credits.
+    pub(super) fn picks_worth(&self, credits: f64, options: &[CourseReference]) -> Option<usize> {
         let each = self.median_credits(options);
         // Small and not negative: credits of one requirement over credits of one course.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let from_credits = super::credits::stated(req)
-            .filter(|_| each > 0.0)
-            .map(|credits| (credits / each).round() as usize);
-        let own = req.count.map(|count| count as usize).or(from_credits);
-        own.max(from_groups).unwrap_or(1).max(1)
+        (each > 0.0).then(|| (credits / each).round() as usize)
     }
 }
 
@@ -211,17 +213,6 @@ pub(super) fn is_open(req: &Requirement) -> bool {
             unrestricted || external
         }
     }
-}
-
-/// `texts` that are patterns, each read once.
-fn patterns<'a>(
-    texts: impl IntoIterator<Item = &'a String>,
-    exact: ExactNumber,
-) -> Vec<StatedPattern<'a>> {
-    texts
-        .into_iter()
-        .filter_map(|text| StatedPattern::new(text, exact))
-        .collect()
 }
 
 /// A course's credits, without the digits an `f32` adds to one like 3.3. A document can say

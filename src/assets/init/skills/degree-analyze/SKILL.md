@@ -39,7 +39,7 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   term-by-term schedule.
 - **`document_metrics`** come from the requirements, not the plans, so no sample or cap
   changes them. They depend on how the degree was written down, so compare degrees that
-  were written the same way.
+  were written the same way, and not a trimmed one (`variant="trimmed"`) with a full one.
   - *How much can a student choose?* `elective_share`: credits from a list of at least five
     options (`pool_credits`) or an open slot (`open_credits`). Give `major_elective_share`
     with it, the same within the requirements tagged `major` or `supporting`, since general
@@ -48,10 +48,14 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
     "MATH 156 or 160", or one of a few paths.
   - *Is there room for a minor?* `free_elective_share`: what any course can fill, outside
     general education and the major. Null means the document does not say, not that there is
-    none. Slots in `undecided_elective_blocks` count as stated and may be too large.
+    none. Slots in `undecided_elective_blocks` count as stated and may be the wrong size. A
+    minor offered inside the major is not in it, so look at the requirements too.
   - *How do two degrees differ?* `credit_composition`: `major_required`, `major_elective`,
-    `other_elective`, `other_required` and `not_modeled`, which add up to 1. A large
-    `not_modeled` means the document leaves credits out; say so.
+    `other_elective`, `other_required` and `not_modeled`, which add up to 1. More than a
+    credit or two of `not_modeled` means the document leaves something out, often some of the
+    free electives; say so.
+  - `elective_min_options` changes how many options a list needs to count as elective. Try
+    another value to see how much of a figure rests on the usual five.
 - **Placeholders:** `FE01`, `ELEC001` and similar courses stand in for electives no
   specific course was chosen for. They are not real courses; say so when one shows up
   in a schedule.

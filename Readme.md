@@ -35,9 +35,10 @@ changes.
     each from a course with no prerequisites to a course nothing depends on.
   - **Chain length**: the number of courses in the longest prerequisite chain ending at
     the course.
-- **Metrics of a degree's requirements**, which need no plans:
+- **Metrics of a degree's requirements**, which need no plans
+  ([explained here](docs/degree.md#what-the-requirements-leave-open)):
   - **Elective share**, of the whole degree and of the major: the part of the credits a
-    student chooses from a list of courses or an open slot.
+    student chooses from a list of at least five courses or an open slot.
   - **Free elective share**: the part any course can fill, such as those of a minor.
   - **Credit composition**: how the degree divides into required and elective credits,
     inside and outside the major.

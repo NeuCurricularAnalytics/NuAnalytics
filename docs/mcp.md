@@ -97,7 +97,8 @@ writes beside the report.
 
 ### Passing a degree
 
-Every tool that takes a degree takes exactly one of three arguments:
+Every tool that takes one degree takes exactly one of three arguments. `compare_degrees` takes
+a list of them, `sources=[{"degree": "sample:csu"}, {"path": "degree.yaml"}]`.
 
 - **`degree`**, a reference. There are three kinds:
   - `sample:csu` is a bundled sample (`list_sample_degrees` lists them).
@@ -125,10 +126,13 @@ with the program, and compute nothing. The response's `source.run` names the run
 default), the degree as written, or `trimmed`, the degree
 [reduced to one path per course](degree.md#trim-trim).
 
-- **`document_metrics`** in `analyze_degree` and `compare_degrees` come from the degree's
-  requirements and not from a run, so a stored program has them whatever version analyzed it.
+- **`document_metrics`** in `analyze_degree` and `compare_degrees` are read from the degree's
+  requirements each time, so a stored program has them whatever version analyzed it.
   [What the requirements leave open](degree.md#what-the-requirements-leave-open) explains
   each. `elective_min_options` changes where a small choice ends and an elective begins.
+  `analyze_degree` reads the degree it reports on, so with `variant="trimmed"` they describe
+  the trimmed degree, which has fewer options. `compare_degrees` always reads the program's
+  full degree.
 - **`fresh=true`** analyzes a stored program again instead. For `compare_degrees` it is
   `metrics="fresh"`. The settings that shape a run (`max_plans`, `include_courses`,
   `random_seed`, `analysis_timeout_seconds` and `target_course`) are refused for a stored

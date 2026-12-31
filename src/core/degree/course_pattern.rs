@@ -4,6 +4,8 @@
 //! courses one matches: when they each had a matcher of their own, a pool of `*:300+`
 //! analyzed correctly, failed validation, and lost all its courses to a trim.
 
+use std::collections::HashMap;
+
 use crate::core::models::course::Course;
 
 /// What a pattern whose level is one number, such as `CS:3000`, matches. The callers differ
@@ -61,34 +63,65 @@ impl StatedCourse {
     }
 }
 
-/// A pattern read once, to compare with many courses.
-#[derive(Debug, Clone)]
-pub struct StatedPattern<'a> {
-    /// `None` for `*`.
-    subject: Option<String>,
-    level: &'a str,
-    exact: ExactNumber,
+/// Several patterns, each read once, to compare with any number of courses.
+///
+/// Levels are kept as ranges of numbers, sorted and merged for each subject, so the work grows
+/// with the patterns plus the courses and not with one times the other: a document can hold
+/// tens of thousands of both.
+#[derive(Debug, Clone, Default)]
+pub struct PatternSet {
+    any_subject: Vec<(u32, u32)>,
+    by_subject: HashMap<String, Vec<(u32, u32)>>,
 }
 
-impl<'a> StatedPattern<'a> {
-    /// `None` for a text that is no pattern, a course key among them.
-    pub fn new(pattern: &'a str, exact: ExactNumber) -> Option<Self> {
-        let (subject, level) = pattern.split_once(':')?;
-        Some(Self {
-            subject: (subject != "*").then(|| plain_subject(subject)),
-            level,
-            exact,
-        })
+impl PatternSet {
+    /// A text that is no pattern, a course key among them, is left out.
+    pub fn new<'a>(patterns: impl IntoIterator<Item = &'a str>, exact: ExactNumber) -> Self {
+        let mut set = Self::default();
+        for pattern in patterns {
+            let Some((subject, level)) = pattern.split_once(':') else {
+                continue;
+            };
+            let Some(range) = level_range(level, exact) else {
+                continue;
+            };
+            let ranges = if subject == "*" {
+                &mut set.any_subject
+            } else {
+                set.by_subject.entry(plain_subject(subject)).or_default()
+            };
+            ranges.push(range);
+        }
+        merge(&mut set.any_subject);
+        set.by_subject.values_mut().for_each(merge);
+        set
     }
 
     pub fn matches(&self, course: &StatedCourse) -> bool {
-        self.subject
-            .as_ref()
-            .is_none_or(|subject| *subject == course.subject)
-            && course
-                .number
-                .is_some_and(|number| level_matches(self.level, number, self.exact))
+        let Some(number) = course.number else {
+            return false;
+        };
+        let own = self.by_subject.get(&course.subject);
+        holds(&self.any_subject, number) || own.is_some_and(|ranges| holds(ranges, number))
     }
+}
+
+/// Sort ranges and join those that overlap or touch.
+fn merge(ranges: &mut Vec<(u32, u32)>) {
+    ranges.sort_unstable();
+    ranges.dedup_by(|next, kept| {
+        let joins = next.0 <= kept.1.saturating_add(1);
+        if joins {
+            kept.1 = kept.1.max(next.1);
+        }
+        joins
+    });
+}
+
+/// Whether one of the merged `ranges` holds `number`.
+fn holds(ranges: &[(u32, u32)], number: u32) -> bool {
+    let after = ranges.partition_point(|&(first, _)| first <= number);
+    after > 0 && ranges[after - 1].1 >= number
 }
 
 /// A subject code without the spaces and punctuation catalogs write differently: `EN.601`,
@@ -116,20 +149,28 @@ pub fn is_unrestricted(pattern: &str) -> bool {
 
 /// Whether a course `number` is at `level`.
 fn level_matches(level: &str, number: u32, exact: ExactNumber) -> bool {
-    if level == "*" {
-        return true;
-    }
-    if let Some(min) = level.strip_suffix('+') {
-        return min.parse::<u32>().is_ok_and(|min| number >= min);
-    }
-    if let Some((min, max)) = level.split_once('-') {
-        return min.parse::<u32>().is_ok_and(|min| number >= min)
-            && max.parse::<u32>().is_ok_and(|max| number <= max);
-    }
-    level.parse::<u32>().is_ok_and(|n| match exact {
-        ExactNumber::Thousand => number / 1000 == n / 1000,
-        ExactNumber::Course => number == n,
-    })
+    level_range(level, exact).is_some_and(|(first, last)| (first..=last).contains(&number))
+}
+
+/// The first and last number at `level`. `None` when it is no level, or holds no number.
+fn level_range(level: &str, exact: ExactNumber) -> Option<(u32, u32)> {
+    let (first, last) = if level == "*" {
+        (0, u32::MAX)
+    } else if let Some(min) = level.strip_suffix('+') {
+        (min.parse().ok()?, u32::MAX)
+    } else if let Some((min, max)) = level.split_once('-') {
+        (min.parse().ok()?, max.parse().ok()?)
+    } else {
+        let number: u32 = level.parse().ok()?;
+        match exact {
+            ExactNumber::Thousand => {
+                let first = number / 1000 * 1000;
+                (first, first.saturating_add(999))
+            }
+            ExactNumber::Course => (number, number),
+        }
+    };
+    (first <= last).then_some((first, last))
 }
 
 /// The subject code of a course key: `CS` of `CS3000`.
@@ -197,9 +238,40 @@ mod tests {
             ("CS:300+", "CS310", "", "", true),
         ] {
             let course = StatedCourse::new(key, &course(prefix, number));
-            let found = StatedPattern::new(pattern, ExactNumber::Course)
-                .is_some_and(|pattern| pattern.matches(&course));
+            let found = PatternSet::new([pattern], ExactNumber::Course).matches(&course);
             assert_eq!(found, expected, "{pattern} on {key}");
+        }
+    }
+
+    /// A set answers as its patterns do one at a time, however they overlap.
+    #[test]
+    fn test_a_set_matches_what_any_of_its_patterns_matches() {
+        let patterns = [
+            "CS:100-199",
+            "CS:150-250",
+            "CS:251",
+            "CS:400+",
+            "CS:300-200",
+            "CS:255-260",
+            "MATH:*",
+            "*:900-950",
+            "*:20-30",
+            "CS:abc",
+            "CS101",
+            "BIO:7",
+        ];
+        for exact in [ExactNumber::Thousand, ExactNumber::Course] {
+            let set = PatternSet::new(patterns, exact);
+            for subject in ["CS", "MATH", "BIO", "ART"] {
+                for number in 0..1200 {
+                    let key = format!("{subject}{number}");
+                    let course =
+                        Course::new(String::new(), subject.into(), number.to_string(), 3.0);
+                    let one_by_one = patterns.iter().any(|p| matches(p, &key, exact));
+                    let together = set.matches(&StatedCourse::new(&key, &course));
+                    assert_eq!(together, one_by_one, "{key} {exact:?}");
+                }
+            }
         }
     }
 
