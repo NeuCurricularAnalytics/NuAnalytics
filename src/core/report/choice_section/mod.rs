@@ -5,6 +5,7 @@
 //! them and adds none.
 
 mod composition;
+mod elective;
 
 use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::report::charts::{self, Chart};
@@ -15,9 +16,15 @@ pub fn render(metrics: &DocumentMetrics) -> String {
     charts::section("Choice and Credits", &charts_of(metrics))
 }
 
+/// The cards that "Degree Statistics" has of it.
+#[must_use]
+pub fn cards(metrics: &DocumentMetrics) -> String {
+    elective::card(metrics)
+}
+
 /// The charts of the section, in order.
 fn charts_of(metrics: &DocumentMetrics) -> Vec<Chart> {
-    vec![composition::chart(metrics)]
+    vec![composition::chart(metrics), elective::chart(metrics)]
 }
 
 /// Why a degree has no shares.
@@ -47,7 +54,7 @@ fn whole(metrics: &DocumentMetrics) -> String {
 const NO_MAJOR: &str = "No requirement with credits has the category major or supporting";
 
 /// Which choices count as elective, as a sentence.
-fn elective(metrics: &DocumentMetrics) -> String {
+fn elective_note(metrics: &DocumentMetrics) -> String {
     format!(
         "Elective credits come from a pool of {} or more options, or can be any course. A choice \
          from fewer options counts as required.",

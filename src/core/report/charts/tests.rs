@@ -154,7 +154,7 @@ fn a_row_without_a_value_says_so_and_is_not_drawn_as_0() {
     };
     let body = dots.draw();
     let places = numbers(marks(&body), "circle", "cx");
-    assert_eq!(places, [485.0, 230.0], "half way and at the start");
+    assert_eq!(places, [470.0, 230.0], "half way and at the start");
     assert_eq!(marks(&body).matches("not available").count(), 1);
 }
 

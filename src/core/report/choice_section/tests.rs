@@ -1,6 +1,6 @@
 //! The charts on degrees small enough to work out by hand, read back from the page.
 
-use super::charts_of;
+use super::{cards, charts_of};
 use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::parse_degree_auto;
 use crate::core::report::charts::Chart;
@@ -17,14 +17,19 @@ fn list(from: usize, to: usize) -> String {
     format!("[{}]", names.join(", "))
 }
 
-/// The charts of a degree with this `total_credits` line and these requirements.
-fn charts(total: &str, requirements: &str) -> Vec<Chart> {
+/// The metrics of a degree with this `total_credits` line and these requirements.
+fn metrics(total: &str, requirements: &str) -> DocumentMetrics {
     let text = format!(
         "degree:\n  name: Test\n  degree_type: BS\n  system_type: semester\n{total}requirements:\n{requirements}courses:\n{}",
         courses()
     );
     let (program, _) = parse_degree_auto(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
-    charts_of(&DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS))
+    DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS)
+}
+
+/// The charts of that degree.
+fn charts(total: &str, requirements: &str) -> Vec<Chart> {
+    charts_of(&metrics(total, requirements))
 }
 
 /// 60 credits required in the major, 1 of 3 courses, 3 of 20, 18 open credits of general
@@ -149,5 +154,70 @@ mod composition {
         let page = chart.render();
         assert!(page.contains("Not available: the degree states no credits"));
         assert!(!page.contains("<svg"));
+    }
+}
+
+mod elective {
+    use super::*;
+
+    #[test]
+    fn the_bar_is_the_whole_degree_by_who_chooses() {
+        let chart = &charts("  total_credits: 120\n", &worked_example())[1];
+        assert_eq!(chart.title, "47.5% of the degree is elective");
+        assert_eq!(
+            rows(chart),
+            [
+                "Whole degree | Pool | 9 | 7.5%",
+                "Whole degree | Open | 48 | 40.0%",
+                "Whole degree | Not elective | 63 | 52.5%"
+            ]
+        );
+        let page = chart.render();
+        // The plot is 480 wide.
+        let drawn = bars(&page);
+        assert_eq!(drawn[0].0, "Pool: 9 credits, 7.5%");
+        for ((_, width), all) in drawn.iter().zip([36.0, 192.0, 252.0]) {
+            assert!((width - (all - 2.0)).abs() < 0.1, "{drawn:?}");
+        }
+        assert!(page.contains(">57 of 120 credits</text>"));
+        assert!(
+            page.contains("A pool has 5 or more options, and open credits can be any course.</p>")
+        );
+        assert!(!page.contains("Not modeled"));
+    }
+
+    #[test]
+    fn credits_the_document_leaves_out_are_neither_chosen_nor_required() {
+        let core = format!(
+            "  core: {{ type: all, category: major, courses: {} }}\n",
+            list(1, 30)
+        );
+        let chart = &charts("  total_credits: 120\n", &core)[1];
+        assert_eq!(chart.title, "0.0% of the degree is elective");
+        assert_eq!(
+            rows(chart)[2..],
+            [
+                "Whole degree | Not elective | 90 | 75.0%",
+                "Whole degree | Not modeled | 30 | 25.0%"
+            ]
+        );
+        // More than is stated is all covered, and so is what has no total.
+        let page = |total| charts(total, &core)[1].render();
+        let more = "The bar covers the 90 credits the requirements lay out, more than the 60 the";
+        assert!(page("  total_credits: 60\n").contains(more));
+        assert!(page("").contains("The bar covers the 90 credits the requirements lay out.</p>"));
+    }
+
+    #[test]
+    fn a_degree_without_credits_has_no_share() {
+        let chart = &charts("", "")[1];
+        let page = chart.render();
+        assert!(page.contains("Not available: the degree states no credits"));
+        assert!(!page.contains("<svg"));
+        let card = cards(&metrics("", ""));
+        assert!(card.contains("not available") && card.contains("no credits are stated"));
+        let card = cards(&metrics("  total_credits: 120\n", &worked_example()));
+        assert!(card.contains("Elective share"));
+        assert!(card.contains(">47.5%<") && card.contains(">57 of 120 credits<"));
     }
 }

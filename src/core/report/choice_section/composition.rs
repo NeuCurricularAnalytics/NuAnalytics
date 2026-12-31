@@ -1,6 +1,6 @@
 //! How the whole degree divides.
 
-use super::{elective, whole, NO_CREDITS, NO_MAJOR};
+use super::{elective_note, whole, NO_CREDITS, NO_MAJOR};
 use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::report::charts::{
     amount, percent, Axis, Body, Chart, Color, Fill, LegendEntry, Segment, SegmentedBars,
@@ -62,7 +62,7 @@ pub fn chart(metrics: &DocumentMetrics) -> Chart {
         title(metrics, parts.major_required, parts.major_elective),
         bars.draw(),
     );
-    chart.notes = vec![format!("{} {}", whole(metrics), elective(metrics))];
+    chart.notes = vec![format!("{} {}", whole(metrics), elective_note(metrics))];
     if metrics.major_credits <= 0.0 {
         chart.notes.push(format!(
             "{NO_MAJOR}, so all of the degree counts as outside the major."
