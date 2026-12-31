@@ -80,6 +80,10 @@ impl PrereqExpr {
                         Self::Any(inner) if inner.len() > 1 => {
                             format!("({})", child.to_expression_string())
                         }
+                        // So does an item that is an expression itself: some documents
+                        // write `{"and": ["A", "B | C"]}`, and without them that was read
+                        // as "A and B, or C".
+                        Self::Course(text) if contains_at_level(text, '|') => format!("({text})"),
                         _ => child.to_expression_string(),
                     })
                     .collect::<Vec<_>>()
@@ -685,6 +689,35 @@ mod tests {
         // Round-trips losslessly
         let back: PrereqExpr = serde_json::from_str(&json).unwrap();
         assert_eq!(back, expr);
+    }
+
+    /// `{"and": ["A", "B | C"]}` means what `{"and": ["A", {"or": ["B", "C"]}]}` does.
+    #[test]
+    fn test_an_item_that_is_an_expression_keeps_its_meaning() {
+        for (json, text) in [
+            (r#"{"and":["A","B | C"]}"#, "A & (B | C)"),
+            (r#"{"and":["A | B","C | D","E"]}"#, "(A | B) & (C | D) & E"),
+            (r#"{"and":["A","(B | C)"]}"#, "A & (B | C)"),
+            (r#"{"and":["A","(B | C) | D"]}"#, "A & ((B | C) | D)"),
+            (r#"{"and":["A[C]","B[C] | C[C]"]}"#, "A[C] & (B[C] | C[C])"),
+            (r#"{"and":["A","B & C"]}"#, "A & B & C"),
+            (r#"{"and":["A | B"]}"#, "A | B"),
+            (r#"{"or":["A & B","C | D"]}"#, "A & B | C | D"),
+            (r#"{"or":[{"and":["A","B | C"]},"D"]}"#, "A & (B | C) | D"),
+            (r#""A & B | C""#, "A & B | C"),
+        ] {
+            let expression: PrereqExpr = serde_json::from_str(json).expect(json);
+            assert_eq!(expression.to_expression_string(), text, "{json}");
+        }
+        // Read, and written as a tree again, both forms are one.
+        let tree = |json: &str| {
+            let read: PrereqExpr = serde_json::from_str(json).expect(json);
+            parse_to_ast(&read.to_expression_string()).expect(json)
+        };
+        assert_eq!(
+            tree(r#"{"and":["A","B | C"]}"#),
+            tree(r#"{"and":["A",{"or":["B","C"]}]}"#)
+        );
     }
 
     #[test]

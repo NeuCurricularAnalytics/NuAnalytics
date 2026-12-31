@@ -70,6 +70,11 @@ project uses semantic versioning.
 - Tables (`--format table`) name the parts of an answer they leave out, such as `cross_tab`,
   and no longer pass control characters from the database on to the terminal.
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
+- **A prerequisite item that is an expression keeps its meaning.** A document that writes
+  `{"and": ["A", "B | C"]}` was read as "A and B, or C", so a plan could take a course with
+  only C. 0.6.0 had fixed the same for `{"or": ["B", "C"]}` as an item. 44 courses of 10 of
+  the 1,088 corpus degrees are written so, and their figures move. A program imported before
+  has the wrong reading stored: import it again.
 - A degree that states more than 50,000 credits, or a course with negative credits, is refused
   when it is read. Either could fill the machine's memory with placeholder courses.
 - `config set` refuses a number too large for the configuration file. It wrote one, and the
