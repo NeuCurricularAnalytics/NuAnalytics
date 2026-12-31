@@ -237,7 +237,7 @@ impl DocumentMetrics {
         let whole = major + other;
         let free: Vec<&Part> = parts
             .iter()
-            .filter(|part| in_category(part.req, &["elective"]) && is_open(part.req))
+            .filter(|part| is_free_elective(part.req))
             .collect();
         let degree = degree_credits(stated_credits, whole.total());
         // The classes as given, so that they add up to the total as given.
@@ -331,6 +331,11 @@ fn in_category(req: &Requirement, categories: &[&str]) -> bool {
             .iter()
             .any(|category| own.eq_ignore_ascii_case(category))
     })
+}
+
+/// Whether any course can fill a requirement, outside general education and the major.
+fn is_free_elective(req: &Requirement) -> bool {
+    in_category(req, &["elective"]) && is_open(req)
 }
 
 fn degree_credits(stated: Option<u32>, laid_out: f64) -> f64 {

@@ -266,6 +266,116 @@ mod elective {
     }
 }
 
+mod free_electives {
+    use super::*;
+
+    /// `needed` courses of 3 credits, and a block of free electives with this end.
+    fn degree_of(needed: usize, block: &str) -> Vec<Chart> {
+        let core = list(1, needed);
+        let block = if block.is_empty() {
+            String::new()
+        } else {
+            format!("  free: {{ type: select, category: elective, from: {{ include: ['*:*'] }}, {block} }}\n")
+        };
+        let core = format!("  core: {{ type: all, category: major, courses: {core} }}\n{block}");
+        charts("  total_credits: 60\n", &core)
+    }
+
+    #[test]
+    fn a_block_that_fits_is_drawn_up_to_the_total() {
+        let chart = &degree_of(15, "credits: 15, fills_to_total: true")[3];
+        assert_eq!(
+            chart.title,
+            "Free electives take 15 credits, 25.0% of the degree"
+        );
+        assert_eq!(
+            rows(chart),
+            [
+                "Other requirements | 45",
+                "Free electives | 15",
+                "To graduate | 60"
+            ]
+        );
+        let page = chart.render();
+        // 710 wide, for an axis up to 60.
+        let drawn = bars(&page);
+        assert_eq!(drawn[1].0, "Free electives: 15 credits");
+        assert!((drawn[0].1 - 530.5).abs() < 0.06 && (drawn[1].1 - 175.5).abs() < 0.06);
+        assert!(page.contains("60 to graduate") && page.contains("stroke-dasharray=\"6 4\""));
+        assert!(!page.contains("The document states"));
+        assert!(!page.contains("count as stated"));
+    }
+
+    #[test]
+    fn a_block_of_which_less_is_needed_is_drawn_both_ways() {
+        let chart = &degree_of(15, "credits: 30, fills_to_total: true")[3];
+        assert_eq!(
+            rows(chart)[1..3],
+            [
+                "Free electives | 15",
+                "Free electives as the document states | 30"
+            ]
+        );
+        let page = chart.render();
+        assert!(page.contains("The document states 30, and 15 are needed to reach 60."));
+        let says: Vec<String> = bars(&page).into_iter().map(|(says, _)| says).collect();
+        assert_eq!(says[1], "Free electives: 15 credits");
+        assert_eq!(says[3], "Free electives: 30 credits");
+        assert!(page.contains(">60 credits</text>") && page.contains(">75 credits</text>"));
+    }
+
+    #[test]
+    fn a_degree_that_is_full_has_no_room() {
+        let chart = &degree_of(22, "credits: 9, fills_to_total: true")[3];
+        assert_eq!(
+            chart.title,
+            "No room for free electives: the other requirements already come to 66 of 60"
+        );
+        assert_eq!(rows(chart)[1], "Free electives | 0");
+        let page = chart.render();
+        assert!(page.contains("pass the total by 6 credits.") && page.contains("degree audit"));
+        // Full to the credit is no mistake.
+        let page = degree_of(20, "credits: 9, fills_to_total: true")[3].render();
+        assert!(page.contains("already come to 60 of 60") && !page.contains("degree audit"));
+    }
+
+    #[test]
+    fn a_document_without_a_block_says_what_is_missing() {
+        let chart = &degree_of(15, "")[3];
+        assert_eq!(
+            chart.title,
+            "The document has no free electives, and 15 credits are in no requirement"
+        );
+        assert_eq!(
+            rows(chart),
+            [
+                "Other requirements | 45",
+                "Not modeled | 15",
+                "To graduate | 60"
+            ]
+        );
+        let chart = &degree_of(20, "")[3];
+        assert_eq!(chart.title, "The document has no free electives");
+        assert!(charts("", "")[3].render().contains("Not available"));
+    }
+
+    #[test]
+    fn an_undecided_block_counts_as_it_is_stated() {
+        let chart = &degree_of(15, "credits: 18")[3];
+        assert_eq!(rows(chart)[1], "Free electives | 18");
+        let page = chart.render();
+        assert!(page.contains("(fills_to_total), so they count as stated"));
+        assert!(page.contains(">63 credits</text>") && !page.contains("The document states"));
+        // One credit is one credit, and there need not be a total.
+        let one = charts("", "  free: { type: select, category: elective, credits: 1, from: { include: ['*:*'] } }\n");
+        assert_eq!(
+            one[3].title,
+            "Free electives take 1 credit, 100.0% of the degree"
+        );
+        assert!(!one[3].render().contains("to graduate"));
+    }
+}
+
 mod requirements {
     use super::*;
 

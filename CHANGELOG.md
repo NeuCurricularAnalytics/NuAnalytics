@@ -79,8 +79,8 @@ project uses semantic versioning.
   shows its figures when you point at it, and has them in a table. They are read from the degree
   document, so the report of a stored program (`db report`, `render_stored_report`) has them too.
   They show how the whole degree divides (what the major requires, what it leaves to choose, and
-  the same for the rest), the elective share of the degree and of the major, and the credits of
-  every requirement by the kind of choice it leaves.
+  the same for the rest), the elective share of the degree and of the major, the credits of
+  every requirement by the kind of choice it leaves, and the room for free electives.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with
