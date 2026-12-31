@@ -3,45 +3,49 @@ Institution,Colorado State University
 Degree Type,"BS"
 System Type,semester
 CIP,""
-Total Structural Complexity,233.0
-Longest Delay,6
-Longest Delay Chain,"CS150B → CS164 → CS165 → CS253 → CS356 → CS456"
+Total Structural Complexity,263.0
+Longest Delay,7
+Longest Delay Chain,"MATH120 → MATH160 → STAT301 → CS345 → CS440"
 Terms Required,8
 Courses
 Course ID,Course Name,Prefix,Number,Prerequisites,Corequisites,Strict-Corequisites,Credit Hours,Institution,Canonical Name,Complexity,Blocking,Delay,Centrality
 1,"Gen Ed Citizenship","AC","01","","","",3,"Colorado State University","",1.0,0,1,0
 2,"Advanced Writing","AW","01","","","",3,"Colorado State University","",1.0,0,1,0
 3,"Principles of Plant Biology","BZ","120","","","",4,"Colorado State University","BZ120",1.0,0,1,0
-4,"Culture and Coding: Python","CS","150B","","","",3,"Colorado State University","CS150B",23.0,17,6,0
-5,"CS1--Computational Thinking with Java","CS","164","4","","",4,"Colorado State University","CS164",22.0,16,6,64
-6,"CS2--Data Structures","CS","165","5","","",4,"Colorado State University","CS165",19.0,13,6,45
-7,"Ethical Computing Systems","CS","201","","","",3,"Colorado State University","CS201",1.0,0,1,0
-8,"Discrete Structures and the Applications","CS","220","5;30","","",4,"Colorado State University","CS220",9.0,4,5,20
-9,"Computer Systems Foundations","CS","250","5","","",4,"Colorado State University","CS250",8.0,3,5,9
-10,"Software Development with C++","CS","253","6","","",4,"Colorado State University","CS253",11.0,5,6,17
-11,"Modern Web Applications","CS","312","6","","",3,"Colorado State University","CS312",4.0,0,4,0
-12,"Software Engineering","CS","314","10","","",3,"Colorado State University","CS314",7.0,1,6,6
-13,"Algorithms--Theory and Practice","CS","320","8;6;30;23","","",3,"Colorado State University","CS320",6.0,1,5,24
-14,"Machine Learning Foundations and Practice","CS","345","8;4;30;36","","",3,"Colorado State University","CS345",6.0,1,5,23
-15,"Systems Security","CS","356","10","","",3,"Colorado State University","CS356",7.0,1,6,6
-16,"Operating Systems","CS","370","6;9","","",3,"Colorado State University","CS370",6.0,1,5,10
-17,"Object-Oriented Design","CS","414","12","","",4,"Colorado State University","CS414",6.0,0,6,0
-18,"Introduction to Machine Learning","CS","445","6;14;23","","",4,"Colorado State University","CS445",5.0,0,5,0
-19,"Modern CyberSecurity","CS","456","15","","",4,"Colorado State University","CS456",6.0,0,6,0
-20,"Computer Networks and the Internet","CS","457","10;16;36","","",4,"Colorado State University","CS457",5.0,0,5,0
-21,"Parallel Programming","CS","475","9;13;22","","",4,"Colorado State University","CS475",5.0,0,5,0
-22,"C++ Fundamentals","CT","301","6","","",1,"Colorado State University","CT301",6.0,1,5,5
-23,"Linear Algebra for Data Science","DSCI","369","30","","",4,"Colorado State University","DSCI369",8.0,3,5,9
-24,"Free Elective","FE","01","","","",3,"Colorado State University","",1.0,0,1,0
-25,"Free Elective","FE","02","","","",3,"Colorado State University","",1.0,0,1,0
-26,"Free Elective","FE","03S","","","",2,"Colorado State University","",1.0,0,1,0
-27,"Dynamic Earth","GEOL","150","","","",4,"Colorado State University","GEOL150",1.0,0,1,0
-28,"Historical Perspectives","HP","01","","","",3,"Colorado State University","",1.0,0,1,0
-29,"Precalculus","MATH","127","","","",4,"Colorado State University","MATH127",14.0,9,5,0
-30,"Mathematics for Computational Science I","MATH","156","29","","",4,"Colorado State University","MATH156",11.0,6,5,27
-31,"General Psychology","PSY","100","","","",3,"Colorado State University","PSY100",6.0,3,3,0
-32,"Mind, Brain, and Behavior","PSY","252","31","","",3,"Colorado State University","PSY252",5.0,2,3,6
-33,"Cognitive Psychology","PSY","452","32","","",3,"Colorado State University","PSY452",3.0,0,3,0
-34,"Cognitive Neuroscience","PSY","458","32","","",3,"Colorado State University","PSY458",3.0,0,3,0
-35,"Social/Behavioral Science","SB","01","","","",3,"Colorado State University","",1.0,0,1,0
-36,"Introduction to Applied Statistical Methods","STAT","301","29","","",3,"Colorado State University","STAT301",7.0,3,4,7
+4,"Project Management for Information Systems","CIS","320","9","","",3,"Colorado State University","CIS320",4.0,0,4,0
+5,"College Composition","CO","150","","","",3,"Colorado State University","CO150",1.0,0,1,0
+6,"Culture and Coding: Java","CS","150A","","","",3,"Colorado State University","CS150A",1.0,0,1,0
+7,"CS1--Introduction to Java Programming","CS","162","8","","",2,"Colorado State University","CS162",3.0,0,3,0
+8,"CS1---No Prior Programming Experience","CS","163","31","","",4,"Colorado State University","CS163",21.0,16,5,66
+9,"CS2--Data Structures","CS","165","8","","",4,"Colorado State University","CS165",17.0,12,5,43
+10,"Ethical Computing Systems","CS","201","","","",3,"Colorado State University","CS201",1.0,0,1,0
+11,"Discrete Structures and the Applications","CS","220","8;36","","",4,"Colorado State University","CS220",10.0,3,7,34
+12,"Software Development with C++","CS","253","9","","",4,"Colorado State University","CS253",8.0,3,5,15
+13,"Computer Organization","CS","270","8","","",4,"Colorado State University","CS270",8.0,3,5,10
+14,"Design Thinking Toolbox: Mixed Reality Design","CS","310H","12","","",3,"Colorado State University","CS310H",5.0,0,5,0
+15,"Modern Web Applications","CS","312","9","","",3,"Colorado State University","CS312",4.0,0,4,0
+16,"Software Engineering","CS","314","12","","",3,"Colorado State University","CS314",5.0,0,5,0
+17,"Algorithms--Theory and Practice","CS","320","9;11;24;36","","",3,"Colorado State University","CS320",8.0,1,7,44
+18,"Machine Learning Foundations and Practice","CS","345","9;11;36;40","","",3,"Colorado State University","CS345",8.0,1,7,44
+19,"Operating Systems","CS","370","9;13","","",3,"Colorado State University","CS370",7.0,2,5,20
+20,"Introduction to Computer Graphics","CS","410","12;24","","",4,"Colorado State University","CS410",6.0,0,6,0
+21,"Database Systems","CS","430","19","","",4,"Colorado State University","CS430",5.0,0,5,0
+22,"Introduction to Artificial Intelligence","CS","440","17;18","","",4,"Colorado State University","CS440",7.0,0,7,0
+23,"Computer Architecture","CS","470","19","","",4,"Colorado State University","CS470",5.0,0,5,0
+24,"Linear Algebra for Data Science","DSCI","369","36","","",4,"Colorado State University","DSCI369",10.0,3,7,22
+25,"Free Elective","FE","01","","","",3,"Colorado State University","",1.0,0,1,0
+26,"Free Elective","FE","02","","","",3,"Colorado State University","",1.0,0,1,0
+27,"Free Elective","FE","03S","","","",2,"Colorado State University","",1.0,0,1,0
+28,"Dynamic Earth","GEOL","150","","","",4,"Colorado State University","GEOL150",1.0,0,1,0
+29,"Historical Perspectives","HP","01","","","",3,"Colorado State University","",1.0,0,1,0
+30,"College Algebra in Context I","MATH","117","","","",1,"Colorado State University","MATH117",1.0,0,1,0
+31,"College Algebra","MATH","120","","","",3,"Colorado State University","MATH120",31.0,24,7,0
+32,"Numerical Trigonometry","MATH","125","31","","",1,"Colorado State University","MATH125",18.0,11,7,52
+33,"Analytic Trigonometry","MATH","126","32","","",1,"Colorado State University","MATH126",17.0,10,7,52
+34,"Precalculus","MATH","127","","","",4,"Colorado State University","MATH127",3.0,1,2,0
+35,"Mathematics for Computational Science I","MATH","156","34","","",4,"Colorado State University","MATH156",2.0,0,2,0
+36,"Calculus for Physical Scientists I","MATH","160","31;33","","",4,"Colorado State University","MATH160",16.0,9,7,88
+37,"Calculus for Physical Scientists II","MATH","161","31;36","","",4,"Colorado State University","MATH161",7.0,1,6,13
+38,"Advanced Calculus of One Variable","MATH","317","37","","",3,"Colorado State University","MATH317",6.0,0,6,0
+39,"Social/Behavioral Science","SB","01","","","",3,"Colorado State University","",1.0,0,1,0
+40,"Introduction to Applied Statistical Methods","STAT","301","36","","",3,"Colorado State University","STAT301",9.0,2,7,12
