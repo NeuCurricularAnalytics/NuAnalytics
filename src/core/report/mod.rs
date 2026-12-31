@@ -5,6 +5,7 @@
 //! Also includes degree analysis reports with aggregated statistics.
 
 pub mod charts;
+pub mod choice_section;
 pub mod degree_report;
 pub mod formats;
 pub mod inputs;

@@ -1,0 +1,153 @@
+//! The charts on degrees small enough to work out by hand, read back from the page.
+
+use super::charts_of;
+use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
+use crate::core::degree::parse_degree_auto;
+use crate::core::report::charts::Chart;
+
+/// Forty 3-credit courses `X1` to `X40`.
+fn courses() -> String {
+    let course = |n| format!("  X{n}: {{ name: C, prefix: X, number: '{n}', credit_hours: 3 }}\n");
+    (1..=40).map(course).collect()
+}
+
+/// `X{from}` to `X{to}`, as a YAML list.
+fn list(from: usize, to: usize) -> String {
+    let names: Vec<_> = (from..=to).map(|n| format!("X{n}")).collect();
+    format!("[{}]", names.join(", "))
+}
+
+/// The charts of a degree with this `total_credits` line and these requirements.
+fn charts(total: &str, requirements: &str) -> Vec<Chart> {
+    let text = format!(
+        "degree:\n  name: Test\n  degree_type: BS\n  system_type: semester\n{total}requirements:\n{requirements}courses:\n{}",
+        courses()
+    );
+    let (program, _) = parse_degree_auto(&text).unwrap_or_else(|e| panic!("{e}\n{text}"));
+    charts_of(&DocumentMetrics::of(&program, DEFAULT_ELECTIVE_MIN_OPTIONS))
+}
+
+/// 60 credits required in the major, 1 of 3 courses, 3 of 20, 18 open credits of general
+/// education, and free electives stated at 40 credits, of which 30 are needed to reach 120.
+fn worked_example() -> String {
+    format!(
+        "  core: {{ type: all, category: major, courses: {} }}
+  small: {{ type: select, category: major, count: 1, from: {{ courses: {} }} }}
+  large: {{ type: select, category: major, count: 3, from: {{ courses: {} }} }}
+  gen_ed: {{ type: select, category: gen_ed, credits: 18, from: {{ include: ['*:*'] }} }}
+  free: {{ type: select, category: elective, credits: 40, from: {{ include: ['*:*'] }}, fills_to_total: true }}
+",
+        list(1, 20),
+        list(21, 23),
+        list(21, 40),
+    )
+}
+
+/// The title and the width of every bar in the page, in order.
+fn bars(page: &str) -> Vec<(String, f64)> {
+    let marks = page.split("<g><title>").skip(1);
+    marks
+        .filter_map(|mark| {
+            let (title, rest) = mark.split_once("</title><rect ")?;
+            let width = rest.split_once(" width=\"")?.1.split_once('"')?.0;
+            Some((title.to_string(), width.parse().expect("a number")))
+        })
+        .collect()
+}
+
+/// The rows of a chart's table, their cells joined.
+fn rows(chart: &Chart) -> Vec<String> {
+    let rows = chart.numbers.rows.iter();
+    rows.map(|row| row.join(" | ")).collect()
+}
+
+mod composition {
+    use super::*;
+
+    #[test]
+    fn the_parts_of_the_degree_are_drawn_in_a_fixed_order() {
+        let chart = &charts("  total_credits: 120\n", &worked_example())[0];
+        assert_eq!(
+            chart.title,
+            "The major takes 52.5% of the degree for required courses and 7.5% for electives"
+        );
+        // 60 and 3, then 9, then 18 and 30 credits.
+        assert_eq!(
+            rows(chart),
+            [
+                "Major required | 63 | 52.5%",
+                "Major elective | 9 | 7.5%",
+                "Other elective | 48 | 40.0%",
+                "Other required | 0 | 0.0%"
+            ]
+        );
+        let page = chart.render();
+        let drawn = bars(&page);
+        let says: Vec<&str> = drawn.iter().map(|(says, _)| says.as_str()).collect();
+        assert_eq!(
+            says,
+            [
+                "Major required: 63 credits, 52.5%",
+                "Major elective: 9 credits, 7.5%",
+                "Other elective: 48 credits, 40.0%"
+            ]
+        );
+        // The bar is 860 wide, and 2 of each part is the space after it.
+        for ((_, width), all) in drawn.iter().zip([451.5, 64.5, 344.0]) {
+            assert!((width - (all - 2.0)).abs() < 0.06, "{drawn:?}");
+        }
+        assert!(page.contains("Other required: 0.0%"), "the legend has it");
+        assert!(!page.contains("Not modeled"));
+        assert!(page.contains("Shares are of the 120 credits the degree states."));
+        assert!(page.contains("a pool of 5 or more options"));
+    }
+
+    #[test]
+    fn what_the_document_leaves_out_is_an_empty_part() {
+        let core = format!(
+            "  core: {{ type: all, category: major, courses: {} }}\n",
+            list(1, 30)
+        );
+        let chart = &charts("  total_credits: 120\n", &core)[0];
+        let page = chart.render();
+        let drawn = bars(&page);
+        assert_eq!(drawn[1].0, "Not modeled: 30 credits, 25.0%");
+        assert!((drawn[1].1 - 213.0).abs() < 0.06);
+        assert!(page.contains("stroke-dasharray=\"4 3\""), "only its edge");
+        assert!(page.contains("The requirements lay out 30 credits less than the degree states."));
+        // Without a total there is nothing to fall short of.
+        let chart = &charts("", &core)[0];
+        assert_eq!(rows(chart)[0], "Major required | 90 | 100.0%");
+        let page = chart.render();
+        assert!(!page.contains("Not modeled"));
+        assert!(page.contains("90 credits the requirements lay out, as the degree states no total"));
+    }
+
+    #[test]
+    fn a_degree_of_more_credits_than_it_states_is_shared_out_over_all_of_them() {
+        let core = format!(
+            "  core: {{ type: all, category: major, courses: {} }}\n",
+            list(1, 40)
+        );
+        let chart = &charts("  total_credits: 100\n", &core)[0];
+        assert_eq!(rows(chart)[0], "Major required | 120 | 100.0%");
+        let said = "120 credits the requirements lay out, which is more than the 100 the degree";
+        assert!(chart.render().contains(said));
+    }
+
+    #[test]
+    fn a_degree_without_a_major_or_without_credits_says_so() {
+        let core = format!("  core: {{ type: all, courses: {} }}\n", list(1, 30));
+        let chart = &charts("  total_credits: 90\n", &core)[0];
+        assert_eq!(chart.title, "How the degree's credits divide");
+        assert_eq!(rows(chart)[3], "Other required | 90 | 100.0%");
+        assert!(chart
+            .render()
+            .contains("all of the degree counts as outside the major"));
+
+        let chart = &charts("", "")[0];
+        let page = chart.render();
+        assert!(page.contains("Not available: the degree states no credits"));
+        assert!(!page.contains("<svg"));
+    }
+}

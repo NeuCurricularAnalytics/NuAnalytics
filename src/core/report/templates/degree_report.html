@@ -245,6 +245,7 @@
            mean, and the numbers in a table that opens on demand. */
         .charts {
             display: grid;
+            grid-template-columns: minmax(0, 1fr);
             gap: 1.5rem;
             margin: 1rem 0 2rem 0;
         }
@@ -257,9 +258,15 @@
             break-inside: avoid;
         }
 
+        /* In a narrow window a drawing scrolls, as its text would be too small to read. */
+        .chart-drawing {
+            overflow-x: auto;
+        }
+
         .chart svg {
             display: block;
             width: 100%;
+            min-width: 640px;
             max-width: 860px;
             height: auto;
             margin: 0.75rem 0 0.25rem 0;
@@ -551,6 +558,13 @@
             }
             .box-plot-container {
                 break-inside: avoid;
+            }
+            /* Nothing scrolls on paper. */
+            .chart-drawing {
+                overflow: visible;
+            }
+            .chart svg {
+                min-width: 0;
             }
             .tab-panel {
                 break-inside: avoid;

@@ -6,7 +6,7 @@
 use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
 use crate::core::models::{Degree, DegreeProgram, School};
-use crate::core::report::charts;
+use crate::core::report::choice_section;
 use crate::core::report::markup::{escape_html, fill_template};
 use crate::core::report::plan_export::sanitize_filename;
 use crate::core::report::report_stats::ReportStats;
@@ -157,7 +157,7 @@ impl DegreeReportGenerator {
                     ctx.selected_plans.total_count().to_string(),
                 ),
                 ("stats_section", Self::render_degree_stats(degree_stats)),
-                ("choice_section", Self::render_choice_section(ctx)),
+                ("choice_section", choice_section::render(ctx.document)),
                 ("box_plots", Self::render_box_plots(degree_stats)),
                 ("course_stats_table", Self::render_course_stats_table(ctx)),
                 // One tab per selected plan (named plans + each random sample)
@@ -216,12 +216,6 @@ impl DegreeReportGenerator {
         );
 
         html
-    }
-
-    /// What the requirements leave open, as charts. Nothing when there are none.
-    fn render_choice_section(ctx: &DegreeReportContext) -> String {
-        let _ = (ctx.program, ctx.document);
-        charts::section("Choice and Credits", &[])
     }
 
     /// Render SVG box plots for degree metrics

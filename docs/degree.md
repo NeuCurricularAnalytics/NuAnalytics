@@ -504,8 +504,24 @@ Files written, for a degree whose id is `csu-cs-bscs-general`:
 | | `plans/csu-cs-bscs-general/shortest.csv`, `longest.csv`, `random-sample-N.csv`, and `calc-ready-shortest.csv` when there is one |
 | reports directory | `csu-cs-bscs-general-analysis.html` |
 
-The HTML report has the degree's statistics with box plots for each metric, and each
-selected plan's term-by-term schedule and curriculum graph.
+#### The HTML report
+
+One page that needs no network, to open or to print. It has, in this order:
+
+- **Degree Statistics**: the figures of the summary above.
+- **Choice and Credits**: charts of [what the requirements leave
+  open](#what-the-requirements-leave-open). That is read from the degree itself, so the report of
+  a stored program has them too. Gray is what is required, and a color is a choice.
+- **Metric Distributions**: a box plot for each metric.
+- **Per-Course Statistics**: a table to sort.
+- **Plans**: each selected plan's schedule and curriculum graph.
+
+The title of a chart states its result. Point at a part of it for the exact figure, or open
+**Numbers** below it for a table. On paper every table is open.
+
+| Chart | Shows |
+|---|---|
+| How the degree divides | [The composition](#the-composition): what the major requires and leaves to choose, and the same for the rest. An empty part with a dashed edge is what the document leaves out |
 
 ## Validate (`validate`)
 

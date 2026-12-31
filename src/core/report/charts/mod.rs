@@ -28,7 +28,7 @@ pub use colors::Color;
 pub use dots::{Dot, Dots};
 pub use labels::RequirementLabels;
 pub use lines::{Line, Lines};
-pub use plot::{amount, Axis, Reference};
+pub use plot::{amount, percent, Axis, Reference};
 pub use segments::{Fill, Segment, SegmentedBars, SegmentedRow};
 
 /// A drawing, in units that are pixels at the report's full width.
@@ -159,7 +159,7 @@ impl Chart {
             Body::Drawing(drawing) => {
                 let _ = writeln!(
                     html,
-                    "<svg viewBox=\"0 0 {} {}\" role=\"img\" aria-label=\"{}\">\n{}</svg>",
+                    "<div class=\"chart-drawing\"><svg viewBox=\"0 0 {} {}\" role=\"img\" aria-label=\"{}\">\n{}</svg></div>",
                     plot::WIDTH,
                     plot::at(drawing.height),
                     escape_html(&drawing.description),

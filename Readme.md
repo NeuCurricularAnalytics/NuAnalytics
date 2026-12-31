@@ -55,8 +55,8 @@ changes.
     complete the document is.
   - **Credit composition**: how the degree divides into required and elective credits,
     inside and outside the major.
-- **Reports**: HTML (interactive, with box plots and a term-by-term schedule), PDF (through
-  headless Chrome or Chromium) and Markdown.
+- **Reports**: HTML (interactive, with charts of what a degree requires and leaves to choose,
+  box plots and a term-by-term schedule), PDF (through headless Chrome or Chromium) and Markdown.
 - **Database** (optional): a Supabase backend, cloud or self-hosted. It holds IPEDS data
   (the U.S. Department of Education's college data: institutions, and who earns which
   degrees) and a store of degree programs with their analysis. `db import` stores analyzed
