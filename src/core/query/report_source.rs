@@ -87,8 +87,9 @@ pub struct StoredReport {
 impl StoredReport {
     /// Render the HTML report for this run.
     ///
-    /// The one rendering both `db report` and the MCP `render_stored_report` use, so the
-    /// two cannot produce different pages for the same stored run.
+    /// The one rendering both `db report` and the MCP `render_stored_report` use. The page of a
+    /// stored run is the same from both, unless `db report` runs with another
+    /// `elective_min_options` in its configuration: the MCP report always takes 5.
     ///
     /// A choice from fewer than `elective_min_options` options does not count as elective.
     ///

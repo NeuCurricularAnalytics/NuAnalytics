@@ -3390,7 +3390,10 @@ courses:
         ] {
             changed.needs_set_aside[0].outside = outside.into_iter().map(Into::into).collect();
             let line = document_summary(&changed).split_off(6);
-            assert_eq!(line, [format!("    R1 needs G1 | G2, which takes {said}")]);
+            assert_eq!(
+                line,
+                [format!("    R1 needs G1 | G2, which in turn needs {said}")]
+            );
         }
 
         // One that is long is cut, and a small share is not 0.

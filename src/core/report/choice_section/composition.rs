@@ -1,6 +1,6 @@
 //! How the whole degree divides.
 
-use super::{elective_note, whole, NO_CREDITS, NO_MAJOR};
+use super::{elective_note, missing, whole, NO_CREDITS, NO_MAJOR};
 use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::report::charts::{
     amount, percent, Axis, Body, Chart, Color, Fill, LegendEntry, Segment, SegmentedBars,
@@ -37,8 +37,8 @@ pub fn chart(metrics: &DocumentMetrics) -> Chart {
             solid(Color::OtherRequired),
         ),
     ];
-    // What rounding leaves is not something the document lacks.
-    let is_whole = parts.not_modeled < 0.0005;
+    let missing = missing(metrics);
+    let is_whole = missing <= 0.0;
     if !is_whole {
         shown.push(("Not modeled", parts.not_modeled, Fill::Outline));
     }
@@ -47,7 +47,11 @@ pub fn chart(metrics: &DocumentMetrics) -> Chart {
         value: *share,
         fill: *fill,
         label: percent(*share),
-        says: format!("{name}: {} credits, {}", credits(*share), percent(*share)),
+        says: format!(
+            "{name}: {}, {}",
+            super::credits(share * metrics.degree_credits()),
+            percent(*share)
+        ),
     });
     let bars = SegmentedBars {
         rows: vec![SegmentedRow {
@@ -70,9 +74,9 @@ pub fn chart(metrics: &DocumentMetrics) -> Chart {
     }
     if !is_whole {
         chart.notes.push(format!(
-            "The requirements lay out {} credits less than the degree states. One or two can come \
-             from how a choice is counted. More means that the document leaves something out.",
-            credits(parts.not_modeled)
+            "Not modeled: the requirements come to {} less than the degree states. One or two can \
+             come from how a choice is counted. More means that something was not entered.",
+            super::credits(missing)
         ));
     }
     let legend = shown.iter();
@@ -93,7 +97,8 @@ fn title(metrics: &DocumentMetrics, required: f64, elective: f64) -> String {
         return "How the degree's credits divide".to_string();
     }
     format!(
-        "The major takes {} of the degree for required courses and {} for electives",
+        "The major takes {} of the degree for required courses and small choices, and {} for \
+         electives",
         percent(required),
         percent(elective)
     )

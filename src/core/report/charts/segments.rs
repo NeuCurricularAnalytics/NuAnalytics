@@ -4,7 +4,7 @@ use std::fmt::Write as _;
 
 use super::colors::Color;
 use super::plot::{
-    at, missing, row_end, row_label, width_of, Axis, Reference, ENDS, LABELS, LINE, TEXT, WIDTH,
+    at, height_of, rows, width_of, Axis, Beside, Reference, ENDS, LABELS, LINE, TEXT, WIDTH,
 };
 use super::{Body, Drawing};
 use crate::core::report::markup::escape_html;
@@ -96,37 +96,31 @@ impl SegmentedBars {
         // The steps of the axis and the name of the reference each take a line above the bars.
         let above = u8::from(self.axis.has_ticks()) + u8::from(self.reference.is_some());
         let top = f64::from(above).mul_add(LINE, 4.0);
-        let mut bottom = top;
-        for _ in &self.rows {
-            bottom += ROW;
-        }
-        let mut marks = self.axis.draw(left, right, top, bottom);
-        let mut said = Vec::new();
-        for (row, place) in self.rows.iter().zip(0_u32..) {
-            let y = f64::from(place).mul_add(ROW, top + ROW / 2.0);
-            if !row.name.is_empty() {
-                marks += &row_label(y, &row.name);
-            }
-            match &row.parts {
-                Ok(parts) => {
-                    marks += &bar(parts, &self.axis, (left, right), y, BAR);
-                    let parts = parts.iter().filter(|part| part.value > 0.0);
-                    let parts: Vec<&str> = parts.map(|part| part.says.as_str()).collect();
-                    said.push(described(&row.name, &parts.join(", ")));
-                }
-                Err(why) => {
-                    marks += &missing(y, why);
-                    said.push(described(&row.name, &format!("not available, {why}")));
-                }
-            }
-            if !row.end.is_empty() {
-                marks += &row_end(y, &row.end);
-            }
-        }
+        let bottom = top + height_of(self.rows.len(), ROW);
+        let line = self.reference.as_ref();
+        let line = line.map(|line| self.axis.place(line.value, left, right));
+        let (bars, mut said) = rows(
+            &self.rows,
+            (top, ROW),
+            |row| Beside {
+                name: &row.name,
+                set_in: 0.0,
+                end: &row.end,
+            },
+            |row, y| {
+                let parts = row.parts.as_ref().map_err(String::as_str)?;
+                let says = parts.iter().filter(|part| part.value > 0.0);
+                let says: Vec<&str> = says.map(|part| part.says.as_str()).collect();
+                let marks = bar(parts, &self.axis, (left, right), (y, BAR), line);
+                Ok((marks, says.join(", ")))
+            },
+        );
+        let mut marks = self.axis.draw(left, right, top, bottom) + &bars;
         if let Some(reference) = &self.reference {
             let x = self.axis.place(reference.value, left, right);
             marks += &reference.draw((x, top - 2.0), (x, bottom));
             marks += &reference.name_at(x, TEXT * 0.8, left, right);
+            said.push(format!("A line marks {}", reference.says));
         }
         Body::Drawing(Drawing {
             height: bottom + 2.0,
@@ -136,9 +130,16 @@ impl SegmentedBars {
     }
 }
 
-/// The `parts` one after the other, `height` high with their middle at `y`, on an `axis` that
-/// spans `plot`.
-pub(super) fn bar(parts: &[Segment], axis: &Axis, plot: (f64, f64), y: f64, height: f64) -> String {
+/// The `parts` one after the other on an `axis` that spans `plot`, with their middle and height
+/// as in `row`. No label is where a `line` crosses the bar.
+pub(super) fn bar(
+    parts: &[Segment],
+    axis: &Axis,
+    plot: (f64, f64),
+    row: (f64, f64),
+    line: Option<f64>,
+) -> String {
+    let (y, height) = row;
     let mut marks = String::new();
     let mut sum = 0.0;
     for part in parts.iter().filter(|part| part.value > 0.0) {
@@ -157,9 +158,11 @@ pub(super) fn bar(parts: &[Segment], axis: &Axis, plot: (f64, f64), y: f64, heig
             at(height),
             part.fill.attributes()
         );
-        if !part.label.is_empty() && width_of(&part.label) + 12.0 <= width {
+        let room = width_of(&part.label) + 12.0;
+        let place = label_place((from, from + width), room, line);
+        if let Some(middle) = place.filter(|_| !part.label.is_empty()) {
             marks += &super::plot::text(
-                from + width / 2.0,
+                middle,
                 y,
                 super::plot::Anchor::Middle,
                 part.fill.ink(),
@@ -171,11 +174,19 @@ pub(super) fn bar(parts: &[Segment], axis: &Axis, plot: (f64, f64), y: f64, heig
     marks
 }
 
-/// What a row shows, in words.
-pub(super) fn described(name: &str, says: &str) -> String {
-    if name.is_empty() {
-        says.to_string()
-    } else {
-        format!("{name}: {says}")
-    }
+/// The middle of a label that takes `room` in a part of a bar: that of the part, or of the larger
+/// side of a `line` that would cross the label. `None` where there is no room.
+fn label_place((from, to): (f64, f64), room: f64, line: Option<f64>) -> Option<f64> {
+    let middle = f64::midpoint(from, to);
+    let (from, to) = match line {
+        Some(line) if (line - middle).abs() < room / 2.0 && from < line && line < to => {
+            if line - from > to - line {
+                (from, line)
+            } else {
+                (line, to)
+            }
+        }
+        _ => (from, to),
+    };
+    (room <= to - from).then(|| f64::midpoint(from, to))
 }

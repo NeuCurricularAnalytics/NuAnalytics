@@ -115,7 +115,13 @@ impl LedgerRow {
                 at(PLOT),
                 at(HEIGHT),
                 escape_html(&says.join(", ")),
-                bar(&self.parts, axis, (0.0, PLOT), HEIGHT / 2.0, BAR)
+                bar(
+                    &self.parts,
+                    axis,
+                    (0.0, PLOT),
+                    (HEIGHT / 2.0, BAR),
+                    None
+                )
             )
         };
         let mut amounts = String::new();
@@ -123,7 +129,7 @@ impl LedgerRow {
             let _ = write!(amounts, "<td class=\"amount\">{}</td>", escape_html(amount));
         }
         format!(
-            "<tr><td>{}{remark}</td>{amounts}<td>{drawing}</td></tr>\n",
+            "<tr><th scope=\"row\">{}{remark}</th>{amounts}<td>{drawing}</td></tr>\n",
             named(&self.name)
         )
     }

@@ -3,18 +3,24 @@
 use std::cmp::Reverse;
 
 use super::nominal::ways;
-use super::MOST_ROWS;
+use super::{Facts, MOST_ROWS};
 use crate::core::degree::document_metrics::{
     ways_in_words, Because, ChoiceMethod, DocumentMetrics, LimitedOption, UsableOptions, Works,
 };
-use crate::core::models::DegreeProgram;
+use crate::core::models::degree::RequirementType;
+
+use crate::core::prerequisite_parser::{parse_to_ast, PrereqExpr};
 use crate::core::report::charts::{
-    percent, stat_card, Body, Chart, Color, Fill, Ledger, LedgerGroup, LedgerRow, LegendEntry,
-    RequirementLabels, Segment, Table,
+    percent, stat_card, written, Body, Chart, Color, Fill, Ledger, LedgerGroup, LedgerRow,
+    LegendEntry, RequirementLabels, Segment, Table,
 };
 
 /// The most needs of required courses to name one by one.
 const MOST_NEEDS: usize = 5;
+
+/// The remark on a requirement whose options are more than courses.
+const WHOLE_PATHS: &str =
+    "Its options are whole paths. Courses to choose inside one are not judged here";
 
 /// How an option works, with its look.
 const KINDS: [(&str, Fill); 3] = [
@@ -63,14 +69,24 @@ pub fn card(metrics: &DocumentMetrics) -> String {
 
 /// The options of each requirement by whether they work, with why the others do not. `None`
 /// for a major that leaves nothing to choose and has all it needs.
-pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Option<Chart> {
+pub(super) fn chart(facts: &Facts<'_>) -> Option<Chart> {
+    let Facts {
+        metrics, labels, ..
+    } = facts;
     let by_requirement = metrics.by_requirement.as_ref();
     let options = by_requirement.map_or(&[][..], |by| &by.usable_options);
-    let labels = RequirementLabels::of(&program.requirements);
-    let notes = notes(metrics, &labels);
+    let notes = notes(metrics, labels);
     if options.is_empty() {
+        if metrics.nominal_choice_bits.is_some_and(|bits| bits > 0.0) {
+            let why = "Not available: it is too much to work out.".to_string();
+            return Some(Chart::new(title(metrics), Body::Sentence(why)));
+        }
         let courses = metrics.courses_to_add.filter(|courses| *courses > 0)?;
-        let title = format!("Every student needs {}", extra(courses));
+        let title = if courses == 1 {
+            "The degree leaves out 1 course that others in it need".to_string()
+        } else {
+            format!("The degree leaves out {courses} courses that others in it need")
+        };
         return Some(Chart::new(title, Body::Sentence(notes.join(" "))));
     }
     // The longest bar first.
@@ -81,11 +97,12 @@ pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Option<Chart
     });
     let mut counts = [0; 3];
     let rows = options.iter().map(|of| {
+        let is_paths = has_choice_inside(facts, &of.id);
         let own = [of.every, of.some, of.no];
         for (sum, count) in counts.iter_mut().zip(own) {
             *sum += count;
         }
-        row(of, own, &labels)
+        row(of, own, labels, is_paths)
     });
     let rows = rows.collect();
     let ledger = Ledger {
@@ -100,15 +117,22 @@ pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Option<Chart
     };
     let mut chart = Chart::new(title(metrics), ledger.draw());
     chart.notes = notes;
-    let meaning = "An option works when what it needs is in the degree too: always, sometimes \
-                   (it depends on the other choices) or never. An extra course is one that no \
-                   requirement offers, or that the student has no room for.";
+    let needs_more = metrics.courses_to_add > Some(0);
+    let meaning = if needs_more {
+        "An option works when what it needs is in the degree too, or is one of the extra courses \
+         that every way needs: always, sometimes (it depends on what else is chosen, and which \
+         extra course is taken) or never."
+    } else {
+        "An option works when what it needs is in the degree too: always, sometimes (it depends on \
+         what else is chosen) or never. An extra course is one that no requirement offers, or that \
+         the student has no room for."
+    };
     chart.notes.insert(0, meaning.to_string());
     let legend = KINDS.iter().zip(counts);
     chart.legend = legend
         .map(|((name, fill), count)| LegendEntry::new(*fill, format!("{name}: {count}")))
         .collect();
-    chart.numbers = lost(&options, &labels);
+    chart.numbers = lost(&options, labels);
     Some(chart)
 }
 
@@ -155,7 +179,7 @@ fn capitalized(sentence: &str) -> String {
     })
 }
 
-/// What the counts mean, how sure they are, and what every student lacks.
+/// How sure the counts are, and what every way lacks.
 fn notes(metrics: &DocumentMetrics, labels: &RequirementLabels) -> Vec<String> {
     let mut notes = Vec::new();
     if let Some((bits, margin)) = metrics
@@ -169,30 +193,14 @@ fn notes(metrics: &DocumentMetrics, labels: &RequirementLabels) -> Vec<String> {
             ways_in_words(bits + margin)
         ));
     }
-    let lacking = metrics.needs_set_aside.iter();
-    let mut lacking: Vec<String> = lacking
-        .take(MOST_NEEDS)
-        .map(|aside| format!("{}.", in_words(&aside.in_words())))
-        .collect();
-    let more = metrics.needs_set_aside.len().saturating_sub(MOST_NEEDS);
-    if more > 0 {
-        lacking.push(format!("There are {more} more of these."));
-    }
-    if !lacking.is_empty() {
-        notes.push(format!(
-            "Every student is short of a course: {}",
-            lacking.join(" ")
-        ));
-    }
-    if !metrics.incomplete_requirements.is_empty() {
-        let names = metrics.incomplete_requirements.iter();
-        let names: Vec<&str> = names.map(|id| labels.label(id)).collect();
-        notes.push(format!(
-            "Cannot be filled without an extra course: {}.",
-            names.join("; ")
-        ));
-    } else if metrics.courses_to_add > Some(0) && metrics.needs_set_aside.is_empty() {
-        notes.push("Some requirements need courses that cannot be taken together.".to_string());
+    if metrics.courses_to_add > Some(0) {
+        notes.push(
+            "A student may have an extra course already, from a placement test or, for a minor or \
+             certificate, from their major. It can also be one that was left out when the degree \
+             was entered."
+                .to_string(),
+        );
+        notes.push(lacking(metrics, labels));
     }
     if metrics.effective_choice_cut {
         notes.push("Some of what follows is left out, as it would be too long.".to_string());
@@ -200,7 +208,87 @@ fn notes(metrics: &DocumentMetrics, labels: &RequirementLabels) -> Vec<String> {
     notes
 }
 
-fn row(of: &UsableOptions, own: [usize; 3], labels: &RequirementLabels) -> LedgerRow {
+/// What the extra courses of every way are for.
+fn lacking(metrics: &DocumentMetrics, labels: &RequirementLabels) -> String {
+    // Each course that no requirement offers, with those that need it.
+    let mut needed: Vec<(&str, Vec<&str>)> = Vec::new();
+    let mut others = Vec::new();
+    for aside in &metrics.needs_set_aside {
+        if !aside.outside_degree {
+            let sentence = aside.in_words();
+            others.push(format!(
+                "{}.",
+                sentence.replace(" | ", " or ").replace(" & ", " and ")
+            ));
+            continue;
+        }
+        for need in &aside.needs {
+            match needed.iter_mut().find(|(own, _)| own == need) {
+                Some((_, by)) => by.push(&aside.of),
+                None => needed.push((need, vec![&aside.of])),
+            }
+        }
+    }
+    let mut said: Vec<String> = needed
+        .iter()
+        .map(|(need, by)| format!("{}, for {}.", in_words(need), and(by)))
+        .chain(others)
+        .collect();
+    let more = said.len().saturating_sub(MOST_NEEDS);
+    said.truncate(MOST_NEEDS);
+    if more > 0 {
+        let verb = if more == 1 { "is" } else { "are" };
+        said.push(format!("There {verb} {more} more of these."));
+    }
+    let mut parts = Vec::new();
+    if !said.is_empty() {
+        parts.push(format!(
+            "Needed by what every student takes: {}",
+            said.join(" ")
+        ));
+    }
+    if !metrics.incomplete_requirements.is_empty() {
+        let names = metrics.incomplete_requirements.iter();
+        let names: Vec<&str> = names.map(|id| labels.label(id)).collect();
+        parts.push(format!(
+            "No option does without an extra course in: {}.",
+            names.join("; ")
+        ));
+    }
+    if parts.is_empty() {
+        parts.push("Some requirements need courses that cannot be taken together.".to_string());
+    }
+    parts.join(" ")
+}
+
+/// `A`, `A and B`, `A, B and C`.
+fn and(names: &[&str]) -> String {
+    match names {
+        [others @ .., last] if !others.is_empty() => format!("{} and {last}", others.join(", ")),
+        names => names.concat(),
+    }
+}
+
+/// Whether the options of a requirement are paths with something to choose inside, as there are
+/// more ways to fill it than options.
+fn has_choice_inside(facts: &Facts<'_>, id: &str) -> bool {
+    let paths = facts.program.requirements.get(id);
+    let paths = paths.filter(|req| req.req_type == RequirementType::OneOf);
+    let choices = facts.metrics.by_requirement.as_ref();
+    let choices = choices.map_or(&[][..], |by| &by.nominal_choice_by_requirement);
+    let bits = choices.iter().find(|of| of.id == id).map(|of| of.bits);
+    paths.zip(bits).is_some_and(|(req, bits)| {
+        let paths = u32::try_from(req.options.iter().flatten().count()).unwrap_or(u32::MAX);
+        bits.exp2() > f64::from(paths) + 0.5
+    })
+}
+
+fn row(
+    of: &UsableOptions,
+    own: [usize; 3],
+    labels: &RequirementLabels,
+    is_paths: bool,
+) -> LedgerRow {
     let parts = KINDS.iter().zip(own).map(|((name, fill), count)| {
         let unit = if count == 1 { "option" } else { "options" };
         #[allow(clippy::cast_precision_loss)] // No list has so many.
@@ -213,7 +301,7 @@ fn row(of: &UsableOptions, own: [usize; 3], labels: &RequirementLabels) -> Ledge
     });
     LedgerRow {
         name: labels.label(&of.id).to_string(),
-        remark: String::new(),
+        remark: if is_paths { WHOLE_PATHS } else { "" }.to_string(),
         amounts: own.map(|count| count.to_string()).to_vec(),
         parts: parts.collect(),
     }
@@ -233,10 +321,9 @@ fn lost(options: &[&UsableOptions], labels: &RequirementLabels) -> Table {
                 Works::Some => "sometimes",
                 Works::No => "never",
             };
-            let option_name = in_words(&option.option);
             vec![
                 name.to_string(),
-                option_name,
+                written(&option.option),
                 works.to_string(),
                 why(option),
             ]
@@ -268,25 +355,44 @@ pub(super) fn why(option: &LimitedOption) -> String {
     }
 }
 
-/// What an option needs of which the `outside` courses are not in the degree: those would do, one
-/// or more of them.
+/// What an option needs, and which `outside` courses would do that no requirement offers: one or
+/// more of them.
 fn outside_degree(needs: Option<String>, outside: &[String]) -> String {
     let all = outside.join(", ");
-    let Some(needs) = needs.filter(|needs| *needs != all) else {
+    let Some(needs) = needs else {
         return format!("{all}, outside the degree");
     };
-    let mut named = needs.split(|c: char| !c.is_alphanumeric());
-    match outside {
-        [] => format!("{needs}, outside the degree"),
-        [one] if named.any(|word| word == one) => {
-            format!("{needs}. {one} is outside the degree")
-        }
-        [one] => format!("{needs}, which takes {one}, outside the degree"),
-        _ => format!("{needs}, which takes one or more of {all}, outside the degree"),
+    let words = || {
+        let words = needs.split(|c: char| !c.is_alphanumeric());
+        words.filter(|word| !matches!(*word, "" | "and" | "or"))
+    };
+    let is_outside = |word: &str| outside.iter().any(|course| course == word);
+    if outside.is_empty() || words().all(is_outside) {
+        format!("{needs}, outside the degree")
+    } else if words().any(is_outside) {
+        format!("{needs}. Outside the degree: {all}")
+    } else if let [one] = outside {
+        format!("{needs}, which in turn needs {one}, outside the degree")
+    } else {
+        format!("{needs}, which in turn needs one or more of {all}, outside the degree")
     }
 }
 
-/// An expression as a reader would write it: `A | (B & C)` is `A or (B and C)`.
+/// An expression as a reader would write it: `(A & B) | C` is `(A and B) or C`.
 fn in_words(expression: &str) -> String {
-    expression.replace(" | ", " or ").replace(" & ", " and ")
+    fn joined(parts: &[PrereqExpr], word: &str) -> String {
+        let parts = parts.iter().map(|part| match part {
+            PrereqExpr::Course(course) => course.clone(),
+            group => format!("({})", said(group)),
+        });
+        parts.collect::<Vec<_>>().join(word)
+    }
+    fn said(expression: &PrereqExpr) -> String {
+        match expression {
+            PrereqExpr::Course(course) => course.clone(),
+            PrereqExpr::All(parts) => joined(parts, " and "),
+            PrereqExpr::Any(parts) => joined(parts, " or "),
+        }
+    }
+    parse_to_ast(expression).map_or_else(|| expression.to_string(), |read| said(&read))
 }

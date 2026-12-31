@@ -78,7 +78,7 @@ the `args` of `.mcp.json`, where it is visible. No other tool changes the databa
 Some tools can write a file. They refuse to replace one unless passed `overwrite=true`, and
 the file's extension must be the tool's own: `.html` for a report or a graph, for example.
 For `render_degree_report`, `overwrite=true` also covers the plan CSVs and the summary it
-writes beside the report.
+writes beside the report. [What the report has](degree.md#the-html-report) is the same as from the command line.
 
 ## How the tools work
 

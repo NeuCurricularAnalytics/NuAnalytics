@@ -1,12 +1,16 @@
 //! The free electives, and what the rest of the degree leaves them of its total.
 
-use super::NO_CREDITS;
-use crate::core::degree::document_metrics::{DocumentMetrics, RequirementCredits};
-use crate::core::models::DegreeProgram;
+use std::fmt::Write as _;
+
+use super::{above_rounding, credits, missing, verb, Facts, NO_CREDITS};
+
 use crate::core::report::charts::{
     amount, percent, Axis, Body, Chart, Color, Fill, LegendEntry, Reference, Segment,
     SegmentedBars, SegmentedRow, Table,
 };
+
+/// Up to this many credits can come from how a choice is counted.
+const SMALL: f64 = 2.0;
 
 /// The degree as the sum of its free electives and everything else.
 struct Sum {
@@ -18,26 +22,30 @@ struct Sum {
     stated: Option<f64>,
     /// The credits to graduate.
     total: Option<f64>,
+    /// Credits the degree states and no requirement has.
+    missing: f64,
+    /// The names of the requirements that are free electives.
+    blocks: Vec<String>,
 }
 
 impl Sum {
-    fn of(program: &DegreeProgram, metrics: &DocumentMetrics) -> Self {
+    fn of(facts: &Facts<'_>) -> Self {
+        let metrics = facts.metrics;
         let free = metrics.free_elective_credits.unwrap_or_default();
-        let credits = RequirementCredits::of(program, metrics.elective_min_options);
-        let blocks = credits.iter().filter(|of| of.is_free_elective);
-        let stated = blocks.map(|of| of.reduced_from.unwrap_or_else(|| of.total()));
+
+        let blocks = facts.credits.iter().filter(|of| of.is_free_elective);
+        let stated = blocks
+            .clone()
+            .map(|of| of.reduced_from.unwrap_or_else(|| of.total()));
+        let names = blocks.map(|of| facts.labels.label(&of.requirement).to_string());
         Self {
             others: metrics.laid_out_credits - free,
             free,
             stated: stated.fold(None, |sum, credits| Some(sum.unwrap_or(0.0) + credits)),
             total: metrics.stated_credits.map(f64::from),
+            missing: missing(metrics),
+            blocks: names.collect(),
         }
-    }
-
-    /// Credits the degree states and no requirement has.
-    fn missing(&self) -> f64 {
-        let total = self.total.unwrap_or_default();
-        above_rounding(total - self.others - self.free)
     }
 
     /// Credits of the other requirements beyond the total.
@@ -53,39 +61,31 @@ impl Sum {
     }
 }
 
-/// `credits`, or 0 when it is no more than what rounding leaves.
-fn above_rounding(credits: f64) -> f64 {
-    if credits > 0.011 {
-        credits
-    } else {
-        0.0
-    }
-}
-
-/// `1 credit`, `22 credits`.
-fn credits(number: f64) -> String {
-    let number = amount(number);
-    let unit = if number == "1" { "credit" } else { "credits" };
-    format!("{number} {unit}")
-}
-
 /// One bar up to the credits to graduate, and a second one with what the document states where
 /// that is more.
-pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Chart {
-    let sum = Sum::of(program, metrics);
+pub(super) fn chart(facts: &Facts<'_>) -> Chart {
+    let metrics = facts.metrics;
+    let sum = Sum::of(facts);
     if metrics.degree_credits() <= 0.0 {
         let title = "Free electives and the credits to graduate";
         return Chart::new(title, Body::Sentence(NO_CREDITS.to_string()));
     }
+    if sum.blocks.is_empty() && sum.missing <= 0.0 && sum.beyond() <= 0.0 {
+        let all = format!(
+            "The requirements come to {}, none of them for any course a student likes.",
+            credits(sum.others)
+        );
+        return Chart::new(title(&sum, None), Body::Sentence(all));
+    }
     let reduced = sum.reduced_from();
-    let mut rows = vec![row(&sum, sum.free, sum.missing())];
+    let mut rows = vec![row(&sum, sum.free, sum.missing)];
     if let Some(stated) = reduced {
         rows[0].name = "Sized to the total".to_string();
         let mut other = row(&sum, stated, 0.0);
-        other.name = "As the document states".to_string();
+        other.name = "As stated".to_string();
         rows.push(other);
     }
-    let longest = sum.others + sum.stated.unwrap_or_default().max(sum.free) + sum.missing();
+    let longest = sum.others + sum.stated.unwrap_or_default().max(sum.free) + sum.missing;
     let bars = SegmentedBars {
         rows,
         axis: Axis::from_zero(longest, amount),
@@ -95,8 +95,8 @@ pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Chart {
         }),
     };
     let mut chart = Chart::new(title(&sum, metrics.free_elective_share), bars.draw());
-    chart.notes = notes(&sum, metrics);
-    let parts = parts(&sum, sum.free, sum.missing());
+    chart.notes = notes(&sum, facts);
+    let parts = parts(&sum, sum.free, sum.missing);
     let shown = parts
         .iter()
         .filter(|(name, credits, _)| *credits > 0.0 || *name == FREE && sum.stated.is_some());
@@ -110,7 +110,7 @@ pub fn chart(program: &DegreeProgram, metrics: &DocumentMetrics) -> Chart {
         .map(|(name, credits, _)| line(name, *credits))
         .collect();
     let more = [
-        ("Free electives as the document states", reduced),
+        ("Free electives as stated", reduced),
         ("To graduate", sum.total),
     ];
     let more = more
@@ -125,7 +125,11 @@ const FREE: &str = "Free electives";
 /// What a bar has, with `free` credits of free electives.
 const fn parts(sum: &Sum, free: f64, missing: f64) -> [(&'static str, f64, Fill); 3] {
     [
-        ("Other requirements", sum.others, Fill::Solid(Color::Fixed)),
+        (
+            "Everything else, choices included",
+            sum.others,
+            Fill::Solid(Color::AllElse),
+        ),
         (FREE, free, Fill::Solid(Color::Open)),
         ("Not modeled", missing, Fill::Outline),
     ]
@@ -148,50 +152,83 @@ fn row(sum: &Sum, free: f64, missing: f64) -> SegmentedRow {
 
 /// How much is free, or why nothing is.
 fn title(sum: &Sum, share: Option<f64>) -> String {
-    match (sum.stated, sum.total) {
-        (Some(_), _) if sum.free > 0.0 => format!(
+    if sum.free > 0.0 {
+        return format!(
             "Free electives take {}, {} of the degree",
             credits(sum.free),
             percent(share.unwrap_or_default())
-        ),
-        (Some(_), Some(total)) => format!(
-            "No room for free electives: the other requirements already come to {} of {}",
-            amount(sum.others),
-            amount(total)
-        ),
-        _ if sum.missing() > 0.0 => format!(
-            "The document has no free electives, and {} are in no requirement",
-            credits(sum.missing())
-        ),
-        _ => "The document has no free electives".to_string(),
+        );
     }
+    let is_there = !sum.blocks.is_empty();
+    // Without missing credits the others reach the total.
+    if let Some(total) = sum.total.filter(|_| is_there && sum.missing <= 0.0) {
+        // A credit or two can come from how a choice is counted.
+        let room = if sum.beyond() > SMALL {
+            "No"
+        } else {
+            "Little or no"
+        };
+        return format!(
+            "{room} room for free electives: the other requirements already come to {} of {}",
+            amount(sum.others),
+            credits(total)
+        );
+    }
+    let mut title = if is_there {
+        "Free electives are entered with 0 credits".to_string()
+    } else {
+        "No requirement is for free electives alone".to_string()
+    };
+    if sum.missing > 0.0 {
+        let _ = write!(
+            title,
+            ", and {} {} in no requirement",
+            credits(sum.missing),
+            verb(sum.missing, "is", "are")
+        );
+    }
+    title
 }
 
 /// What there is to know about the sizes.
-fn notes(sum: &Sum, metrics: &DocumentMetrics) -> Vec<String> {
+fn notes(sum: &Sum, facts: &Facts<'_>) -> Vec<String> {
     let mut notes = vec![
-        "Free electives can be any course, outside general education and the major.".to_string(),
+        "Free electives can be any course, and are neither general education nor the major."
+            .to_string(),
     ];
+    if sum.blocks.len() > 1 {
+        notes.push(format!("They are: {}.", sum.blocks.join("; ")));
+    }
     if let (Some(stated), Some(total)) = (sum.reduced_from(), sum.total) {
+        let needed = match amount(sum.free).as_str() {
+            "0" => "none of them is".to_string(),
+            "1" => "1 of them is".to_string(),
+            more => format!("{more} of them are"),
+        };
         notes.push(format!(
-            "The document states {}, and {} are needed to reach {}.",
-            amount(stated),
-            amount(sum.free),
+            "The degree states {} of free electives, and {needed} needed to reach {}.",
+            credits(stated),
             amount(total)
         ));
     }
-    if !metrics.undecided_elective_blocks.is_empty() {
-        notes.push(
-            "The document does not say whether its free electives only fill the total \
-             (fills_to_total), so they count as stated."
-                .to_string(),
-        );
+    let undecided = facts.metrics.undecided_elective_blocks.iter();
+    let undecided: Vec<&str> = undecided.map(|id| facts.labels.label(id)).collect();
+    if !undecided.is_empty() {
+        let which = if undecided.len() < sum.blocks.len() {
+            format!("{} counts", undecided.join("; "))
+        } else {
+            "They count".to_string()
+        };
+        notes.push(format!(
+            "{which} as stated, since the entry does not say whether that only fills the degree up \
+             to its total."
+        ));
     }
     if sum.beyond() > 0.0 {
         notes.push(format!(
             "The other requirements pass the total by {}. One or two can come from how a choice is \
-             counted. More can be a mistake in the document, which nuanalytics degree audit checks \
-             for.",
+             counted. More can be a mistake in how the degree was entered: the command nuanalytics \
+             degree audit checks for that.",
             credits(sum.beyond())
         ));
     }

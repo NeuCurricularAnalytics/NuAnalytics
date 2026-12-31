@@ -173,7 +173,7 @@
 
         .stat-card .detail {
             font-size: 0.8rem;
-            color: #888;
+            color: #666;
         }
 
         /* Box plots */
@@ -263,6 +263,15 @@
             overflow-x: auto;
         }
 
+        /* As for a drawing, but one with many rows may go on to the next page. */
+        .chart-long {
+            break-inside: auto;
+        }
+
+        .chart-numbers tr {
+            break-inside: avoid;
+        }
+
         .chart svg {
             display: block;
             width: 100%;
@@ -299,8 +308,18 @@
             border-bottom: 1px solid var(--border-color);
         }
 
+                /* A name without a space in it does not push the rest out of the window. */
+        .chart-ledger th[scope="row"],
+        .chart-numbers td {
+            overflow-wrap: anywhere;
+        }
+
         .chart-ledger .group th {
             padding-top: 0.75rem;
+        }
+
+        .chart-ledger th[scope="row"] {
+            font-weight: normal;
         }
 
         .chart-ledger td:last-child {

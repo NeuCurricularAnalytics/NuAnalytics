@@ -315,7 +315,7 @@ mod tests {
                 stored_rest == fresh_rest,
                 "{name}: the report but for one chart"
             );
-            assert!(fresh_chart.contains("of complexity in the shortest plan"));
+            assert!(fresh_chart.contains("of complexity in the plan with the fewest terms"));
             let version = concat!("Version ", env!("CARGO_PKG_VERSION"), " made this one.");
             assert!(stored_chart.contains(version), "{stored_chart}");
             assert_eq!(

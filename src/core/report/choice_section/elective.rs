@@ -3,12 +3,15 @@
 use std::fmt::Write as _;
 use std::iter::once;
 
-use super::{NO_CREDITS, NO_MAJOR};
+use super::{credits, missing, verb, NO_CREDITS, NO_MAJOR, OPEN};
 use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::report::charts::{
     amount, percent, stat_card, Axis, Body, Chart, Color, Fill, LegendEntry, Segment,
     SegmentedBars, SegmentedRow, Table,
 };
+
+/// The part of a degree that has to be missing for its share to be called a least one.
+const MUCH: f64 = 0.05;
 
 /// Credits by whether a student chooses them.
 struct Chosen {
@@ -31,7 +34,11 @@ impl Chosen {
         [
             ("Pool", self.pool, Fill::Solid(Color::Pool)),
             ("Open", self.open, Fill::Solid(Color::Open)),
-            ("Not elective", rest.max(0.0), Fill::Solid(Color::Fixed)),
+            (
+                "Required or a small choice",
+                rest.max(0.0),
+                Fill::Solid(Color::Fixed),
+            ),
             ("Not modeled", self.missing, Fill::Outline),
         ]
     }
@@ -39,20 +46,18 @@ impl Chosen {
     /// `73 of 120 credits`.
     fn says(&self) -> String {
         let elective = amount(self.pool + self.open);
-        format!("{elective} of {} credits", amount(self.all))
+        format!("{elective} of {}", credits(self.all))
     }
 }
 
 /// The credits of the whole degree, or `None` when it has none.
 fn of_degree(metrics: &DocumentMetrics) -> Option<Chosen> {
     let all = metrics.degree_credits();
-    let missing = all - metrics.laid_out_credits;
     (all > 0.0).then_some(Chosen {
         name: "Whole degree",
         pool: metrics.pool_credits,
         open: metrics.open_credits,
-        // Less is what rounding leaves.
-        missing: if missing < all * 0.0005 { 0.0 } else { missing },
+        missing: missing(metrics),
         all,
     })
 }
@@ -89,7 +94,10 @@ pub fn chart(metrics: &DocumentMetrics) -> Chart {
         let title = "How much of the degree is elective";
         return Chart::new(title, Body::Sentence(NO_CREDITS.to_string()));
     };
-    let mut title = format!("{} of the degree is elective", percent(share));
+    // What is not entered could be elective as well.
+    let is_least = degree.missing / degree.all >= MUCH && share >= 0.0005;
+    let least = if is_least { "At least " } else { "" };
+    let mut title = format!("{least}{} of the degree is elective", percent(share));
     if let Some(share) = metrics.major_elective_share {
         let _ = write!(title, ", and {} of the major", percent(share));
     }
@@ -101,10 +109,17 @@ pub fn chart(metrics: &DocumentMetrics) -> Chart {
     };
     let mut chart = Chart::new(title, bars.draw());
     chart.notes = vec![format!(
-        "A pool has {} or more options, and open credits can be any course.{}",
+        "A pool has {} or more options. {OPEN}{}",
         metrics.elective_min_options,
         covers(metrics)
     )];
+    if rows[0].missing > 0.0 {
+        chart.notes.push(format!(
+            "Not modeled: {} of the degree {} in no requirement, and could be elective too.",
+            credits(rows[0].missing),
+            verb(rows[0].missing, "is", "are")
+        ));
+    }
     if rows.len() < 2 {
         chart
             .notes
@@ -122,13 +137,13 @@ pub fn chart(metrics: &DocumentMetrics) -> Chart {
         .flat_map(|row| {
             let parts = row.parts().into_iter().enumerate();
             let parts = parts.filter(|(place, _)| is_shown(*place));
-            parts.map(|(_, (name, credits, _))| {
+            parts.map(|(_, (name, number, _))| {
                 let of = row.name.to_string();
                 vec![
                     of,
                     name.to_string(),
-                    amount(credits),
-                    percent(credits / row.all),
+                    amount(number),
+                    percent(number / row.all),
                 ]
             })
         })
@@ -142,23 +157,23 @@ fn covers(metrics: &DocumentMetrics) -> String {
     match metrics.stated_credits.map(f64::from) {
         Some(stated) if stated >= metrics.degree_credits() => String::new(),
         Some(stated) => format!(
-            " The bar covers the {all} credits the requirements lay out, more than the {} the \
+            " The bar covers the {all} credits of all the requirements, more than the {} the \
              degree states.",
             amount(stated)
         ),
-        None => format!(" The bar covers the {all} credits the requirements lay out."),
+        None => format!(" The bar covers the {all} credits of all the requirements."),
     }
 }
 
 /// The bar of `chosen`, each part a share of its own total.
 fn row(chosen: &Chosen) -> SegmentedRow {
-    let parts = chosen.parts().into_iter().map(|(name, credits, fill)| {
-        let share = credits / chosen.all;
+    let parts = chosen.parts().into_iter().map(|(name, number, fill)| {
+        let share = number / chosen.all;
         Segment {
             value: share,
             fill,
-            label: amount(credits),
-            says: format!("{name}: {} credits, {}", amount(credits), percent(share)),
+            label: amount(number),
+            says: format!("{name}: {}, {}", credits(number), percent(share)),
         }
     });
     SegmentedRow {
