@@ -140,6 +140,6 @@ mod tests {
             HashMap::new(),
         );
         assert!(stats.course_stats("NOPE").is_none());
-        assert!(stats.course_ids().is_empty());
+        crate::test_util::assert_empty(&stats.course_ids());
     }
 }

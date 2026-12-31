@@ -6,7 +6,7 @@
 -- For a database created before 0.7.0. A fresh install never needs it: it has no old
 -- keys, and `programs-schema.sql` adds the constraint itself.
 --
--- Run with psql, as one transaction, with every importer stopped (nightly paused, MCP
+-- Run with psql, as one transaction, with every importer stopped (scheduled imports paused, MCP
 -- servers restarted onto 0.7.0 afterwards). Rehearse it first: restore a fresh dump into
 -- a scratch database and run it there, then re-run it (it must re-key 0) and re-apply
 -- programs-schema.sql (it must do nothing) before touching the live database. A 0.6.x importer running after this would
@@ -15,7 +15,7 @@
 --   psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f program-key-drop-cip.sql
 --
 -- It writes program-key-rekey.csv (old_key,new_key) to the current directory: the
--- nightly-sync queue is rewritten from it.
+-- queue of pending imports, if you keep one, is rewritten from it.
 --
 -- `program_key` links six tables by convention, with no foreign key, so all six move
 -- together. A key is re-keyed only when it starts with exactly the prefix the row's own

@@ -8,10 +8,14 @@ codebase — run `/init` if you want that.
 
 ## Build and test
 
+Rust is pinned to 1.100 in `rust-toolchain.toml`, for local builds, the commit hooks and CI
+alike. Raise it there and in `Cargo.toml`'s `rust-version` together. An emptiness assertion
+in a unit test uses `crate::test_util::assert_empty`, which `clippy::assert_is_empty` wants.
+
 Default features: `log-info`, `log-debug`, `verbose`, `file-logging`, `database`, `mcp`.
 
-    cargo test --all-features                       # 1639 tests, clean
-    cargo test --no-default-features --features database   # 1396 — the CLI's feature set
+    cargo test --all-features                       # 1767 tests, clean
+    cargo test --no-default-features --features database   # 1508 — the CLI's feature set
     cargo build --features database
 
 **Three feature sets are tested in CI, and the middle one is load-bearing.** The query
@@ -22,14 +26,14 @@ imports `crate::mcp` again, only `--no-default-features --features database` cat
 failure.** `tests/rs/degree_fixtures.rs` `include_str!`s 13 real degree builds from
 `tests/assets/degrees/`; renaming or deleting one takes out the whole `integration`
 target rather than failing a test. That directory's `Readme.md` records where each came
-from (the `WebScrappedCombinedDataMetrics` corpus) and how to refresh one.
+from (a private corpus of converted degrees) and how to refresh one.
 
 **Only `earliest_term` is baselined in the target-course cases, deliberately.** The other
 population figures move when the enumeration seed does. Read the module doc in
 `tests/rs/target_course_population.rs` before adding an assertion on them.
 
 **Builds are memory-hungry on a loaded machine.** A release build alongside several
-`rust-analyzer` instances has OOM-killed this box. Prefer running long builds in their own
+`rust-analyzer` instances can exhaust 32 GB. Prefer running long builds in their own
 cgroup:
 
     systemd-run --user --scope -p MemoryMax=8G -p MemoryHigh=6G -- cargo build --features database
@@ -73,8 +77,8 @@ which is the intended behaviour: the tool reports
 
 Local `nuanalytics.toml` > home `config.toml` > compiled defaults — but `config set`
 writes to **home**. A user with a project-local file can run `config set`, see it succeed,
-and still hit the old backend. `config.toml` is written at default umask (0644), unlike
-the auth file (0600, `auth.rs:88-93`).
+and still hit the old backend. `config.toml` is written at the default umask unless it holds
+the management key; the auth file is always 0600. Both go through `write_private`.
 
 **The tiers are merged as `toml::Table`s, before anything is deserialised**
 (`Config::merge_tables`). This is load-bearing, not a style choice: once serde has run, a
@@ -100,23 +104,27 @@ it.
 
 ## Current work
 
-**The self-hosting migration is finished** and `docs/db-migration-todo.md` is retired
-(2026-09-24). The durable findings live where they are used: the setup walkthrough and the
-two traps a self-hoster hits — seed tables are read-only through the API, and you need the
-`supabase/postgres` image, not a stock one — are in `docs/database/setup.md`.
+`docs/database-audit-todo.md` is the database work list, and records the settled decisions
+that are easy to re-litigate — notably that **writes stay open to any authenticated
+member**. `docs/clean-up-analysis-todo.md` is the same for the analysis code.
 
-`docs/database-audit-todo.md` is the live backend work list, trimmed to what is left:
-two loose ends of the corpus-repo tidy, and why `db remetric` is deliberately not built. Section 4 records the 2026-10-01 measurement and re-import of the corpus.
-It also records the settled decisions that are easy to re-litigate — notably that **writes
-stay open to any authenticated member**: ownership policies were implemented and reverted
-because they stop `db import --replace` overwriting another member's row. `created_by`
-remains on four tables as attribution only, read by no policy.
+**This repository is public, and so is the crate.** No hostname, path, row count or date of
+a particular deployment, no partner school's status, and nothing from a private repository
+belongs in it, tests and commit messages included; use `example.org` names. `Cargo.toml`'s
+`exclude` keeps the maintainer notes out of the crate, not off GitHub.
 
-**Every deployment is a fresh install** (true as of 2026-09-18 — the author's is the only
-one). So there is no schema migration path to preserve, and
-`docs/database/rls-patch.sql` and `schema-patch-v2.sql` are obsolete: both say in their
-own headers that they are for pre-existing databases and that `schema.sql` already
-contains everything in them.
+**`schema.sql` and `programs-schema.sql` are safe to run again, and grant what they create.**
+Supabase stopped granting new tables to `authenticated` on installations made since
+2026-12-21, so a new table needs its `GRANT` (and its `_id_seq`) as well as its policies, and
+a new function needs `REVOKE … FROM PUBLIC, anon`: older installations grant every function to
+`anon` by name, which a revoke from PUBLIC leaves in place, and the anon key is public. Both
+are tested in `bootstrap.rs`.
+
+**A session is sent only to the backend that issued it** (`AuthState::endpoint`, checked in
+`load_session_for`). The endpoint can come from a project's `nuanalytics.toml`, so from
+whoever wrote the folder. For the same reason that file may name a log or session file only
+inside its own folder (`Config::drop_outside_files`). Anything that reads the auth file in
+order to send it goes through `load_session_for`.
 
 **Standing up a new backend is four commands**, none of which need a checkout or an OAuth
 app: `config set database.endpoint`, `config set database.anon_key`,
@@ -145,7 +153,8 @@ shapes. Do not add a cause of our own to a rejection. The password is prompted v
 `rpassword` and must never become an argument.
 
 **`nuanalytics db doctor` is the first thing to run against an unfamiliar deployment.** It
-walks configuration → reachability → anon-key read → session → authenticated read → schema
+walks configuration → reachability → anon-key read → anon SQL → sign-ups → session →
+authenticated read → schema
 (all 22 tables) → seed data → row limit → query functions, each check gating the next so the report names one
 cause rather than repeating it. Logic is in `src/core/database/doctor.rs`; the CLI only
 formats. A check added to `diagnose` must also be added to the three `*_DEPENDENTS` arrays,
@@ -186,7 +195,7 @@ key in that set. Import overrides (`--cip`, `--catalog`, `--degree-id`, `--insti
 `apply_identity_overrides`, so a pulled degree re-imports under its own key; a unit id
 found by name resolution is deliberately not. The migration for a database from before
 0.7.0 is `docs/database/historical/program-key-drop-cip.sql` (its header has the procedure);
-what is left of the work is section 5 of `docs/database-audit-todo.md`.
+what is left of the work is in `docs/database-audit-todo.md`.
 
 **Confirmed CIPs live in `program_cips` (0.7.0), keyed on the program, not the key** —
 `(institution_ref, degree_id, from_year)`, NULL `from_year` = all years, history resolved
@@ -221,6 +230,15 @@ Things that are easy to get wrong:
   in `server.rs`, tests in `src/core/init_assets.rs`): every tool and argument they name
   must exist, `allowed-tools` may list only read-only tools, a denylist of retired names
   must not appear, and `example.yaml` must validate. `CAPABILITIES` must equal the router.
+
+**Values from a degree are untrusted text.** Any signed-in member can store one. In HTML they go
+through `report::markup` (`escape_html`, `script_json`); in a planner or plan CSV through
+`planner::csv_format`; prerequisites deeper than `MAX_NESTING_DEPTH` are refused on read.
+
+**One matcher reads course patterns** (`src/core/degree/course_pattern.rs`), for the resolver,
+validation and trim. They still differ on a bare number, on purpose: `CS:3000` is the whole
+thousand in analysis and one course in the other two (`ExactNumber`), because changing
+analysis would move stored results.
 
 **`"{[A, B], C}"` is expanded at parse time** (`src/core/degree/group_choice.rs`, called
 beside `resolve_prerequisites` in both parsers) into the `one_of` it means, so nothing
@@ -262,6 +280,31 @@ byte-identical across the change, so keep it that way — a rule change for sing
 OR-groups moves every degree. `parse_to_edges` also reads `|` as the loosest operator now;
 it did not, which is why a prerequisite stored as a tree analysed differently from the
 same prerequisite written with parentheses.
+
+**A plan holds what the degree asks for, and four rules keep it so.** Each was broken until
+0.8.0, and filler hid it by topping the plan up to its total:
+
+- A `gen_ed` requirement is reduced only by courses that carry its attribute, and an `all`
+  never is (`process_gen_ed_requirements`). "No credits stated" is not "nothing needed".
+- A `select` by `credits` takes a set that reaches them and would not without any one course
+  (`credit_choices.rs`). Where every such set has one size, `fixed_count`, the older
+  combinations path runs, which keeps those degrees' samples as they were.
+- A name is filler or a placeholder only when the catalog does not have it: `ELEC` is a
+  subject and `CS70` a course. `is_placeholder_course` judges the name alone.
+- Placeholder names are numbered per prefix across the plan (`next_placeholder`); options of
+  one `one_of` share numbers, since a plan takes one of them.
+
+After changing plan generation, check over the corpus that every course an `all` requirement
+names is in every plan.
+
+**Never multiply a `one_of` out.** Its options stay factored (`ChoiceSpace`,
+`src/core/degree/choice_space.rs`), and choice `i` is decoded when a plan needs it; a list of
+the combinations took 23 GB on one ordinary degree. The index order is the multiplied-out
+list's, which is what keeps stored runs reproducible — do not reorder it. Which plans a
+sampled run visits is `src/core/degree/plan_order.rs`: the uniform sample as always, then
+each `one_of` option topped up to a tenth of an equal share (`EQUAL_SHARE_DIVISOR`; 1 would
+split every `one_of` evenly, and move every sampled degree that has one). The top-up touches
+only a sample that starves an option.
 
 **A course never stands in for its own prerequisite.** An equivalence group `{X, Y}` lets an
 in-plan Y satisfy a prerequisite on X — unless Y is the course whose prerequisite it is.

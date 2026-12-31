@@ -5,27 +5,31 @@
 //! answering. A stub that answered after one read and closed would reset the connection
 //! under a client still sending a large `PATCH`.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 use super::DbClient;
 
 /// A stub backend. `GET`s answer with the body of the first route whose text appears in
-/// the request line (else `[]`); every other method is counted in [`Self::writes`] and
-/// answered with an empty body and `Content-Range: */1`.
+/// the request line (else `[]`); every other method is a write, answered with an empty
+/// body and `Content-Range: */1`.
 pub struct Backend {
     /// The client pointed at it.
     pub client: DbClient,
-    /// Requests other than `GET` so far.
-    pub writes: Arc<AtomicUsize>,
+    /// The request lines of the writes so far.
+    writes: Arc<Mutex<Vec<String>>>,
 }
 
 impl Backend {
     /// How many writes it has answered.
     pub fn write_count(&self) -> usize {
-        self.writes.load(Ordering::SeqCst)
+        self.requests().len()
+    }
+
+    /// The request line of each write, in order.
+    pub fn requests(&self) -> Vec<String> {
+        self.writes.lock().expect("no panic while held").clone()
     }
 }
 
@@ -56,11 +60,11 @@ async fn read_request(stream: &mut tokio::net::TcpStream) -> String {
 }
 
 /// The extra headers and body for one request: a `GET` answered from the first route in
-/// its request line (else `[]`), anything else counted as a write.
+/// its request line (else `[]`), anything else recorded as a write.
 fn respond(
     request: &str,
     routes: &[(&'static str, String)],
-    writes: &AtomicUsize,
+    writes: &Mutex<Vec<String>>,
 ) -> (&'static str, String) {
     let line = request.lines().next().unwrap_or("");
     if line.starts_with("GET ") {
@@ -70,7 +74,10 @@ fn respond(
             .map_or_else(|| "[]".to_string(), |(_, b)| b.clone());
         ("", body)
     } else {
-        writes.fetch_add(1, Ordering::SeqCst);
+        writes
+            .lock()
+            .expect("no panic while held")
+            .push(line.to_string());
         ("Content-Range: */1\r\n", String::new())
     }
 }
@@ -81,7 +88,7 @@ pub async fn routed(routes: Vec<(&'static str, String)>) -> Backend {
         .await
         .expect("bind ephemeral port");
     let url = format!("http://{}", listener.local_addr().expect("local addr"));
-    let writes = Arc::new(AtomicUsize::new(0));
+    let writes = Arc::new(Mutex::new(Vec::new()));
     let counter = writes.clone();
     tokio::spawn(async move {
         loop {

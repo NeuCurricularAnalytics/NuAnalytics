@@ -27,7 +27,7 @@ use super::degrees::resolve_program_key;
 use crate::core::database::{tables, DatabaseError, DbClient, QueryFilters};
 use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{from_unified_value, PlanScore, PlanVariant, ScoredPlan, SelectedPlans};
-use crate::core::json::parse_json_array;
+use crate::core::json::{error_code, parse_json_array};
 use crate::core::report::inputs::build_report_inputs;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::report::term_scheduler::{Term, TermPlan};
@@ -441,10 +441,15 @@ impl ReferenceError {
             Self::Load { program_key, error } => {
                 let mut payload =
                     serde_json::json!({ "error": error.to_string(), "program_key": program_key });
-                // A backend failure names its kind, which the MCP envelope makes the error
-                // code (`unreachable`, `not_authenticated`, …) rather than `tool_error`.
-                if let LoadError::Backend { error: cause, .. } = &error {
-                    payload["kind"] = cause.kind().into();
+                match &error {
+                    LoadError::NoRun(_) => payload["code"] = error_code::SOURCE_NOT_FOUND.into(),
+                    // A backend failure names its kind, which the MCP envelope makes the
+                    // error code (`unreachable`, `not_authenticated`, …) rather than
+                    // `tool_error`.
+                    LoadError::Backend { error: cause, .. } => {
+                        payload["kind"] = cause.kind().into();
+                    }
+                    LoadError::Failed(_) => {}
                 }
                 payload.to_string()
             }
@@ -828,5 +833,19 @@ mod tests {
         )
         .expect("json");
         assert_eq!(payload["kind"], "unreachable", "{payload}");
+    }
+
+    #[test]
+    fn a_missing_run_is_coded_as_a_source_not_found() {
+        let payload: serde_json::Value = serde_json::from_str(
+            &ReferenceError::Load {
+                program_key: "prog:1".to_string(),
+                error: LoadError::NoRun("no `trimmed` analysis run stored for prog:1".to_string()),
+            }
+            .into_payload(),
+        )
+        .expect("json");
+        assert_eq!(payload["code"], error_code::SOURCE_NOT_FOUND, "{payload}");
+        assert_eq!(payload["program_key"], "prog:1");
     }
 }

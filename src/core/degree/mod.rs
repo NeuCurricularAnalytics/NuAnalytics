@@ -24,7 +24,10 @@
 
 pub mod analysis;
 pub mod audit;
+pub mod choice_space;
+mod course_pattern;
 pub mod course_reference;
+mod credit_choices;
 pub mod fill_electives;
 pub mod gen_ed_tracker;
 pub mod group_choice;
@@ -34,6 +37,7 @@ pub mod normalize;
 pub mod placeholder;
 pub mod plan_dag;
 pub mod plan_generator;
+mod plan_order;
 pub mod plan_selector;
 pub mod plan_validation;
 pub mod plan_variant;
@@ -88,6 +92,7 @@ pub use validation::{
 pub use plan_dag::build_plan_dag;
 
 // Re-export plan generation types
+pub use choice_space::{Choice, ChoiceOption, ChoiceSpace, Selection};
 pub use plan_generator::{
     default_seed_for_document, default_seed_for_program, is_placeholder_course,
     PlanGenerationStats, PlanGenerator, PlanGeneratorConfig, SamplingStrategy,

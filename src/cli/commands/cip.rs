@@ -276,7 +276,7 @@ async fn import_file(
 
 async fn list(client: &DbClient, school: Option<&str>, unbuilt_only: bool) -> String {
     let refs = match school.map(parse_school).transpose() {
-        Ok(s) => s.map(|(r, _)| vec![r]).unwrap_or_default(),
+        Ok(s) => s.map_or_default(|(r, _)| vec![r]),
         Err(e) => return nu_analytics::json::bad_arguments(e),
     };
     match cips::list(client, &refs, unbuilt_only).await {

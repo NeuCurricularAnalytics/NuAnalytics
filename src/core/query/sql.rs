@@ -197,7 +197,7 @@ const fn is_tag_byte(b: u8) -> bool {
 }
 
 /// End of the `/* */` comment starting at `start`. Postgres nests block comments.
-fn block_comment_end(bytes: &[u8], start: usize) -> usize {
+const fn block_comment_end(bytes: &[u8], start: usize) -> usize {
     let mut depth = 0usize;
     let mut i = start;
     while i + 1 < bytes.len() {

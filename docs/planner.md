@@ -3,7 +3,7 @@
 `nuanalytics planner` analyzes a curriculum given as a Curricular Analytics CSV: it
 builds the prerequisite graph, computes each course's metrics, and writes the curriculum
 back out with the metrics added, plus a report with a term-by-term schedule. The metrics
-follow Greg Heileman's work and [CurricularAnalytics.org](https://curricularanalytics.org/help/metrics).
+follow Greg Heileman's work and [CurricularAnalytics.org](https://curricularanalytics.org).
 
 For degree programs with choices — electives, alternatives, requirement blocks — use
 [`degree analyze`](degree.md) instead; the planner analyzes one fixed list of courses.

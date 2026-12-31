@@ -104,8 +104,8 @@ pub struct AnalyzeDegreeRequest {
     /// to 180 s — well below the 4-min MCP transport ceiling — and clamped
     /// to `[1, 600]`. When the budget trips, the response sets
     /// `time_limit_reached: true` and surfaces whatever plans were
-    /// processed; the reservoir is still uniformly sampled across the
-    /// plans actually seen, so partial runs are statistically clean.
+    /// processed; plans are visited in random order, so a partial run is
+    /// a smaller sample of the same kind.
     #[schemars(
         description = "Wall-clock seconds the plan-generation loop may run before stopping early (default 180, clamped to 1..=600). When tripped, the response carries time_limit_reached=true alongside the existing was_truncated=true. Large degrees (140+ courses, 50K+ plan populations) often hit this before reaching high max_plans values — prefer trusting tool_followups's CV-stable cutoff over bumping max_plans blindly."
     )]
@@ -233,9 +233,10 @@ pub struct AnalysisResponse {
     /// Total population size — the unique plans that exist for this degree.
     ///
     /// When `is_full_population` is true, this equals `plans_analyzed`. When false, a fresh
-    /// run gives an upper-bound estimate from the requirement-choice product (the real
-    /// unique count after dedup may be lower); a stored run records no estimate, so it
-    /// gives `plans_analyzed`.
+    /// run gives an estimate from the requirement-choice product: normally an upper bound
+    /// (the unique count after dedup may be lower), but an undercount when a select pool
+    /// has more than 2,000 combinations, which count as 2,000. A stored run records no
+    /// estimate, so it gives `plans_analyzed`.
     pub population_size: usize,
     /// True when every unique plan was analyzed (no sampling, no truncation).
     /// Equivalent to `!was_truncated`; exposed so callers can frame results
@@ -245,8 +246,9 @@ pub struct AnalysisResponse {
     ///
     /// - `"exhaustive"` when every distinct plan was enumerated and analyzed
     ///   (`is_full_population=true`).
-    /// - `"random_uniform"` when `max_plans` capped the run; the reservoir
-    ///   sampler produces a uniform random sample of the underlying plans.
+    /// - `"random_uniform"` when the run is a sample: plans are drawn uniformly from the
+    ///   combinations of requirement choices, then any option of a `one_of` that leaves
+    ///   nearly unseen is topped up to a tenth of an equal share.
     ///
     /// Lets callers frame summary medians honestly — "median across 20
     /// uniformly-sampled plans from 95,760 possible" is different from
@@ -304,8 +306,8 @@ pub struct AnalysisResponse {
     pub time_elapsed_ms: u64,
 
     /// Machine-readable companion to the truncation follow-up: the `max_plans`
-    /// value worth using next. `None` when the run already covered the full
-    /// population (nothing to widen). Equals the current cap when complexity is
+    /// value worth using next. `None` when a larger cap would not widen the run: it
+    /// covered the full population, or the clock stopped it first. Equals the current cap when complexity is
     /// CV-stable (widening won't change the conclusions) and the
     /// doubled-and-capped value otherwise — so agentic callers can adapt
     /// without parsing the follow-up prose.
@@ -414,7 +416,7 @@ pub(crate) fn build_artifacts(
         ignore_duplicates: true,
         sample_count: 3,
         sampling_strategy: SamplingStrategy::Shuffled,
-        include_courses: include_courses.map(<[String]>::to_vec).unwrap_or_default(),
+        include_courses: include_courses.map_or_default(<[String]>::to_vec),
         random_seed,
         time_limit: Some(Duration::from_secs(timeout_secs)),
         target_course,
@@ -460,7 +462,7 @@ fn parse_error_response(error: &str) -> AnalysisResponse {
 /// calc-ready suppression, clock-truncation), and for a stored run which run it was.
 fn build_response_notes(view: &AnalysisView<'_>) -> Vec<String> {
     let mut notes = Vec::new();
-    if let Run::Stored(run) = view.run {
+    if let Run::Stored { run, .. } = view.run {
         notes.push(format!(
             "Read from the stored `{}` run {} (analyzer {}); nothing was enumerated. \
              fresh=true enumerates the degree afresh instead.",
@@ -608,13 +610,16 @@ fn build_per_course_metrics(
     view: &AnalysisView<'_>,
     include_placeholders: bool,
 ) -> Vec<CourseMetricsJson> {
+    // A catalog course is never a placeholder, though `ELEC2200` and `CS70` are named like one.
+    let is_placeholder =
+        |id: &str| !view.program.courses.contains_key(id) && is_placeholder_course(id);
     // Already sorted: see `ReportStats::course_ids`.
     view.stats
         .course_ids()
         .into_iter()
-        .filter(|id| include_placeholders || !is_placeholder_course(id))
+        .filter(|id| include_placeholders || !is_placeholder(id))
         .filter_map(|id| {
-            let placeholder = is_placeholder_course(&id);
+            let placeholder = is_placeholder(&id);
             view.stats.course_stats(&id).map(|s| CourseMetricsJson {
                 course_id: id,
                 plan_count: s.plan_count,
@@ -655,8 +660,51 @@ fn next_max_plans(artifacts: &DegreeAnalysis) -> usize {
     doubled.min(artifacts.stats.total_possible.max(artifacts.max_plans()))
 }
 
+/// Whether raising `max_plans` would analyze more plans. Not when the clock stopped the run
+/// before the cap did, nor when the cap already covers every combination the generator
+/// lists, and the run is a sample only because a pool was too large to list whole.
+const fn a_larger_cap_adds_plans(artifacts: &DegreeAnalysis) -> bool {
+    !artifacts.time_limit_reached && artifacts.stats.total_possible > artifacts.max_plans()
+}
+
+/// The follow-up for a run the clock stopped: more time, since a larger cap would stop at
+/// the same moment. No arguments to rerun with when the plans it did see already agree, or
+/// when it had the longest time a run may take.
+fn time_limit_followup(artifacts: &DegreeAnalysis, cv: Option<f64>) -> ToolFollowup {
+    let plans = artifacts.plans_processed;
+    let seconds = (artifacts.time_elapsed_ms / 1000).max(MIN_ANALYSIS_TIMEOUT_SECS);
+    let (advice, suggested_args) = match cv {
+        Some(cv) if cv < STABLE_CV_THRESHOLD => (
+            format!(
+                "Complexity is stable (CV={cv:.2}), so more time is unlikely to change the \
+                 conclusions."
+            ),
+            serde_json::json!({}),
+        ),
+        _ if seconds >= MAX_ANALYSIS_TIMEOUT_SECS => (
+            "That is the longest a run may take: report the figures as a sample.".to_string(),
+            serde_json::json!({}),
+        ),
+        _ => (
+            "Rerun with more time to widen the sample; a larger max_plans would stop at the \
+             same point."
+                .to_string(),
+            serde_json::json!({
+                "analysis_timeout_seconds": (seconds * 2).min(MAX_ANALYSIS_TIMEOUT_SECS),
+            }),
+        ),
+    };
+    ToolFollowup {
+        tool: TOOL_ANALYZE_DEGREE,
+        reason: format!(
+            "analysis_timeout_seconds stopped the run after {plans} plans in {seconds} s. {advice}"
+        ),
+        suggested_args,
+    }
+}
+
 /// Machine-readable `max_plans` recommendation, mirroring the truncation
-/// follow-up's logic: `None` for a full-population run (nothing to widen); the
+/// follow-up's logic: `None` for a run a larger cap would not widen; the
 /// current cap when complexity is CV-stable (widening won't move the
 /// conclusions); otherwise the doubled-and-capped `next_max_plans`.
 fn recommend_max_plans(
@@ -664,7 +712,7 @@ fn recommend_max_plans(
     complexity: Option<&MetricStatsJson>,
     was_truncated: bool,
 ) -> Option<usize> {
-    if !was_truncated {
+    if !was_truncated || !a_larger_cap_adds_plans(artifacts) {
         return None;
     }
     match complexity_cv(complexity) {
@@ -673,10 +721,10 @@ fn recommend_max_plans(
     }
 }
 
-/// Build follow-up suggestions for an analyze response. Triggered on three
-/// signals: truncated sample (rerun with higher cap when variance is still
-/// material), tiny full population (cheap to audit deeply), or long critical
-/// path on the shortest plan (re-audit with a stricter chain threshold).
+/// Build follow-up suggestions for an analyze response. Triggered on four signals: a run the
+/// clock stopped (rerun with more time), one the cap stopped (rerun with a higher cap when
+/// variance is still material), tiny full population (cheap to audit deeply), or long
+/// critical path on the shortest plan (re-audit with a stricter chain threshold).
 fn build_analysis_followups(
     view: &AnalysisView<'_>,
     selected_plans: &[PlanSummaryJson],
@@ -687,8 +735,14 @@ fn build_analysis_followups(
     let mut followups = Vec::new();
     let plans_analyzed = view.plans_analyzed();
 
+    if let Some(run) = view.fresh_run().filter(|run| run.time_limit_reached) {
+        followups.push(time_limit_followup(run, complexity_cv(complexity)));
+        return finalize_followups(followups, selected_plans);
+    }
+
     // Widening a truncated sample means enumerating again, so only a fresh run suggests it.
-    if let (true, Some(artifacts)) = (was_truncated, view.fresh_run()) {
+    let widenable = view.fresh_run().filter(|run| a_larger_cap_adds_plans(run));
+    if let (true, Some(artifacts)) = (was_truncated, widenable) {
         // Coefficient of variation lets us decide whether bumping the cap
         // is worth the budget. A small CV (<10 %) means the medians have
         // stabilised — rerunning at 2× burns context for marginal change.
@@ -1692,5 +1746,84 @@ courses:
                 i + 1
             );
         }
+    }
+
+    /// Two picks from one pool of 12 courses: 144 combinations.
+    fn sampled_run(max_plans: usize) -> DegreeAnalysis {
+        use std::fmt::Write as _;
+        let mut courses = String::new();
+        for n in 100..112 {
+            writeln!(
+                courses,
+                "  CS{n}: {{title: T, prefix: CS, number: \"{n}\", credits: 3}}"
+            )
+            .unwrap();
+        }
+        let pick = "type: select, category: major, count: 1, from: {include: [\"CS:100+\"]}";
+        build_artifacts(
+            &format!(
+                "degree: {{id: t, institution: T, name: T, total_credits: 6}}\nrequirements:\n  \
+                 one: {{name: One, {pick}}}\n  two: {{name: Two, {pick}}}\ncourses:\n{courses}"
+            ),
+            Some(max_plans),
+            None,
+            None,
+            None,
+            None,
+        )
+        .expect("analyzes")
+    }
+
+    #[test]
+    fn a_run_the_clock_stopped_is_told_to_take_longer_not_to_raise_the_cap() {
+        let unstable = MetricStatsJson {
+            mean: 10.0,
+            std_dev: 5.0,
+            ..MetricStatsJson::default()
+        };
+        let stable = MetricStatsJson {
+            mean: 10.0,
+            std_dev: 0.1,
+            ..MetricStatsJson::default()
+        };
+        let mut run = sampled_run(500);
+        run.time_limit_reached = true;
+        // Below the cap, and above it: the clock came first either way.
+        for (elapsed_ms, total_possible, stats, want) in [
+            (30_400, 144, &unstable, Some(60)),
+            (30_400, 90_000, &unstable, Some(60)),
+            (400, 144, &unstable, Some(2)),
+            (400_000, 144, &unstable, Some(MAX_ANALYSIS_TIMEOUT_SECS)),
+            // Nothing to gain, and nothing left to give.
+            (30_400, 144, &stable, None),
+            (600_100, 144, &unstable, None),
+        ] {
+            run.time_elapsed_ms = elapsed_ms;
+            run.stats.total_possible = total_possible;
+            assert_eq!(recommend_max_plans(&run, Some(stats), true), None);
+            let followups =
+                build_analysis_followups(&AnalysisView::fresh(&run), &[], Some(stats), true, false);
+            assert_eq!(followups.len(), 1, "{followups:?}");
+            let (reason, args) = (&followups[0].reason, &followups[0].suggested_args);
+            assert!(reason.contains("analysis_timeout_seconds"), "{reason}");
+            assert!(args.get("max_plans").is_none(), "{args}");
+            assert_eq!(args["analysis_timeout_seconds"].as_u64(), want, "{reason}");
+        }
+
+        // One the cap stopped is still told to raise it.
+        let mut capped = sampled_run(20);
+        capped.stats.total_possible = 90_000;
+        assert_eq!(
+            recommend_max_plans(&capped, Some(&unstable), true),
+            Some(40)
+        );
+        let followups = build_analysis_followups(
+            &AnalysisView::fresh(&capped),
+            &[],
+            Some(&unstable),
+            true,
+            false,
+        );
+        assert_eq!(followups[0].suggested_args["max_plans"], 40);
     }
 }

@@ -247,12 +247,7 @@ impl<'a> TermScheduler<'a> {
             self.order_groups_by_dependencies(&priority_groups, &course_set, &chain_priority);
 
         // Schedule priority groups first (courses with prerequisites/chains) in dependency order
-        self.schedule_priority_groups(
-            &ordered_priority_groups,
-            &mut plan,
-            &mut course_term,
-            &course_set,
-        );
+        self.schedule_priority_groups(&ordered_priority_groups, &mut plan, &mut course_term);
 
         // Now fill in filler courses to balance terms
         self.schedule_filler_groups(&filler_groups, &mut plan, &mut course_term);
@@ -542,10 +537,9 @@ impl<'a> TermScheduler<'a> {
         groups: &[Vec<String>],
         plan: &mut TermPlan,
         course_term: &mut HashMap<String, usize>,
-        course_set: &HashSet<&String>,
     ) {
         for group in groups {
-            let min_term = self.calculate_earliest_term(group, course_term, course_set);
+            let min_term = self.calculate_earliest_term(group, course_term);
             let group_credits: f32 = group.iter().map(|k| self.get_credits(k)).sum();
 
             let term_idx = self.find_best_term(plan, min_term, group_credits);
@@ -662,7 +656,7 @@ impl<'a> TermScheduler<'a> {
                             // Move the course
                             plan.terms[over_idx].courses.retain(|k| k != &course_key);
                             plan.terms[over_idx].total_credits -= credits;
-                            plan.terms[under_idx].add_course(course_key.clone(), credits);
+                            plan.terms[under_idx].add_course(course_key, credits);
                             break;
                         }
                     }
@@ -807,7 +801,6 @@ impl<'a> TermScheduler<'a> {
         &self,
         group: &[String],
         scheduled: &HashMap<String, usize>,
-        _course_set: &HashSet<&String>,
     ) -> usize {
         let mut min_term = 0;
 
@@ -833,20 +826,19 @@ impl<'a> TermScheduler<'a> {
             plan.add_term();
         }
 
-        // First, try to find a term at or after min_term that fits within target
-        for term_idx in min_term..plan.terms.len() {
-            let projected = plan.terms[term_idx].total_credits + group_credits;
-            if projected <= self.config.target_credits {
-                return term_idx;
-            }
-        }
-
-        // If no ideal fit, find term at or after min_term under max credits
-        for term_idx in min_term..plan.terms.len() {
-            let projected = plan.terms[term_idx].total_credits + group_credits;
-            if projected <= self.config.max_credits {
-                return term_idx;
-            }
+        // First, a term at or after min_term that fits within target; failing that, one
+        // under max credits
+        let first_within = |limit: f32| {
+            plan.terms
+                .iter()
+                .skip(min_term)
+                .position(|term| term.total_credits + group_credits <= limit)
+                .map(|offset| min_term + offset)
+        };
+        if let Some(term_idx) = first_within(self.config.target_credits)
+            .or_else(|| first_within(self.config.max_credits))
+        {
+            return term_idx;
         }
 
         // If still no fit, add a new term and place there
@@ -859,6 +851,37 @@ impl<'a> TermScheduler<'a> {
 mod tests {
     use super::*;
     use crate::core::models::Course;
+
+    #[test]
+    fn test_find_best_term_prefers_target_then_max_then_a_new_term() {
+        /// Credits per term, `min_term` and group credits, then the term chosen and how many
+        /// there are afterwards.
+        type Case = (&'static [f32], usize, f32, (usize, usize));
+
+        let (school, dag) = (School::new("T".to_string()), DAG::new());
+        // Target 15, max 21.
+        let scheduler = TermScheduler::new(&school, &dag, SchedulerConfig::semester(15.0));
+        let cases: [Case; 6] = [
+            (&[0.0, 0.0, 0.0], 1, 3.0, (1, 3)),   // never before min_term
+            (&[0.0, 14.0, 12.0], 1, 3.0, (2, 3)), // on target beats an earlier overflow
+            (&[0.0, 19.0, 18.0, 17.0], 1, 3.0, (2, 4)), // else the first within max
+            (&[0.0, 20.0, 19.0], 1, 3.0, (3, 4)), // else a new term
+            (&[0.0], 2, 3.0, (2, 3)),             // grows to reach min_term
+            (&[0.0], 0, 30.0, (1, 2)),            // over the max on its own
+        ];
+        for (loads, min_term, credits, want) in cases {
+            let mut plan = TermPlan::new(loads.len(), false, 15.0);
+            for (term, &load) in plan.terms.iter_mut().zip(loads) {
+                term.total_credits = load;
+            }
+            let chosen = scheduler.find_best_term(&mut plan, min_term, credits);
+            assert_eq!(
+                (chosen, plan.terms.len()),
+                want,
+                "{loads:?} from {min_term}, {credits}"
+            );
+        }
+    }
 
     /// `f32` comparisons here are exact: each assertion checks a value
     /// returned from a function that simply returns one of three compile-

@@ -66,7 +66,8 @@ impl DatabaseError {
             ],
             Self::Disabled => vec![
                 "the database is disabled in configuration. Enable it:".to_string(),
-                "  nuanalytics config set database.enabled true".to_string(),
+                "  set `enabled = true` under [database] in the configuration file"
+                    .to_string(),
             ],
             // The detail is not echoed: callers print the error itself before these
             // steps, so repeating it made one failure state the same path twice.
@@ -243,7 +244,7 @@ mod tests {
             (
                 DatabaseError::Disabled,
                 "disabled",
-                "config set database.enabled true",
+                "set `enabled = true` under [database]",
             ),
             (
                 DatabaseError::NotAuthenticated("auth file missing".to_string()),
@@ -273,7 +274,7 @@ mod tests {
         ];
         for (error, kind, needle) in cases {
             assert_eq!(error.kind(), kind, "kind for {error:?}");
-            let steps = error.next_steps("https://nu.example.com").join("\n");
+            let steps = error.next_steps("https://db.example.com").join("\n");
             assert!(steps.contains(needle), "{kind} steps: {steps}");
         }
     }
@@ -286,9 +287,9 @@ mod tests {
             DatabaseError::QueryError("x".to_string()),
             DatabaseError::ParseError("x".to_string()),
         ] {
-            let named = error.next_steps("https://nu.example.com").join(" ");
+            let named = error.next_steps("https://db.example.com").join(" ");
             assert!(
-                named.contains("https://nu.example.com"),
+                named.contains("https://db.example.com"),
                 "{error:?} must name the backend: {named}"
             );
             let blank = error.next_steps("").join(" ");
@@ -314,7 +315,7 @@ mod tests {
         // backend was never contacted — claiming "the backend answered" would assert
         // something that did not happen.
         let steps = DatabaseError::ParseError("expected value".to_string())
-            .next_steps("https://nu.example.com")
+            .next_steps("https://db.example.com")
             .join(" ");
         assert!(
             steps.contains("this client's parse error"),
@@ -337,7 +338,7 @@ mod tests {
             !shown.contains("db login"),
             "Display must state the fact only, not the remedy: {shown}"
         );
-        let steps = error.next_steps("https://nu.example.com").join("\n");
+        let steps = error.next_steps("https://db.example.com").join("\n");
         assert_eq!(
             steps.matches("db login").count(),
             1,

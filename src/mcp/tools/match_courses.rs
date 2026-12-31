@@ -8,6 +8,7 @@
 
 use crate::core::degree::audit::extract_course_level;
 use crate::core::degree::{parse_degree_auto, DegreeParseError, RequirementResolver};
+use crate::core::json::error_code;
 use crate::core::models::degree::FromClause;
 use crate::mcp::tools::shared::DegreeSourceArgs;
 use rmcp::schemars;
@@ -61,6 +62,9 @@ pub struct FindCoursesMatchingResponse {
     pub success: bool,
     /// Error message when `success` is false.
     pub error: Option<String>,
+    /// Why, when the cause is known: see [`error_code`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
     /// Patterns echoed back from the request for correlation.
     pub patterns: Vec<String>,
     /// Patterns / course keys echoed back from the `exclude` field.
@@ -87,11 +91,14 @@ pub fn execute(
     exclude: Vec<String>,
 ) -> FindCoursesMatchingResponse {
     if patterns.is_empty() {
-        return error_response(
-            patterns,
-            exclude,
-            "Provide at least one pattern (e.g. \"CS:300+\").",
-        );
+        return FindCoursesMatchingResponse {
+            code: Some(error_code::BAD_ARGUMENTS),
+            ..error_response(
+                patterns,
+                exclude,
+                "Provide at least one pattern (e.g. \"CS:300+\").",
+            )
+        };
     }
 
     // YAML or unified JSON, as every other degree tool accepts: a stored program's
@@ -140,6 +147,7 @@ pub fn execute(
     FindCoursesMatchingResponse {
         success: true,
         error: None,
+        code: None,
         patterns,
         exclude,
         match_count,
@@ -167,6 +175,7 @@ fn error_response(
     FindCoursesMatchingResponse {
         success: false,
         error: Some(error.into()),
+        code: None,
         patterns,
         exclude,
         match_count: 0,
@@ -323,5 +332,12 @@ courses:
         assert_eq!(cs300.title.as_deref(), Some("Algorithms"));
         assert_eq!(cs300.prefix.as_deref(), Some("CS"));
         assert_eq!(cs300.level, Some(300));
+    }
+
+    #[test]
+    fn no_pattern_is_a_bad_argument() {
+        let response = execute(TEST_YAML, Vec::new(), Vec::new());
+        assert!(!response.success);
+        assert_eq!(response.code, Some(error_code::BAD_ARGUMENTS));
     }
 }

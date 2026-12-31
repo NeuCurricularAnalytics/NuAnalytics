@@ -15,7 +15,7 @@ use crate::core::degree::{
 };
 use crate::mcp::cache::yaml_cache;
 use crate::mcp::tools::shared::{
-    format_degree_parse_error, format_yaml_context, write_output, DegreeSourceArgs, ToolFollowup,
+    write_output, DegreeSourceArgs, FileKind, ParseFailure, ToolFollowup, WriteRefusal,
     TOOL_AUDIT_DEGREE, TOOL_VALIDATE_DEGREE,
 };
 
@@ -231,20 +231,13 @@ pub fn execute_json(
 ///
 /// The input is compared by canonical path, so another spelling of it (`sub/../in.yaml`)
 /// is still refused, with or without `overwrite`.
-fn write_trimmed(
-    out: &str,
-    yaml: &str,
-    output: &TrimOutput<'_>,
-) -> Result<String, crate::mcp::tools::shared::WriteRefusal> {
+fn write_trimmed(out: &str, yaml: &str, output: &TrimOutput<'_>) -> Result<String, WriteRefusal> {
     if output.source_path.is_some_and(|src| same_file(out, src)) {
-        return Err(crate::mcp::tools::shared::WriteRefusal {
-            code: crate::core::json::error_code::BAD_ARGUMENTS,
-            message: format!(
-                "refusing to overwrite the input file {out}; choose a different output_path"
-            ),
-        });
+        return Err(WriteRefusal::bad_arguments(format!(
+            "refusing to overwrite the input file {out}; choose a different output_path"
+        )));
     }
-    write_output(out, yaml, output.overwrite).map(|()| out.to_string())
+    write_output(out, yaml, output.overwrite, FileKind::Degree).map(|()| out.to_string())
 }
 
 /// Whether two paths name the same existing file. A path that does not exist names no
@@ -280,20 +273,13 @@ const fn empty_response() -> TrimResponse {
 }
 
 fn parse_error_response(e: &DegreeParseError, yaml: &str) -> TrimResponse {
-    let (line, column) = match e {
-        DegreeParseError::YamlError { line, column, .. } => (*line, *column),
-        DegreeParseError::IoError(_) | DegreeParseError::JsonError(_) => (None, None),
-    };
-    let context = match (line, column) {
-        (Some(l), Some(c)) => Some(format_yaml_context(yaml, l, c)),
-        _ => None,
-    };
+    let failure = ParseFailure::new(e, yaml);
     TrimResponse {
         success: false,
-        parse_error: Some(format_degree_parse_error(e)),
-        parse_error_line: line,
-        parse_error_column: column,
-        parse_error_context: context,
+        parse_error: Some(failure.message),
+        parse_error_line: failure.line,
+        parse_error_column: failure.column,
+        parse_error_context: failure.context,
         ..empty_response()
     }
 }

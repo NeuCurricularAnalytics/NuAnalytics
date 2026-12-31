@@ -16,7 +16,7 @@ use crate::mcp::tools::{
 };
 use rmcp::{
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
-    model::{ServerCapabilities, ServerInfo},
+    model::{JsonObject, ServerCapabilities, ServerInfo},
     tool, tool_handler, tool_router,
     transport::stdio,
     ServerHandler, ServiceExt,
@@ -149,8 +149,8 @@ impl NuAnalyticsMcpServer {
 
     /// Convert a degree between formats
     #[tool(
-        description = "Convert a degree between formats: any source — YAML, unified JSON, or an ai-landscape program or cluster JSON — out as unified JSON (default) or YAML. For a cluster file, omit program to list its programs. output_path writes the result instead of returning it, which is how a stored program is exported.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        description = "Convert a degree between formats: any source — YAML, unified JSON, or an ai-landscape program or cluster JSON — out as unified JSON (default) or YAML. For a cluster file, omit program to list its programs. output_path (a .json, .yaml or .yml file) writes the result instead of returning it, which is how a stored program is exported; it refuses to replace a file unless overwrite=true.",
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn convert_degree(&self, Parameters(req): Parameters<ConvertDegreeRequest>) -> String {
         let format = req.format.unwrap_or_default();
@@ -290,8 +290,8 @@ impl NuAnalyticsMcpServer {
 
     /// Trim a degree program YAML to a single shortest-entry-path variant
     #[tool(
-        description = "Collapse a degree's prerequisite alternatives and select lists to one shortest entry path per course, except inside protected subjects (its major_subjects plus keep_all). Returns the trimmed YAML and trimmed_degree, a reference later calls take as degree; output_path also writes it, never over the input.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        description = "Collapse a degree's prerequisite alternatives and select lists to one shortest entry path per course, except inside protected subjects (its major_subjects plus keep_all). Returns the trimmed YAML and trimmed_degree, a reference later calls take as degree; output_path (a .yaml, .yml or .json file) also writes it, never over the input, and over another file only with overwrite=true.",
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn trim_degree(&self, Parameters(req): Parameters<TrimDegreeRequest>) -> String {
         let keep_all = req.keep_all.unwrap_or_default();
@@ -377,8 +377,7 @@ impl NuAnalyticsMcpServer {
         let exclude = req
             .exclude
             .as_deref()
-            .map(crate::core::json::parse_comma_list)
-            .unwrap_or_default();
+            .map_or_default(crate::core::json::parse_comma_list);
         self.run_yaml_tool("find_courses_matching", req.source, move |yaml, _| {
             match_courses::execute_json(yaml, patterns, exclude)
         })
@@ -387,7 +386,7 @@ impl NuAnalyticsMcpServer {
     /// Render the curriculum graph for one selected plan in a single call
     #[tool(
         description = "Render one selected plan of a degree as a curriculum graph — from a stored program's stored run unless fresh=true, afresh for any other source: choose it with plan_category, sample_index or plan_index. output_path writes the HTML to a file (refusing to replace one unless overwrite=true) instead of returning about 100 KB inline.",
-        annotations(read_only_hint = false, destructive_hint = false)
+        annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn render_plan_graph(&self, Parameters(req): Parameters<RenderPlanGraphRequest>) -> String {
         let plan_category = req.plan_category;
@@ -517,9 +516,13 @@ impl NuAnalyticsMcpServer {
             Ok(loaded) => loaded,
             Err(e) => return e,
         };
-        // The rule the other analysis tools follow: a fresh-run setting is refused where
-        // nothing would be enumerated with it, rather than silently ignored.
-        if let Some(refusal) = compare::refuse_fresh_settings(req.max_plans, req.metrics, &loaded) {
+        // The rule the other analysis tools follow: a setting is refused where nothing would
+        // be enumerated, or read, with it, rather than silently ignored.
+        let refusal =
+            compare::refuse_fresh_settings(req.max_plans, req.metrics, &loaded).or_else(|| {
+                compare::refuse_unread_variant(req.variant.as_deref(), req.metrics, &loaded)
+            });
+        if let Some(refusal) = refusal {
             return refusal;
         }
         let stored = self.stored_run_lookup(
@@ -1027,31 +1030,71 @@ impl NuAnalyticsMcpServer {
     ///
     /// Serde ignores a field it does not know, so without this a misspelt filter
     /// (`school` for `unitid`) returns unfiltered results that look like an answer. Checked
-    /// against the tool's own input schema, which includes the flattened degree source.
+    /// against the tool's own input schema, which includes the flattened degree source, and
+    /// inside a list of objects too: `variant` on one of `compare_degrees`' sources would
+    /// otherwise compare a program's full run with itself.
     fn refuse_unknown_arguments(
         &self,
         request: &rmcp::model::CallToolRequestParams,
     ) -> Option<String> {
         let tool = self.tool_router.get(&request.name)?;
         let accepted = tool.input_schema.get("properties")?.as_object()?;
-        let mut unknown: Vec<&str> = request
-            .arguments
-            .as_ref()?
-            .keys()
-            .map(String::as_str)
-            .filter(|k| !accepted.contains_key(*k))
-            .collect();
-        if unknown.is_empty() {
-            return None;
+        let arguments = request.arguments.as_ref()?;
+        let refuse = |unknown: &[String], accepted: &JsonObject| {
+            let mut payload = crate::core::json::coded_error(
+                crate::core::json::error_code::BAD_ARGUMENTS,
+                format_args!("{} does not take {}", request.name, unknown.join(", ")),
+            );
+            payload["accepted"] = accepted.keys().cloned().collect::<Vec<_>>().into();
+            payload.to_string()
+        };
+        let unknown = unknown_keys(arguments, accepted);
+        if !unknown.is_empty() {
+            return Some(refuse(&unknown, accepted));
         }
-        unknown.sort_unstable();
-        let mut payload = crate::core::json::coded_error(
-            crate::core::json::error_code::BAD_ARGUMENTS,
-            format_args!("{} does not take {}", request.name, unknown.join(", ")),
-        );
-        payload["accepted"] = accepted.keys().cloned().collect::<Vec<_>>().into();
-        Some(payload.to_string())
+        // Then inside each argument that is a list of objects, such as `sources`.
+        arguments.iter().find_map(|(name, value)| {
+            let fields = item_properties(&tool.input_schema, accepted.get(name)?)?;
+            let unknown: Vec<String> = value
+                .as_array()?
+                .iter()
+                .enumerate()
+                .filter_map(|(i, item)| Some((i, unknown_keys(item.as_object()?, fields))))
+                .flat_map(|(i, keys)| {
+                    keys.into_iter()
+                        .map(move |key| format!("{name}[{i}].{key}"))
+                })
+                .collect();
+            (!unknown.is_empty()).then(|| refuse(&unknown, fields))
+        })
     }
+}
+
+/// The keys of `given` that `accepted` does not have, sorted.
+fn unknown_keys(given: &JsonObject, accepted: &JsonObject) -> Vec<String> {
+    let mut unknown: Vec<String> = given
+        .keys()
+        .filter(|k| !accepted.contains_key(*k))
+        .cloned()
+        .collect();
+    unknown.sort_unstable();
+    unknown
+}
+
+/// The fields of `property`'s items, when it is a list of objects with declared fields.
+/// `schema` is the tool's whole input schema, where a named item type is defined.
+fn item_properties<'a>(
+    schema: &'a JsonObject,
+    property: &'a serde_json::Value,
+) -> Option<&'a JsonObject> {
+    let items = property.get("items")?;
+    let items = match items.get("$ref").and_then(serde_json::Value::as_str) {
+        Some(reference) => schema
+            .get("$defs")?
+            .get(reference.strip_prefix("#/$defs/")?)?,
+        None => items,
+    };
+    items.get("properties")?.as_object()
 }
 
 /// Database access helpers.
@@ -1158,9 +1201,7 @@ pub fn tool_list(allow_writes: bool) -> Vec<(String, String)> {
         .map(|t| {
             (
                 t.name.into_owned(),
-                t.description
-                    .map(std::borrow::Cow::into_owned)
-                    .unwrap_or_default(),
+                t.description.map_or_default(std::borrow::Cow::into_owned),
             )
         })
         .collect();
@@ -1300,6 +1341,9 @@ fn render_instructions(db_status: &str, serves: &dyn Fn(&str) -> bool) -> String
 // `router = self.tool_router`, not the macro's default `Self::tool_router()`: the default
 // builds the full router on every call, so `tools/list` would advertise the write tools a
 // read-only server has removed from its own router.
+//
+// The `list_tools` the macro generates is `async` without awaiting; it is not ours to fix.
+#[allow(clippy::unused_async_trait_impl)]
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for NuAnalyticsMcpServer {
     /// Dispatch as the generated handler would, then turn a failed tool's JSON into a
@@ -1622,6 +1666,15 @@ mod tests {
                 &serde_json::json!({"degree": "sample:csu"}),
             ),
             call("list_sample_degrees", &serde_json::json!({})),
+            call(
+                "compare_degrees",
+                &serde_json::json!({"sources": [{"label": "a", "degree": "sample:csu"}, {"path": "b.yaml"}]}),
+            ),
+            // `params` is the caller's own object: any key goes.
+            call(
+                "query_sql",
+                &serde_json::json!({"sql": "SELECT 1", "params": {"anything": 1}}),
+            ),
         ] {
             assert_eq!(
                 server.refuse_unknown_arguments(&fine),
@@ -1630,6 +1683,31 @@ mod tests {
                 fine.name
             );
         }
+    }
+
+    /// `variant` is an argument of the whole comparison. On one source it was ignored, and
+    /// a program's full run was compared with itself.
+    #[test]
+    fn an_unknown_field_of_a_compared_source_is_refused_by_name() {
+        let server = NuAnalyticsMcpServer::new();
+        let refusal = server
+            .refuse_unknown_arguments(&call(
+                "compare_degrees",
+                &serde_json::json!({"sources": [
+                    {"degree": "prog:1"}, {"degree": "prog:1", "variant": "trimmed"}
+                ]}),
+            ))
+            .expect("variant is not a field of a source");
+        let v: serde_json::Value = serde_json::from_str(&refusal).unwrap();
+        assert_eq!(v["code"], "bad_arguments");
+        assert_eq!(
+            v["error"],
+            "compare_degrees does not take sources[1].variant"
+        );
+        assert_eq!(
+            v["accepted"],
+            serde_json::json!(["content", "degree", "label", "path"])
+        );
     }
 
     #[test]
@@ -1641,6 +1719,12 @@ mod tests {
             serde_json::from_str(&server.compare_degrees(req(serde_json::json!({"sources": []}))))
                 .unwrap();
         assert_eq!(empty["code"], "bad_arguments");
+        let unread: serde_json::Value =
+            serde_json::from_str(&server.compare_degrees(req(serde_json::json!({
+                "sources": [{"degree": "sample:uhm"}], "variant": "trimmed", "metrics": "none"
+            }))))
+            .unwrap();
+        assert_eq!(unread["code"], "bad_arguments", "{unread}");
 
         let out: serde_json::Value =
             serde_json::from_str(&server.compare_degrees(req(serde_json::json!({
@@ -1888,11 +1972,11 @@ mod db_unavailable_tests {
         // be reported as "config is incomplete or you're not signed in" for the whole
         // process lifetime. It must now say what actually happened.
         let error = DatabaseError::ConnectionError("connection refused".to_string());
-        let reason = DbUnavailable::from_error(&error, "https://nu.example.com");
+        let reason = DbUnavailable::from_error(&error, "https://db.example.com");
         let json = db_not_configured_response("query_institutions", Some(&reason));
         let v: serde_json::Value = serde_json::from_str(&json).expect("valid JSON");
 
-        assert_eq!(v["backend"], "https://nu.example.com");
+        assert_eq!(v["backend"], "https://db.example.com");
         assert_eq!(v["reason"], "unreachable");
         assert_eq!(v["tool"], "query_institutions");
         assert!(
@@ -1939,7 +2023,7 @@ mod db_unavailable_tests {
 
         let not_authed = DbUnavailable::from_error(
             &DatabaseError::NotAuthenticated("auth file missing".to_string()),
-            "https://nu.example.com",
+            "https://db.example.com",
         );
         let v2: serde_json::Value =
             serde_json::from_str(&db_not_configured_response("t", Some(&not_authed)))
@@ -1948,7 +2032,7 @@ mod db_unavailable_tests {
         let steps2 = v2["next_steps"].to_string();
         assert!(steps2.contains("db login"), "got: {steps2}");
         assert!(
-            steps2.contains("nu.example.com"),
+            steps2.contains("db.example.com"),
             "must name which backend to log in to: {steps2}"
         );
     }
@@ -1968,7 +2052,7 @@ mod db_unavailable_tests {
         // silently fall back to "no_client" and still pass.
         let server = NuAnalyticsMcpServer::with_db_error(
             &DatabaseError::ConnectionError("connection refused".to_string()),
-            "https://nu.example.com",
+            "https://db.example.com",
         );
         let response = server
             .get_db("query_institutions")
@@ -1978,7 +2062,7 @@ mod db_unavailable_tests {
             v["reason"], "unreachable",
             "the startup reason must reach the tool, not be replaced by no_client: {v}"
         );
-        assert_eq!(v["backend"], "https://nu.example.com");
+        assert_eq!(v["backend"], "https://db.example.com");
         assert_eq!(v["tool"], "query_institutions");
     }
 
@@ -2195,6 +2279,18 @@ mod capability_tests {
                 "{} must set read_only_hint",
                 tool.name
             );
+        }
+    }
+
+    #[test]
+    fn a_tool_that_can_replace_a_file_is_marked_destructive() {
+        // `overwrite` is how a tool is asked to replace one.
+        for tool in NuAnalyticsMcpServer::tool_router().list_all() {
+            let replaces = tool.input_schema["properties"].get("overwrite").is_some();
+            let destructive = tool.annotations.as_ref().and_then(|a| a.destructive_hint);
+            if replaces {
+                assert_eq!(destructive, Some(true), "{}", tool.name);
+            }
         }
     }
 

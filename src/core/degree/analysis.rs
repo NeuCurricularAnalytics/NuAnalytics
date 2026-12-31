@@ -18,7 +18,7 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 
-use crate::core::degree::placeholder::ELECTIVE_PREFIX;
+use crate::core::degree::placeholder::is_elective_filler;
 use crate::core::degree::plan_variant::{ELECTIVE_PLACEHOLDERS_KEY, PREREQUISITES_KEY};
 use crate::core::degree::{
     default_seed_for_program, PlanGenerationStats, PlanGenerator, PlanGeneratorConfig,
@@ -156,7 +156,7 @@ pub struct DegreeAnalysis {
     pub report_stats: ReportStats,
     /// Shortest, longest, calc-ready and Random Sample plans.
     pub selected: SelectedPlans,
-    /// The generator's estimates; `total_possible` bounds the distinct plans.
+    /// What the generator estimates about the plan space.
     pub stats: PlanGenerationStats,
     /// Plans analyzed.
     pub plans_processed: usize,
@@ -177,17 +177,18 @@ impl DegreeAnalysis {
         self.gen_config.max_plans
     }
 
-    /// True when every distinct plan was analyzed: the time limit did not stop the run,
-    /// and the cap was either not hit or hit by a population no larger than it.
+    /// True when every distinct plan was analyzed: the time limit did not stop the run, the
+    /// plan space is no larger than the cap, and no pool in it was sampled.
+    ///
+    /// The number processed proves nothing: a sample drops its duplicate plans, so it
+    /// regularly ends a few short of the cap.
     #[must_use]
     pub const fn is_full_population(&self) -> bool {
-        !(self.time_limit_reached
-            || (self.plans_processed >= self.max_plans()
-                && self.stats.total_possible > self.max_plans()))
+        !self.time_limit_reached && self.stats.fits_within(self.max_plans())
     }
 
-    /// The processed count when the run covered everything, otherwise the estimate of
-    /// all distinct plans (an upper bound — it counts combinations, not distinct plans).
+    /// The processed count when the run covered everything, otherwise the estimate of all
+    /// distinct plans: see [`PlanGenerationStats::total_possible`] for what it counts.
     #[must_use]
     pub const fn population_size(&self) -> usize {
         if self.is_full_population() {
@@ -460,7 +461,7 @@ fn resize_fill_blocks(
         target as f32,
         |c| course_credits_with_fallback(ctx.school, c),
         |c| ctx.school.get_course(c).is_some(),
-        |c| c.starts_with(ELECTIVE_PREFIX),
+        |c| is_elective_filler(c, |key| ctx.school.get_course(key).is_some()),
     )
 }
 
@@ -1148,7 +1149,7 @@ fn create_expanded_variant(
     // and the real courses' credits decide how much filler the plan still needs.
     let non_electives: Vec<String> = expanded_courses
         .iter()
-        .filter(|c| !c.starts_with(ELECTIVE_PREFIX))
+        .filter(|c| !is_elective_filler(c, |key| school.get_course(key).is_some()))
         .cloned()
         .collect();
     let final_courses = target_credits.map_or_else(
@@ -1201,6 +1202,33 @@ mod tests {
 
     fn set(xs: &[&str]) -> HashSet<String> {
         xs.iter().map(ToString::to_string).collect()
+    }
+
+    /// `ELEC` is the filler's prefix and a real subject: a required course with it stays in
+    /// the plan, and the filler is still fitted around it.
+    #[test]
+    fn test_a_catalog_course_with_the_filler_prefix_stays_in_every_plan() {
+        let program = crate::core::degree::parse_degree_yaml(
+            "degree: {id: t, institution: T, name: T, total_credits: 12}\n\
+             requirements:\n  core: {type: all, category: major, courses: [ELEC2200, ELEC2210]}\n\
+             courses:\n  \
+             ELEC2200: {title: Circuits, prefix: ELEC, number: '2200', credits: 3}\n  \
+             ELEC2210: {title: Digital, prefix: ELEC, number: '2210', credits: 4, \
+             prerequisites: ELEC2200}\n",
+        )
+        .expect("parses");
+        let defaults = crate::core::config::Config::from_defaults().degree_analysis;
+        let analysis = analyze(
+            program,
+            &AnalysisConfig::from_config(&defaults),
+            &mut |_| {},
+        );
+        let plan = analysis.selected.shortest.expect("a plan").variant;
+        assert_eq!(
+            plan.courses,
+            ["ELEC001", "ELEC002S", "ELEC2200", "ELEC2210"]
+        );
+        assert!((plan.total_credits - 12.0).abs() < f32::EPSILON);
     }
 
     /// With both branches in the plan the smaller is drawn, so the other branch's courses
@@ -1327,10 +1355,7 @@ mod tests {
 
         let at_cap = analyze(program, &config(all.plans_processed), &mut |_| {});
         assert_eq!(at_cap.plans_processed, all.plans_processed);
-        assert_eq!(
-            at_cap.is_full_population(),
-            at_cap.stats.total_possible <= at_cap.plans_processed
-        );
+        assert!(at_cap.is_full_population());
     }
 
     use super::*;

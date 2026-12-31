@@ -13,7 +13,6 @@ in them is already in `schema.sql` or `programs-schema.sql`:
 | `rls-patch.sql` | Moves to the auth-required RLS model (read *and* write need `auth.role() = 'authenticated'`) | `schema.sql` |
 | `program-key-drop-cip.sql` | 0.7.0: re-keys every program without the CIP, across the six tables that carry `program_key`, and adds `program_key_has_no_cip` | `programs-schema.sql` (adds the constraint; a fresh install has no old keys) |
 
-They were moved out of `docs/database/` on 2026-09-18: that directory's documented apply
-order names five files, and having seven sitting in it invited the question of whether the
-other two were being skipped by mistake. See `docs/database/setup.md` for the order that
-does apply.
+**A database created before 0.7.0 needs `program-key-drop-cip.sql`.** The top of that file has
+the steps. [setup.md](../setup.md#step-4--create-the-database-schema) has the files a new
+database needs.

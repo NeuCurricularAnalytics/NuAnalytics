@@ -8,6 +8,7 @@
 #![allow(clippy::format_push_string)]
 
 use super::aggregator::MetricStats;
+use crate::core::report::markup::escape_html;
 
 /// Configuration for box plot rendering
 #[derive(Debug, Clone)]
@@ -178,7 +179,8 @@ impl BoxPlotGenerator {
         let (global_min, global_max) = Self::compute_scale_range(data);
         let value_range = global_max - global_min;
 
-        // Avoid division by zero
+        // Every plan can have the same value, as when a degree has one plan. The axis and the
+        // boxes both divide by the range, so both take this one.
         let value_range = if value_range < f64::EPSILON {
             1.0
         } else {
@@ -206,11 +208,11 @@ impl BoxPlotGenerator {
             cfg.margin_top / 2.0 + 5.0,
             cfg.font_family,
             cfg.font_size + 2.0,
-            Self::escape_xml(title)
+            escape_html(title)
         ));
 
         // Y-axis
-        svg.push_str(&self.generate_y_axis(global_min, global_max, plot_height));
+        svg.push_str(&self.generate_y_axis(global_min, value_range, plot_height));
 
         // Generate each box plot
         #[allow(clippy::cast_precision_loss)]
@@ -235,7 +237,7 @@ impl BoxPlotGenerator {
     }
 
     /// Generate Y-axis with tick marks and labels
-    fn generate_y_axis(&self, min: f64, max: f64, plot_height: f64) -> String {
+    fn generate_y_axis(&self, min: f64, value_range: f64, plot_height: f64) -> String {
         let cfg = &self.config;
         let mut svg = String::new();
 
@@ -251,7 +253,6 @@ impl BoxPlotGenerator {
 
         // Generate ~5 tick marks
         let tick_count = 5;
-        let value_range = max - min;
         let tick_step = value_range / f64::from(tick_count);
 
         for i in 0..=tick_count {
@@ -401,7 +402,7 @@ impl BoxPlotGenerator {
             cfg.height - cfg.margin_bottom / 3.0,
             cfg.font_family,
             cfg.font_size,
-            Self::escape_xml(&data.label)
+            escape_html(&data.label)
         ));
 
         svg
@@ -426,7 +427,7 @@ impl BoxPlotGenerator {
             cfg.margin_top / 2.0 + 5.0,
             cfg.font_family,
             cfg.font_size + 2.0,
-            Self::escape_xml(title),
+            escape_html(title),
             cfg.width / 2.0,
             cfg.height / 2.0,
             cfg.font_family,
@@ -447,15 +448,6 @@ impl BoxPlotGenerator {
         let padded_max = global_max + padding;
 
         (padded_min, padded_max)
-    }
-
-    /// Escape XML special characters
-    fn escape_xml(s: &str) -> String {
-        s.replace('&', "&amp;")
-            .replace('<', "&lt;")
-            .replace('>', "&gt;")
-            .replace('"', "&quot;")
-            .replace('\'', "&apos;")
     }
 }
 
@@ -591,12 +583,14 @@ mod tests {
         assert!(svg.contains("#4caf50")); // Mean marker fill color
     }
 
+    /// Every plan of a degree can have the same longest delay. The ticks were placed by
+    /// dividing by the spread, and came out as `y1="NaN"`.
     #[test]
-    fn test_escape_xml() {
-        assert_eq!(
-            BoxPlotGenerator::escape_xml("Test & <Data>"),
-            "Test &amp; &lt;Data&gt;"
-        );
+    fn test_a_metric_with_no_spread_still_gets_an_axis() {
+        let data = BoxPlotData::new("Delay", 5.0, 5.0, 5.0, 5.0, 5.0);
+        let svg = BoxPlotGenerator::new().generate_single("Delay", &data);
+        assert!(!svg.contains("NaN"), "{svg}");
+        assert!(svg.contains(">5.0</text>"), "{svg}");
     }
 
     #[test]

@@ -322,6 +322,12 @@ impl<'a> PlanValidator<'a> {
         result
     }
 
+    /// Whether `course_key` stands for credits rather than a course: named like a
+    /// placeholder, and not in the catalog, where `ELEC2200` or `CS70` can be a course.
+    fn is_placeholder(&self, course_key: &str) -> bool {
+        !self.courses.contains_key(course_key) && is_placeholder_course(course_key)
+    }
+
     /// Collect validation statistics
     fn collect_statistics(&self, plan: &PlanVariant, stats: &mut PlanValidationStats) {
         stats.total_courses = plan.courses.len();
@@ -341,7 +347,7 @@ impl<'a> PlanValidator<'a> {
             }
 
             // Check if placeholder
-            if is_placeholder_course(course_key) {
+            if self.is_placeholder(course_key) {
                 stats.placeholder_courses += 1;
             }
 
@@ -399,7 +405,7 @@ impl<'a> PlanValidator<'a> {
     ) {
         for course_key in &plan.courses {
             // Skip placeholder courses - they don't have prerequisites
-            if is_placeholder_course(course_key) {
+            if self.is_placeholder(course_key) {
                 continue;
             }
 

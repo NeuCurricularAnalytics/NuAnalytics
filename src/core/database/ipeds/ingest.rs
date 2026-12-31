@@ -124,7 +124,11 @@ fn pick_csv_entry<R: std::io::Read + std::io::Seek>(
     archive: &mut zip::ZipArchive<R>,
 ) -> Option<usize> {
     let names: Vec<(usize, String)> = (0..archive.len())
-        .filter_map(|i| archive.by_index(i).ok().map(|f| (i, f.name().to_string())))
+        .filter_map(|i| {
+            let entry = archive.by_index(i).ok()?;
+            let name = entry.name().ok()?.into_owned();
+            Some((i, name))
+        })
         .filter(|(_, name)| {
             std::path::Path::new(name)
                 .extension()
@@ -165,7 +169,10 @@ pub(crate) fn read_file_or_zip(path: &Path) -> DatabaseResult<String> {
         let mut file = archive
             .by_index(csv_index)
             .map_err(|e| DatabaseError::IngestError(format!("Cannot read zip entry: {e}")))?;
-        let entry_name = file.name().to_string();
+        let entry_name = file
+            .name()
+            .map_err(|e| DatabaseError::IngestError(format!("Cannot read zip entry: {e}")))?
+            .into_owned();
         let mut entry_bytes = Vec::new();
         file.read_to_end(&mut entry_bytes).map_err(|e| {
             DatabaseError::IngestError(format!(
@@ -1107,7 +1114,12 @@ mod tests {
             let mut archive =
                 zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("open zip");
             let idx = pick_csv_entry(&mut archive).expect("a csv");
-            let name = archive.by_index(idx).expect("entry").name().to_string();
+            let name = archive
+                .by_index(idx)
+                .expect("entry")
+                .name()
+                .expect("name")
+                .into_owned();
             assert!(
                 name.to_ascii_lowercase().contains("_rv"),
                 "picked {name} instead of the revised file"
@@ -1121,7 +1133,10 @@ mod tests {
         let bytes = zip_with(&[("hd2025.csv", "ONLY")]);
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("open zip");
         let idx = pick_csv_entry(&mut archive).expect("a csv");
-        assert_eq!(archive.by_index(idx).expect("entry").name(), "hd2025.csv");
+        assert_eq!(
+            archive.by_index(idx).expect("entry").name().expect("name"),
+            "hd2025.csv"
+        );
     }
 
     #[test]
@@ -1129,7 +1144,10 @@ mod tests {
         let bytes = zip_with(&[("readme.txt", "notes"), ("data.CSV", "rows")]);
         let mut archive = zip::ZipArchive::new(Cursor::new(bytes.as_slice())).expect("open zip");
         let idx = pick_csv_entry(&mut archive).expect("a csv");
-        assert_eq!(archive.by_index(idx).expect("entry").name(), "data.CSV");
+        assert_eq!(
+            archive.by_index(idx).expect("entry").name().expect("name"),
+            "data.CSV"
+        );
 
         let none = zip_with(&[("readme.txt", "notes")]);
         let mut archive = zip::ZipArchive::new(Cursor::new(none.as_slice())).expect("open zip");

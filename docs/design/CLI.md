@@ -1,10 +1,14 @@
 # Command Line Program Design
 
+Every command, and why the database commands work the way they do. It is also the guide to
+reading the database with [`db query`](#db-query) and [`db report`](#db-report--the-html-report-for-a-stored-program),
+and to removing old analysis runs with `db prune`. `nuanalytics <command> --help` lists
+every option.
 
 ## Commands
 The command line program has the following top-level commands:
 
-* `config`   — manage persistent settings stored in `~/.config/nuanalytics/`
+* `config`   — manage settings
 * `init`     — scaffold a new research project (degrees/, plans/, MCP wiring, skills)
 * `planner`  — handle a single CSV plan, output the traditional curricular-analytics report
 * `degree`   — operate on degree YAML files via nested subcommands (see below)
@@ -15,32 +19,34 @@ The command line program has the following top-level commands:
 
 Access:
 
-* `db login`        — sign in and save a session JWT under `auth_file`; `--email` uses a
-  password grant, so it works on a stack with no OAuth app registered
-* `db logout`       — clear the saved session (revokes nothing server-side)
-* `db whoami`       — show the signed-in user (no DB round-trip)
+* `db login`        — sign in and save the session; `--email` uses a password, so it works
+  on a backend with no OAuth app
+* `db logout`       — delete the saved session. The backend still accepts it until it
+  expires, up to an hour
+* `db whoami`       — show the signed-in user
 
 Deployment:
 
-* `db bootstrap`    — apply the schema and seed files in dependency order; `--print`
-  emits them for `psql` and makes no network calls
-* `db status`       — endpoint / anon key / auth file / probe. Exits 1 on a failed read
-* `db doctor`       — full deployment diagnosis, each check gating the next
+* `db bootstrap`    — apply the schema and seed files in order; `--print` writes them out
+  for `psql` and makes no network calls
+* `db status`       — the endpoint, the session, and whether a read works. Exits 1 if not
+* `db doctor`       — check the whole deployment. Exits 1 if a check fails
 * `db exec-sql`     — run arbitrary SQL via the Supabase **Management API**. Cloud only —
   it needs a project ref, which a self-hosted endpoint does not have. This is the
   **write/DDL** path; to read, use `db query --sql`
 
 Data in:
 
-* `db ipeds-import` — bulk import IPEDS HD + completions CSVs
-* `db import`       — import degree analysis reports into the program tables
+* `db ipeds-import` — import the IPEDS institutions and completions files
+* `db import`       — store degree programs and their analysis
 * `db cip`          — record the CIP codes schools confirm (`set`, `import`, `list`,
   `relink`, `remove`). Keyed on the program — school and `degree_id` — with a history
   (`--from YYYY-YYYY`); setting one corrects the stored programs, and every later import
   uses it in place of the document's guess. A program not built yet can be registered.
   See [Confirmed CIP codes](../database/setup.md#confirmed-cip-codes)
 * `db validate`     — check stored data against the IPEDS file it came from
-* `db prune`        — drop old analysis runs, keeping a bounded history per program
+* `db prune`        — remove old analysis runs. `--keep 3` keeps the newest three of each
+  program and variant; `--dry-run` only reports
 
 Data out:
 
@@ -49,18 +55,16 @@ Data out:
 
 #### `db query`
 
-Every subcommand prints JSON on stdout by default; `--format table` gives aligned columns
-for a terminal. Logs go to stderr, so `db query ... | jq` works unmodified. A failure is
-reported as a JSON payload with an `error` key **and** exit status 1, so a script can
-trust either.
+Every subcommand prints JSON on stdout; `--format table` prints columns for a terminal. Logs
+go to stderr, so `db query ... | jq` works. A failure prints JSON with an `error` key and
+exits 1.
 
 * `db query schools`      — institutions. `--name` is always a case-insensitive
   substring (`hawaii`), never exact; plus `--state`, `--control`, `--carnegie-class`,
   `--hbcu`, `--tribal`, `--with-programs`, `--limit`
 * `db query degrees`      — stored programs: `--school <unitid>`, `--cip`,
-  `--catalog-year`, `--degree-type`, `--kind`, `--limit`. Each carries its `degree_id`
-  and `cip_confirmed` (true when it carries the confirmed CIP in force for its catalog
-  year)
+  `--catalog-year`, `--degree-type`, `--kind`, `--name`, `--limit`. Each has its
+  `degree_id`, and `cip_confirmed`, which is true when the school confirmed its CIP code
 * `db query metrics`      — analysis runs for one program: `--degree` (program key or
   degree id), `--variant`, `--all`
 * `db query demographics` — IPEDS completions by race and gender: `--school`, `--cip`,
@@ -71,15 +75,11 @@ trust either.
 * `db query lookup`       — an IPEDS lookup table, i.e. what the numeric codes mean
 * `db query --sql <FILE>` — one read-only SELECT from a file, plus `--max-rows`
 
-Two behaviours are worth knowing before reading the output.
+`--year` is the IPEDS year in the file name: 2024 counts degrees awarded in 2023-2024. Award
+levels are 3 associate, 5 bachelor's, 7 master's, and 17 to 19 doctoral.
 
-**`db query schools --with-programs` restricts as well as annotates.** Only 582 of 6,515
-institutions hold a stored program, so a listing that merely attached them would be mostly
-empty arrays; the flag returns just the schools that have programs, and `--limit` counts
-those. It is a client-side join — `programs.unitid` carries no foreign key, so PostgREST
-embedding is unavailable — driven from `programs` and batched, because the alternative
-(scanning all 6,515 institutions to intersect) would cross `PGRST_DB_MAX_ROWS` and
-truncate silently.
+**`db query schools --with-programs` lists only the schools that have stored programs**, with
+those programs attached. Most institutions have none. `--limit` counts only the ones listed.
 
 #### `db report` — the HTML report for a stored program
 
@@ -100,14 +100,12 @@ blocking, so a script never hangs on a prompt nothing will answer.
 is a directory (created if needed) holding `<degree-id>-analysis.html`. The written path
 is echoed on stdout and the provenance line on stderr, so `REPORT=$(… db report …)` works.
 
-**It loads the stored run rather than re-running the analysis.** That is not just faster
-(no plan enumeration — this degree enumerated 3,974 plans); it is the only way to get a
-report whose numbers match `db query metrics`, because a fresh run does not reproduce the
-old one. The aggregate statistics *are* deterministic, but which plans a run samples is
-not, so re-running would give a different set of sample tabs every time.
+**It loads the stored run rather than analyzing the degree again.** That is faster, and it is
+what makes the report's numbers match `db query metrics`. A fresh run can differ from the
+stored one if the settings or the analyzer version differ.
 
-What makes this possible is that the report reads only reduced statistics, all of which
-are stored: `analysis_runs.degree_metrics` supplies the degree-level five-number
+*How it works, for contributors.* The report reads only reduced statistics, all of which are
+stored: `analysis_runs.degree_metrics` supplies the degree-level five-number
 summaries the box plots draw, `analysis_course_metrics` the per-course ones, and
 `analysis_plans` the curated shortest / longest / sample schedules. The canonical degree
 comes from `programs.document`, which the structural parts (course catalogue, DAG,
@@ -119,17 +117,11 @@ per-plan observation and only the reduction is persisted — which is why
 **Which prerequisite edge gets drawn, when there is a choice.** A course whose
 prerequisite is an OR group (`CS430` needs `CS314 | CS370`) can have several options in
 the same plan. The graph draws one edge, and it picks the option the schedule actually
-clears — every course in the chosen path placed strictly *before* the dependent's term.
-Previously the first option in the source text won regardless, so the picture could show
-`CS314 → CS430` while the scheduler had satisfied the group with `CS370` a term earlier
-and placed `CS430` alongside `CS314` — an edge that looked like a violation but was not.
-Across the stored corpus an option scheduled early enough was available but unchosen for
-2,033 course-instances in 179 of 1,088 programs; a further 378 have no option preceding
-the dependent at all, and those keep the old edge rather than lose it.
+clears — every course in the chosen path placed strictly *before* the dependent's term. If
+no option comes earlier, it draws the first one.
 
-This changes the *picture* only. Course placement comes from the stored schedule and is
-computed before any edge is resolved, and nothing outside the visualization calls this
-path — metrics use `plan_dag.rs` — so no metric moves and the stored corpus stays valid.
+This is about the *picture* only. Course placement comes from the stored schedule, and
+metrics use `plan_dag.rs`, so no figure depends on it.
 
 Three fields the schema does not carry are filled with defaults that were each checked
 against the renderer first: `PlanScore::avg_chain_length`,
@@ -142,6 +134,10 @@ producing HTML.
 nuanalytics db query --sql ./report.sql --max-rows 500
 ```
 
+The file holds one `SELECT` (or `WITH … SELECT`). It returns at most 1,000 rows unless
+`--max-rows` says otherwise, up to 10,000, and stops after 30 seconds. The database refuses
+any write. The rest of this section is for contributors.
+
 **Why a Postgres function rather than a SQL endpoint.** PostgREST exposes none, and
 `db exec-sql` reaches the Supabase *Management API*, which needs a project ref a
 self-hosted deployment does not have. `query_readonly(q text, max_rows integer)` — defined
@@ -152,7 +148,7 @@ serves cloud and self-hosted alike.
 **The read-only guarantee is the engine's, not the CLI's** — and it is worth being exact
 about which engine mechanism, because the obvious answer is wrong. Declaring the function
 `STABLE` makes **PostgREST** run the call in a `READ ONLY` transaction, and Postgres then
-refuses every write. Verified against the live stack:
+refuses every write:
 
 | sent to `/rest/v1/rpc/query_readonly` | result |
 |---|---|
@@ -201,23 +197,19 @@ an institution filter with `cip`, which is one school, or `--limit` with `total`
 would answer for the one school under a heading that said otherwise.
 
 ### `degree` subcommands
-* `degree validate    <FILES>...`         — structural validation (schema, prereq cycles, cross-listings)
-* `degree audit       <FILES>...`         — validation + upper-level courses without prerequisites + deep chains
-* `degree print-graph <FILES>...`         — print the prerequisite graph as an association list
-* `degree analyze     <FILES>...`         — plan enumeration, metrics, HTML report, metrics files;
-  `--from-db <NAME>` analyzes a stored program instead, `-j` runs a worker pool
-* `degree trim        <FILES>... [-o <PATH>]` — collapse alternatives to one walkable path per course;
+* `degree validate    <FILES>...`         — check a degree file's structure
+* `degree audit       <FILES>...`         — validate, then list curriculum warnings
+* `degree print-graph <FILES>...`         — print each course's prerequisites
+* `degree analyze     <FILES>...`         — plans, metrics, an HTML report and metrics files;
+  `--from-db <NAME>` analyzes a stored program instead, `-j` runs several files at once
+* `degree trim        <FILES>... [-o <PATH>]` — one prerequisite path per course;
   `-o` is a file (one input) or a directory (`<stem>_trimmed.<ext>` per input)
-* `degree convert     <FILES>... [-o <PATH>]` — scraped ai-landscape program JSON → unified JSON
+* `degree convert     <FILES>... [-o <PATH>]` — YAML, unified JSON or scraped program JSON to
+  unified JSON, or to YAML with `--format yaml`
 * `degree schema      [-o <PATH>]`        — the unified degree JSON Schema
+* `degree normalize   <FILES>... [-o <PATH>]` — a plain course list, for comparing versions
 
 [docs/degree.md](../degree.md) documents each.
-
-### Future additions
-* school — schools and the programs within them, with degrees attached to programs
-* stats — built-in queries across the stored schools and programs
-
-`db query schools|degrees|metrics` covers part of both today.
 
 ## Config
 

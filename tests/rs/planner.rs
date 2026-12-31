@@ -94,3 +94,53 @@ fn test_parse_nonexistent_file() {
     let result = parse_curriculum_csv(csv_path);
     assert!(result.is_err(), "Should fail for nonexistent file");
 }
+
+/// Run `nuanalytics planner` with no user configuration, writing under `out`.
+fn run_planner_cli(out: &std::path::Path, args: &[&str]) -> std::process::Output {
+    std::process::Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+        .env("XDG_CONFIG_HOME", out.join("config"))
+        .arg("planner")
+        .args(args)
+        .arg("--metrics-dir")
+        .arg(out.join("metrics"))
+        .arg("--report-dir")
+        .arg(out.join("reports"))
+        .output()
+        .expect("the binary runs")
+}
+
+/// A script tells from the exit status that a file failed, and the other files are still
+/// processed.
+#[test]
+fn test_planner_exits_1_when_any_input_failed_and_processes_the_rest() {
+    let good = "samples/plans/Colostate_CSDegree.csv";
+    for flags in [&["--no-report"][..], &["--no-csv"], &[]] {
+        let out = tempfile::tempdir().expect("tempdir");
+        let run = run_planner_cli(out.path(), &[&["no-such-file.csv", good], flags].concat());
+        assert_eq!(run.status.code(), Some(1), "{flags:?}: {run:?}");
+        assert!(
+            String::from_utf8_lossy(&run.stderr).contains("no-such-file.csv"),
+            "{run:?}"
+        );
+        for (skip, file) in [
+            ("--no-csv", "metrics/Colostate_CSDegree_w_metrics.csv"),
+            ("--no-report", "reports/Colostate_CSDegree_report.html"),
+        ] {
+            assert_eq!(
+                out.path().join(file).exists(),
+                !flags.contains(&skip),
+                "{flags:?}: {file}"
+            );
+        }
+    }
+
+    let out = tempfile::tempdir().expect("tempdir");
+    let run = run_planner_cli(out.path(), &[good]);
+    assert_eq!(run.status.code(), Some(0), "{run:?}");
+    let run = run_planner_cli(out.path(), &[good, "-o", "a.csv", "-o", "b.csv"]);
+    assert_eq!(
+        run.status.code(),
+        Some(1),
+        "outputs do not match inputs: {run:?}"
+    );
+}

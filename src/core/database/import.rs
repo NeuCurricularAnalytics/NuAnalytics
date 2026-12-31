@@ -295,8 +295,9 @@ pub struct ImportOutcome {
     pub variant: String,
     /// Institution name from the degree (raw), for display.
     pub institution: Option<String>,
-    /// Plan variations enumerated/sampled by the analysis run; `None` when the
-    /// upload carried no metrics (a degree-only upload).
+    /// Plan variations enumerated/sampled by the uploaded analysis run, stored or not
+    /// ([`Self::run_written`]); `None` when the upload carried no metrics (a degree-only
+    /// upload).
     pub variations_run: Option<i32>,
     /// Plan sampling strategy used by the analysis run, if any.
     pub sample_type: Option<String>,
@@ -592,8 +593,7 @@ fn derive_program_kind(degree: &crate::core::models::Degree) -> String {
         degree
             .tags
             .as_ref()
-            .map(|t| t.join(" ").to_lowercase())
-            .unwrap_or_default()
+            .map_or_default(|t| t.join(" ").to_lowercase())
     );
     for &kind in super::program_kinds::ALL {
         if haystack.contains(kind) {
@@ -1105,12 +1105,12 @@ fn build_analysis_run(args: BuildRunArgs) -> Result<StoredAnalysisRun, DatabaseE
 
     let config_fingerprint = content_hash(&format!(
         "{program_key}|{analyzed_document_hash}|{variant}|{}|{}|{}|{}|{}|{}|{}|{}",
-        variations_run.map(|v| v.to_string()).unwrap_or_default(),
+        variations_run.map_or_default(|v| v.to_string()),
         sample_type.clone().unwrap_or_default(),
         params.calc_strategy.clone().unwrap_or_default(),
         params.sampling_strategy.clone().unwrap_or_default(),
-        params.max_plans.map(|v| v.to_string()).unwrap_or_default(),
-        params.full_run.map(|v| v.to_string()).unwrap_or_default(),
+        params.max_plans.map_or_default(|v| v.to_string()),
+        params.full_run.map_or_default(|v| v.to_string()),
         params
             .included_courses
             .clone()
@@ -1405,7 +1405,7 @@ pub async fn execute_import(
     // 3. the program's confirmed CIPs, then the plan.
     let (confirmed_cips, registry_note) =
         confirmed_cips_for(client, &degree, opts, intl.as_ref(), resolved_unitid).await;
-    let (plan, mut conversion_warnings) = build_import_plan_with(
+    let (mut plan, mut conversion_warnings) = build_import_plan_with(
         report_text,
         opts,
         resolved_unitid,
@@ -1416,17 +1416,29 @@ pub async fn execute_import(
     let program_key = plan
         .program
         .as_ref()
-        .map(|p| p.program_key.clone())
-        .unwrap_or_default();
+        .map_or_default(|p| p.program_key.clone());
 
     // 4. existence decision.
     let document_hash = plan
         .program
         .as_ref()
-        .map(|p| p.document_hash.clone())
-        .unwrap_or_default();
+        .map_or_default(|p| p.document_hash.clone());
     let existing = fetch_existing_program(client, &program_key).await?;
-    let decision = decide_existence(existing.as_ref(), &document_hash, plan.is_full, opts);
+    let mut decision = decide_existence(existing.as_ref(), &document_hash, plan.is_full, opts);
+    // Read before a run that will not be stored is dropped, so the outcome can still say
+    // the upload had one.
+    let (variations_run, sample_type) = plan
+        .run
+        .as_ref()
+        .map_or((None, None), |r| (r.variations_run, r.sample_type.clone()));
+    if !decision.write_run && plan.run.is_some() {
+        plan.run = None;
+        plan.plans.clear();
+        plan.course_metrics.clear();
+        decision
+            .messages
+            .push("the analysis run was not stored: it is of a different document".to_string());
+    }
 
     let mut outcome = ImportOutcome {
         program_key: program_key.clone(),
@@ -1435,8 +1447,8 @@ pub async fn execute_import(
         institution_ref: intl.map(|r| r.reference),
         variant: opts.variant.clone(),
         institution: display_institution(&degree, opts),
-        variations_run: plan.run.as_ref().and_then(|r| r.variations_run),
-        sample_type: plan.run.as_ref().and_then(|r| r.sample_type.clone()),
+        variations_run,
+        sample_type,
         courses_written: plan.courses.len(),
         requirements_written: plan.requirements.len(),
         run_written: plan.run.is_some(),
@@ -1527,12 +1539,17 @@ struct ExistenceDecision {
     write_program: bool,
     /// Whether to upsert a minimal flagged programs row (non-full, missing).
     write_minimal_program: bool,
+    /// Whether to store the analysis run.
+    write_run: bool,
     messages: Vec<String>,
 }
 
-/// Decide what to do with an existing program. `write_program` gates whether we
-/// upsert the canonical programs row; the run/metrics are always allowed even
-/// when the program itself is skipped.
+/// Decide what to do with an existing program, and whether the run can be stored.
+///
+/// A run is always read beside the degree it analyzed. A non-full run carries that degree
+/// itself, so it can be attached whatever the stored program says. A full run does not: it
+/// is read beside `programs.document`, so it is stored only when that document is the one
+/// it analyzed — written by this import, or already identical.
 fn decide_existence(
     existing: Option<&ExistingProgram>,
     document_hash: &str,
@@ -1542,6 +1559,13 @@ fn decide_existence(
     let mut messages = Vec::new();
     let (result, write_program) = match existing {
         None => (ImportResult::Created, is_full),
+        Some(_) if !is_full => {
+            messages.push(format!(
+                "attached the `{}` run; the stored program is left as it is",
+                opts.variant
+            ));
+            (ImportResult::Skipped, false)
+        }
         Some(_) if opts.skip_existing => {
             messages.push("program exists; --skip-existing set".to_string());
             (ImportResult::Skipped, false)
@@ -1562,8 +1586,10 @@ fn decide_existence(
             ),
             false,
         ),
-        Some(_) => (ImportResult::Updated, is_full),
+        Some(_) => (ImportResult::Updated, true),
     };
+    let write_run =
+        !is_full || write_program || existing.is_some_and(|e| e.document_hash == document_hash);
     // For a non-full variant whose program is missing, write a minimal flagged
     // program row so the run isn't orphaned.
     let write_minimal_program = !is_full && existing.is_none();
@@ -1571,6 +1597,7 @@ fn decide_existence(
         result,
         write_program,
         write_minimal_program,
+        write_run,
         messages,
     }
 }
@@ -1650,9 +1677,16 @@ async fn write_import_plan(
     // flagged row for a non-full variant whose program does not yet exist.
     if let Some(program_row) = plan.program {
         if write_program {
+            let (key, generation) = (program_row.program_key.clone(), program_row.generation);
             client
                 .upsert_batch(tables::PROGRAMS, vec![program_row], &["program_key"])
                 .await?;
+            if let Err(e) = remove_superseded_rows(client, &key, generation).await {
+                outcome.messages.push(format!(
+                    "rows for courses or requirements the program no longer has could not be \
+                     removed: {e}"
+                ));
+            }
         } else if write_minimal_program {
             client
                 .upsert_batch(tables::PROGRAMS, vec![program_row], &["program_key"])
@@ -1663,6 +1697,22 @@ async fn write_import_plan(
         }
     }
 
+    Ok(())
+}
+
+/// Delete the program's course and requirement rows from before `generation`: those the
+/// new document no longer has, since every row it does have was just written.
+async fn remove_superseded_rows(
+    client: &DbClient,
+    program_key: &str,
+    generation: i64,
+) -> DatabaseResult<()> {
+    let superseded = QueryFilters::new()
+        .eq("program_key", Some(program_key))
+        .lte("generation", Some(generation - 1));
+    for table in [tables::PROGRAM_COURSES, tables::PROGRAM_REQUIREMENTS] {
+        client.delete_where(table, &superseded).await?;
+    }
     Ok(())
 }
 
@@ -1934,6 +1984,65 @@ mod tests {
     }
 
     #[test]
+    fn a_full_run_is_stored_only_beside_the_document_it_analyzed() {
+        let existing = ExistingProgram {
+            document_hash: "old".to_string(),
+            verified: false,
+        };
+        let with = |replace, skip_existing| ImportOptions {
+            replace,
+            skip_existing,
+            ..opts()
+        };
+        let stored =
+            |hash, o: &ImportOptions| decide_existence(Some(&existing), hash, true, o).write_run;
+        assert!(stored("old", &with(false, false)), "same document");
+        assert!(stored("old", &with(false, true)), "same document, skipped");
+        assert!(stored("new", &with(true, false)), "document replaced too");
+        assert!(!stored("new", &with(false, false)), "document kept");
+        assert!(!stored("new", &with(false, true)), "document kept, skipped");
+        assert!(decide_existence(None, "new", true, &opts()).write_run);
+    }
+
+    #[test]
+    fn a_trimmed_run_attaches_to_an_existing_program_without_confirmation() {
+        let trimmed = ImportOptions {
+            variant: "trimmed".to_string(),
+            ..opts()
+        };
+        for verified in [false, true] {
+            let existing = ExistingProgram {
+                document_hash: "full".to_string(),
+                verified,
+            };
+            let d = decide_existence(Some(&existing), "trimmed", false, &trimmed);
+            assert!(matches!(d.result, ImportResult::Skipped), "{:?}", d.result);
+            assert!(d.write_run && !d.write_program && !d.write_minimal_program);
+        }
+        let d = decide_existence(None, "trimmed", false, &trimmed);
+        assert!(matches!(d.result, ImportResult::Created) && d.write_minimal_program);
+    }
+
+    #[tokio::test]
+    async fn a_replaced_program_loses_the_rows_its_new_document_does_not_have() {
+        let backend = crate::core::database::test_backend::routed(Vec::new()).await;
+        remove_superseded_rows(&backend.client, "prog:1|2025|BS|cs", 100)
+            .await
+            .unwrap();
+        let requests = backend.requests();
+        assert_eq!(requests.len(), 2, "{requests:?}");
+        for (request, table) in requests
+            .iter()
+            .zip(["program_courses", "program_requirements"])
+        {
+            assert!(request.starts_with("DELETE "), "{request}");
+            assert!(request.contains(table), "{request}");
+            assert!(request.contains("program_key=eq.prog%3A1"), "{request}");
+            assert!(request.contains("generation=lte.99"), "{request}");
+        }
+    }
+
+    #[test]
     fn a_degree_id_override_is_the_discriminator() {
         let o = ImportOptions {
             degree_id: Some("test-cs".to_string()),
@@ -2117,7 +2226,7 @@ mod tests {
         };
         let (rows, note) =
             confirmed_cips_for(&client, &degree, &with_id, None, Some(167_358)).await;
-        assert!(rows.is_empty());
+        crate::test_util::assert_empty(&rows);
         assert!(note.unwrap().contains("confirmed CIPs not checked"));
     }
 
@@ -2499,7 +2608,7 @@ mod tests {
                 matches!(outcome.result, ImportResult::Rejected(_)),
                 "{bad:?}"
             );
-            assert!(outcome.program_key.is_empty());
+            assert_eq!(outcome.program_key, "");
             assert!(!outcome.run_written && outcome.courses_written == 0);
         }
     }

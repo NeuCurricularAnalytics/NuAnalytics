@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::core::degree::CourseReference;
 use crate::core::models::degree::Requirement;
 use crate::core::models::School;
 
@@ -141,18 +142,11 @@ pub fn parse_prerequisites_from_raw(raw: &str) -> Vec<String> {
 ///
 /// Returns `Some(set)` if the input is an equivalent group, `None` otherwise.
 fn parse_equivalent_courses(course_ref: &str) -> Option<HashSet<String>> {
-    if course_ref.starts_with('{') && course_ref.ends_with('}') {
-        let inner = &course_ref[1..course_ref.len() - 1];
-        let courses: HashSet<String> = inner
-            .split(',')
-            .map(|s| s.trim().to_string())
-            .filter(|s| !s.is_empty())
-            .collect();
-        if courses.len() > 1 {
-            return Some(courses);
-        }
-    }
-    None
+    let Ok(CourseReference::Equivalent(courses)) = CourseReference::parse(course_ref) else {
+        return None;
+    };
+    let courses: HashSet<String> = courses.into_iter().collect();
+    (courses.len() > 1).then_some(courses)
 }
 
 #[cfg(test)]

@@ -9,14 +9,14 @@
 //! | Parameter | Key codes |
 //! |-----------|-----------|
 //! | `carnegie_class` | 15=R1, 16=R2, 17=Doctoral/Professional (2021 Basic) |
-//! | `award_level` | 3=associate, 5=bachelors, 7=masters, 9=doctoral |
+//! | `award_level` | 3=associate, 5=bachelors, 7=masters, 17/18/19=doctoral (research / professional / other) |
 //! | `control` | 1=public, 2=private nonprofit, 3=for-profit |
 //! | `inst_size` | 1=<1000, 2=1000-4999, 3=5000-9999, 4=10000-19999, 5=20000+ |
 
 use std::sync::Arc;
 
 use crate::core::database::{DbClient, QueryFilters};
-use crate::core::json::to_json_pretty;
+use crate::core::json::{error_code, to_json_pretty};
 use serde::Deserialize;
 
 /// Names of queryable lookup tables
@@ -49,6 +49,7 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetLookupCodesRequest) ->
     if !KNOWN_TABLES.contains(&table) {
         return serde_json::json!({
             "error": format!("Unknown lookup table: \"{}\"", table),
+            "code": error_code::BAD_ARGUMENTS,
             "valid_tables": KNOWN_TABLES,
             "tip": "Look up `carnegie_class` first to find R1/R2 codes before filtering institutions"
         })
@@ -64,4 +65,23 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetLookupCodesRequest) ->
         "table": table,
         "rows": result
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_unknown_table_is_a_bad_argument_and_reaches_no_backend() {
+        let client = Arc::new(crate::core::database::test_backend::unreachable());
+        let out = execute_json(
+            &client,
+            GetLookupCodesRequest {
+                table: "foo".to_string(),
+            },
+        )
+        .await;
+        let out: serde_json::Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(out["code"], error_code::BAD_ARGUMENTS, "{out}");
+    }
 }

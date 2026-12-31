@@ -1,7 +1,7 @@
 //! Course model
 
-use crate::core::prerequisite_parser::PrereqExpr;
-use serde::{Deserialize, Deserializer, Serialize};
+use crate::core::prerequisite_parser::{exceeds_max_nesting, PrereqExpr, MAX_NESTING_DEPTH};
+use serde::{de::Error, Deserialize, Deserializer, Serialize};
 
 /// Variable credit range for courses with flexible credits
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -79,6 +79,10 @@ where
 }
 
 /// Deserializer for `prerequisites_raw` that captures string prerequisites
+///
+/// Refuses what it could only drop: a list of courses, which does not say whether all or
+/// one of them is needed, and an expression nested too deep to parse. Read as "no
+/// prerequisites", either would give a degree wrong figures with nothing to show for it.
 fn deserialize_prerequisites_raw<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -89,21 +93,40 @@ where
         /// A boolean-expression string (YAML form), e.g. "(CS101 | CS102) & CS103",
         /// or a bare single-course leaf, e.g. "CS101".
         String(String),
-        /// Legacy resolved prerequisite list (ignored; not the raw form).
+        /// A list of courses. Only an empty one is accepted, as "none".
         Vec(Vec<String>),
         /// Unified-JSON structured form: a `{"and"|"or": [...]}` tagged object.
         Expr(PrereqExpr),
         Null,
     }
 
-    match PrereqRaw::deserialize(deserializer)? {
-        PrereqRaw::String(s) => Ok(Some(s)),
-        PrereqRaw::Vec(_v) => Ok(None), // Vec is resolved prerequisites, not raw
+    let raw = match PrereqRaw::deserialize(deserializer)? {
+        PrereqRaw::String(s) => s,
+        PrereqRaw::Vec(courses) if courses.is_empty() => return Ok(None),
+        PrereqRaw::Vec(courses) => {
+            let instead = match courses.as_slice() {
+                [course] => format!("\"{course}\""),
+                _ => format!(
+                    "\"{}\" when all are needed, \"{}\" when one is enough",
+                    courses.join(" & "),
+                    courses.join(" | ")
+                ),
+            };
+            return Err(D::Error::custom(format!(
+                "prerequisites are a list; write them as an expression instead: {instead}"
+            )));
+        }
         // Collapse the structured tree back into the canonical boolean string so
         // the rest of the pipeline (trim, course graph, resolver) is unchanged.
-        PrereqRaw::Expr(expr) => Ok(Some(expr.to_expression_string())),
-        PrereqRaw::Null => Ok(None),
+        PrereqRaw::Expr(expr) => expr.to_expression_string(),
+        PrereqRaw::Null => return Ok(None),
+    };
+    if exceeds_max_nesting(&raw) {
+        return Err(D::Error::custom(format!(
+            "prerequisites nest parentheses more than {MAX_NESTING_DEPTH} deep"
+        )));
     }
+    Ok(Some(raw))
 }
 
 /// Represents a course in a curriculum
@@ -145,7 +168,8 @@ pub struct Course {
     #[serde(default, deserialize_with = "deserialize_vec_string")]
     pub strict_corequisites: Vec<String>,
 
-    /// Credit hours (can be fractional)
+    /// Credit hours (can be fractional). A degree that states only a `credit_range` for the
+    /// course has the least of it here once read ([`Self::actual_credits`]).
     #[serde(alias = "credits", default)]
     pub credit_hours: f32,
 
@@ -286,8 +310,7 @@ impl Course {
     pub fn cross_listed_courses(&self) -> Vec<&str> {
         self.cross_listed_as
             .as_ref()
-            .map(|list| list.iter().map(std::string::String::as_str).collect())
-            .unwrap_or_default()
+            .map_or_default(|list| list.iter().map(std::string::String::as_str).collect())
     }
 
     /// Check if this course is cross-listed with a specific course
@@ -307,15 +330,15 @@ impl Course {
         format!("{}{}", self.prefix, self.number)
     }
 
-    /// Get actual credits, accounting for variable credit ranges
-    ///
-    /// If `credit_range` is set, returns the minimum; otherwise returns `credit_hours`
+    /// The credits the course counts for: `credit_hours` when the degree states them,
+    /// otherwise the least of `credit_range`.
     #[must_use]
     #[allow(clippy::cast_precision_loss)]
     pub fn actual_credits(&self) -> f32 {
-        self.credit_range
-            .as_ref()
-            .map_or(self.credit_hours, |range| range.min as f32)
+        match &self.credit_range {
+            Some(range) if self.credit_hours <= 0.0 => range.min as f32,
+            _ => self.credit_hours,
+        }
     }
 
     /// Add a prerequisite by course key
@@ -371,9 +394,47 @@ mod tests {
         assert_eq!(course.prefix, "CS");
         assert_eq!(course.number, "1800");
         assert!((course.credit_hours - 4.0).abs() < f32::EPSILON);
-        assert!(course.prerequisites.is_empty());
-        assert!(course.corequisites.is_empty());
+        crate::test_util::assert_empty(&course.prerequisites);
+        crate::test_util::assert_empty(&course.corequisites);
         assert!(course.canonical_name.is_none());
+    }
+
+    fn read(prerequisites: &serde_json::Value) -> Result<Option<String>, String> {
+        let course = serde_json::json!({
+            "name": "Data Structures", "prefix": "CS", "number": "2510",
+            "prerequisites": prerequisites,
+        });
+        serde_json::from_value::<Course>(course)
+            .map(|c| c.prerequisites_raw)
+            .map_err(|e| e.to_string())
+    }
+
+    /// A list does not say whether all or one of its courses is needed. It used to be
+    /// dropped, which left the course with no prerequisites and nothing to say so.
+    #[test]
+    fn test_a_list_of_prerequisites_is_refused_unless_empty() {
+        let error = read(&serde_json::json!(["CS1800", "CS2500"])).expect_err("a list");
+        assert!(error.contains("CS1800 & CS2500"), "{error}");
+        assert_eq!(read(&serde_json::json!([])), Ok(None));
+        assert_eq!(read(&serde_json::Value::Null), Ok(None));
+        let expression = "CS1800 & CS2500".to_string();
+        assert_eq!(
+            read(&serde_json::json!({"and": ["CS1800", "CS2500"]})),
+            Ok(Some(expression))
+        );
+    }
+
+    /// Written as a string, or inside the leaf of a tree.
+    #[test]
+    fn test_prerequisites_nested_too_deep_are_refused() {
+        let deep = format!("{}CS1800{}", "(".repeat(100_000), ")".repeat(100_000));
+        for value in [
+            serde_json::json!(deep),
+            serde_json::json!({"and": [deep, "CS2500"]}),
+        ] {
+            let error = read(&value).expect_err("too deep");
+            assert!(error.contains("64 deep"), "{error}");
+        }
     }
 
     #[test]

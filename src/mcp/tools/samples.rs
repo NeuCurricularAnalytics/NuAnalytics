@@ -196,8 +196,8 @@ mod tests {
         assert_eq!(response.samples.len(), 3);
         for entry in &response.samples {
             assert!(entry.content.is_none());
-            assert!(!entry.institution.is_empty());
-            assert!(!entry.program.is_empty());
+            assert_ne!(entry.institution, "");
+            assert_ne!(entry.program, "");
             assert!(entry.total_credits > 0);
         }
         let keys: Vec<&str> = response.samples.iter().map(|s| s.key).collect();

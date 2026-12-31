@@ -48,13 +48,12 @@ fn exit_on_error(result: Result<String, String>) {
 fn project_file_note() -> String {
     Config::get_local_config_file_path()
         .filter(|p| p.exists())
-        .map(|p| {
+        .map_or_default(|p| {
             format!(
                 "\n  note: {} takes precedence over the user file for any key it sets",
                 p.display()
             )
         })
-        .unwrap_or_default()
 }
 
 /// Handle the config get subcommand
@@ -68,9 +67,11 @@ fn project_file_note() -> String {
 pub fn handle_config_get(config: &Config, key: Option<String>) {
     if let Some(k) = key {
         // Print specific config value
-        match config.get(&k) {
-            Some(value) => println!("{value}"),
-            None => eprintln!("Unknown config key: '{k}'"),
+        if let Some(value) = config.get(&k) {
+            println!("{value}");
+        } else {
+            eprintln!("✗ Unknown config key: '{k}'");
+            std::process::exit(1);
         }
     } else {
         // Print all config values
@@ -88,7 +89,8 @@ pub fn handle_config_get(config: &Config, key: Option<String>) {
 /// See above; the user file is left unchanged.
 pub fn handle_config_set(user_file: &Path, key: &str, value: &str) -> Result<String, String> {
     edit_user_file(user_file, |user| user.set(key, value))?;
-    Ok(confirmation(&format!("Set {key} = {value}"), user_file))
+    let shown = Config::displayed_value(key, value);
+    Ok(confirmation(&format!("Set {key} = {shown}"), user_file))
 }
 
 /// Handle the config unset subcommand: reset one key to its default in the user file.

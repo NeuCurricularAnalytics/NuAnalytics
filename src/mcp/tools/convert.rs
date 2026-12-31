@@ -18,7 +18,8 @@ use crate::core::json::{deserialize_opt_bool, to_json_pretty};
 use crate::core::DegreeProgram;
 use crate::mcp::cache::yaml_cache;
 use crate::mcp::tools::shared::{
-    deliver_output, DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_VALIDATE_DEGREE,
+    deliver_output, format_degree_parse_error, shorten_quotes, DegreeSourceArgs, FileKind,
+    ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_VALIDATE_DEGREE,
 };
 
 /// Format a converted degree is written in.
@@ -184,15 +185,17 @@ enum Parsed {
 /// Parse `text` — YAML, unified JSON, an ai-landscape program or cluster file.
 fn parse(text: &str, program: Option<&str>) -> Result<Parsed, String> {
     if !text.trim_start().starts_with('{') {
-        let (prog, warnings) = parse_degree_auto(text).map_err(|e| e.to_string())?;
+        let (prog, warnings) =
+            parse_degree_auto(text).map_err(|e| format_degree_parse_error(&e))?;
         return Ok(Parsed::single(prog, warnings));
     }
     let value: serde_json::Value =
-        serde_json::from_str(text).map_err(|e| format!("Invalid JSON: {e}"))?;
+        serde_json::from_str(text).map_err(|e| shorten_quotes(&format!("Invalid JSON: {e}")))?;
     if let Some(programs) = extract_cluster_programs(&value) {
         return pick_cluster_program(&programs, program);
     }
-    let (prog, warnings) = parse_degree_json_with_warnings(text).map_err(|e| e.to_string())?;
+    let (prog, warnings) =
+        parse_degree_json_with_warnings(text).map_err(|e| format_degree_parse_error(&e))?;
     Ok(Parsed::single(prog, warnings))
 }
 
@@ -231,7 +234,8 @@ pub fn execute(text: &str, opts: &ConvertOptions<'_>) -> ConvertResponse {
     };
     // Cached in either format: every degree tool reads YAML and JSON alike.
     let cache_id = Some(yaml_cache().insert(rendered.clone()));
-    let (content, path) = match deliver_output(rendered, opts.output_path, opts.overwrite) {
+    let delivered = deliver_output(rendered, opts.output_path, opts.overwrite, FileKind::Degree);
+    let (content, path) = match delivered {
         Ok(delivered) => delivered,
         Err(refusal) => {
             return ConvertResponse {

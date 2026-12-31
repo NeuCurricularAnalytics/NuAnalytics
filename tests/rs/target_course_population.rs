@@ -76,7 +76,7 @@ const CASES: &[Case] = &[
         label: "CoC",
         degree_json: COC,
         course: "CSCI218",
-        earliest_term: 6,
+        earliest_term: 8,
     },
     Case {
         label: "CoC",

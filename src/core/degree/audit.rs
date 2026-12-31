@@ -5,6 +5,7 @@
 //! avoid duplicating prerequisite-chain analysis, course-level detection, and
 //! requirement-course collection across the two entry points.
 
+use super::course_reference::for_each_course;
 use crate::core::models::degree::Requirement;
 use crate::core::models::CourseGraphResult;
 use crate::core::DegreeProgram;
@@ -121,7 +122,7 @@ pub fn find_deep_chains(
                     course: key.to_string(),
                     branch_lengths: chain.format_lengths(),
                     chain: chain.format(),
-                    branches: chain.branches.clone(),
+                    branches: chain.branches,
                 });
             }
         }
@@ -148,31 +149,15 @@ pub fn collect_requirement_courses(program: &DegreeProgram) -> HashSet<String> {
     courses
 }
 
-/// Recursively collect course keys from a single requirement.
+/// Recursively collect course keys from a single requirement, taking bundles and
+/// equivalents apart.
 pub fn collect_from_requirement<S: ::std::hash::BuildHasher>(
     req: &Requirement,
     courses: &mut HashSet<String, S>,
 ) {
-    if let Some(req_courses) = &req.courses {
-        courses.extend(req_courses.iter().cloned());
-    }
-    if let Some(from) = &req.from {
-        if let Some(from_courses) = &from.courses {
-            courses.extend(from_courses.iter().cloned());
-        }
-        if let Some(groups) = &from.groups {
-            for group in groups {
-                courses.extend(group.courses.iter().cloned());
-            }
-        }
-    }
-    if let Some(options) = &req.options {
-        for option in options {
-            for nested_req in &option.requirements {
-                collect_from_requirement(nested_req, courses);
-            }
-        }
-    }
+    for_each_course(req, &mut |course| {
+        courses.insert(course.to_string());
+    });
 }
 
 /// Check whether a course is in scope for audit analysis.
@@ -653,6 +638,22 @@ courses:
             findings.is_empty(),
             "letter-suffix sibling courses must not slot as intermediates; got {findings:?}"
         );
+    }
+
+    /// The courses of a bundle are required courses. Collected as one key, `[CHEM111,
+    /// CHEM111L]`, they were out of scope for every check that asks what is required.
+    #[test]
+    fn test_collect_requirement_courses_takes_bundles_and_equivalents_apart() {
+        let program = parse_degree_yaml(
+            "degree: {id: t, name: T, degree_type: BS, system_type: semester}\n\
+             requirements:\n  core: {type: all, courses: [\"[CHEM111, CHEM111L]\", \
+             \"{MATH156, MATH160}\"]}\n\
+             courses: {}\n",
+        )
+        .expect("a degree");
+        let mut courses: Vec<String> = collect_requirement_courses(&program).into_iter().collect();
+        courses.sort();
+        assert_eq!(courses, ["CHEM111", "CHEM111L", "MATH156", "MATH160"]);
     }
 
     #[test]

@@ -53,7 +53,7 @@ pub struct CompareDegreesRequest {
     pub metrics: Option<CompareMetrics>,
     /// Stored metrics: which variant's run.
     #[schemars(
-        description = "Stored metrics only: the run variant, \"full\" (default) or \"trimmed\""
+        description = "Stored metrics only: the run variant, \"full\" (default) or \"trimmed\", read for every stored program among the sources"
     )]
     pub variant: Option<String>,
     /// Fresh metrics: cap on plans per degree.
@@ -122,6 +122,30 @@ pub fn refuse_fresh_settings(
         ),
         None if degrees.iter().any(|d| d.program_key.is_some()) => "max_plans shapes a fresh run, and a stored program among the sources is read from its stored run. Pass metrics=\"fresh\" to enumerate every degree afresh.".to_string(),
         None => return None,
+    };
+    Some(crate::mcp::tools::shared::bad_arguments(message))
+}
+
+/// Refuse `variant` where no entry would be read from a stored run.
+///
+/// That is `metrics` "fresh" or "none", or `metrics` omitted with no stored program among
+/// the sources. With `metrics="stored"` it stands: an entry that is not a stored program
+/// then says so itself.
+#[must_use]
+pub fn refuse_unread_variant(
+    variant: Option<&str>,
+    mode: Option<CompareMetrics>,
+    degrees: &[LoadedDegree],
+) -> Option<String> {
+    variant?;
+    let message = match mode {
+        Some(CompareMetrics::Stored) => return None,
+        Some(other) => format!(
+            "variant selects a stored run, and metrics=\"{}\" reads none. Drop one of the two.",
+            other.name()
+        ),
+        None if degrees.iter().any(|d| d.program_key.is_some()) => return None,
+        None => "variant selects a stored program's run, and no source here is a stored program: each is enumerated afresh.".to_string(),
     };
     Some(crate::mcp::tools::shared::bad_arguments(message))
 }
@@ -394,5 +418,41 @@ courses:
         ))
         .expect("json");
         assert!(out["degrees"][0].get("metrics").is_none());
+    }
+
+    #[test]
+    fn variant_is_refused_where_no_stored_run_is_read() {
+        let degree = |stored: bool| LoadedDegree {
+            label: None,
+            text: String::new(),
+            program_key: stored.then(|| "prog:1|x".to_string()),
+            source: serde_json::Value::Null,
+        };
+        let (stored, fresh) = (vec![degree(true), degree(false)], vec![degree(false)]);
+        for (variant, mode, degrees, refused) in [
+            (None, Some(CompareMetrics::Fresh), &stored, false),
+            (Some("trimmed"), None, &stored, false),
+            (
+                Some("trimmed"),
+                Some(CompareMetrics::Stored),
+                &stored,
+                false,
+            ),
+            // Each entry says it is not a stored program; the variant is not the problem.
+            (Some("trimmed"), Some(CompareMetrics::Stored), &fresh, false),
+            (Some("trimmed"), Some(CompareMetrics::Fresh), &stored, true),
+            (Some("trimmed"), Some(CompareMetrics::None), &stored, true),
+            (Some("trimmed"), None, &fresh, true),
+        ] {
+            let refusal = refuse_unread_variant(variant, mode, degrees);
+            assert_eq!(
+                refusal.is_some(),
+                refused,
+                "{variant:?} {mode:?}: {refusal:?}"
+            );
+            if let Some(refusal) = refusal {
+                assert!(refusal.contains("bad_arguments"), "{refusal}");
+            }
+        }
     }
 }

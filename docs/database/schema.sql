@@ -6,6 +6,9 @@
 --   docs/database/lookup-seed.sql   (award levels, Carnegie, locale, control, etc.)
 --
 -- See docs/database/setup.md for the full setup guide.
+--
+-- Safe to run again: tables and indexes are created only when absent, and policies are
+-- dropped before being created.
 
 -- =============================================================================
 -- Lookup tables
@@ -13,27 +16,27 @@
 -- Seeded from docs/database/lookup-seed.sql.
 -- =============================================================================
 
--- IPEDS C survey AWLEVEL codes (1=cert<1yr … 9=doctoral, etc.)
-CREATE TABLE award_levels (
+-- IPEDS C survey AWLEVEL codes (3=associate, 5=bachelor's, 7=master's, 17-19=doctoral, etc.)
+CREATE TABLE IF NOT EXISTS award_levels (
     code      INTEGER PRIMARY KEY,
     label     TEXT NOT NULL,
     is_degree BOOLEAN NOT NULL DEFAULT false
 );
 
 -- IPEDS HD CONTROL codes (1=public, 2=nonprofit, 3=for-profit)
-CREATE TABLE institution_control (
+CREATE TABLE IF NOT EXISTS institution_control (
     code  INTEGER PRIMARY KEY,
     label TEXT NOT NULL
 );
 
 -- IPEDS HD ICLEVEL codes (1=4-year, 2=2-year, 3=<2-year)
-CREATE TABLE institution_level (
+CREATE TABLE IF NOT EXISTS institution_level (
     code  INTEGER PRIMARY KEY,
     label TEXT NOT NULL
 );
 
 -- IPEDS HD SECTOR codes (cross of control × level, 0-9)
-CREATE TABLE institution_sector (
+CREATE TABLE IF NOT EXISTS institution_sector (
     code  INTEGER PRIMARY KEY,
     label TEXT NOT NULL
 );
@@ -42,21 +45,21 @@ CREATE TABLE institution_sector (
 -- Codes 1-33 plus -2 (not applicable). Codes 1-14 = two-year/associate's,
 -- 15=R1, 16=R2, 17=Doctoral/Professional, 18-20=Master's, 21-23=Baccalaureate,
 -- 24-32=Special Focus Four-Year, 33=Tribal.
-CREATE TABLE carnegie_class (
+CREATE TABLE IF NOT EXISTS carnegie_class (
     code           INTEGER PRIMARY KEY,
     label          TEXT    NOT NULL,
     research_level TEXT              -- 'R1', 'R2', 'doctoral', 'masters', 'baccalaureate', etc.
 );
 
 -- NCES Urban-Centric Locale codes (LOCALE in IPEDS HD)
-CREATE TABLE institution_locale (
+CREATE TABLE IF NOT EXISTS institution_locale (
     code     INTEGER PRIMARY KEY,
     label    TEXT NOT NULL,
     category TEXT          -- 'City', 'Suburb', 'Town', 'Rural'
 );
 
 -- IPEDS HD INSTSIZE codes
-CREATE TABLE institution_size (
+CREATE TABLE IF NOT EXISTS institution_size (
     code  INTEGER PRIMARY KEY,
     label TEXT NOT NULL
 );
@@ -66,7 +69,7 @@ CREATE TABLE institution_size (
 -- Seed from docs/database/cip-seed.sql.
 -- CIP 2020 taxonomy; all joins to this table use LEFT JOIN.
 -- =============================================================================
-CREATE TABLE cip_codes (
+CREATE TABLE IF NOT EXISTS cip_codes (
     cip_code TEXT PRIMARY KEY,   -- e.g. "11.0101"
     title    TEXT NOT NULL
 );
@@ -74,7 +77,7 @@ CREATE TABLE cip_codes (
 -- =============================================================================
 -- Institution directory (IPEDS HD survey)
 -- =============================================================================
-CREATE TABLE institutions (
+CREATE TABLE IF NOT EXISTS institutions (
     unitid         INTEGER PRIMARY KEY,
     name           TEXT    NOT NULL,
     city           TEXT,
@@ -102,7 +105,7 @@ CREATE TABLE institutions (
 --
 -- No FK on unitid or cip_code: IPEDS surveys don't guarantee cross-survey coverage.
 -- =============================================================================
-CREATE TABLE completions (
+CREATE TABLE IF NOT EXISTS completions (
     id                       BIGSERIAL PRIMARY KEY,
     unitid                   INTEGER,
     cip_code                 TEXT,
@@ -138,7 +141,7 @@ CREATE TABLE completions (
 -- award_level is IPEDS AWLEVEL. A NULL bucket would hold rows whose AWLEVEL did not
 -- parse; none are expected, since IPEDS uses no sentinel in that column.
 -- =============================================================================
-CREATE TABLE institution_completion_totals (
+CREATE TABLE IF NOT EXISTS institution_completion_totals (
     id                       BIGSERIAL PRIMARY KEY,
     unitid                   INTEGER,
     award_level              INTEGER,   -- → award_levels.code; NULL = all levels
@@ -161,7 +164,7 @@ CREATE TABLE institution_completion_totals (
 -- =============================================================================
 -- Stored degree programs (populated via CLI or future MCP write tools)
 -- =============================================================================
-CREATE TABLE degrees (
+CREATE TABLE IF NOT EXISTS degrees (
     id           BIGSERIAL PRIMARY KEY,
     degree_id    TEXT UNIQUE NOT NULL,
     -- Attribution only: who imported this row. Writes are not restricted by it; see
@@ -178,23 +181,23 @@ CREATE TABLE degrees (
 -- Indexes
 -- =============================================================================
 
-CREATE INDEX idx_institutions_state         ON institutions (state);
-CREATE INDEX idx_institutions_carnegie      ON institutions (carnegie_class);
-CREATE INDEX idx_institutions_control       ON institutions (control);
-CREATE INDEX idx_institutions_hbcu          ON institutions (hbcu) WHERE hbcu = true;
-CREATE INDEX idx_institutions_sector        ON institutions (sector);
+CREATE INDEX IF NOT EXISTS idx_institutions_state         ON institutions (state);
+CREATE INDEX IF NOT EXISTS idx_institutions_carnegie      ON institutions (carnegie_class);
+CREATE INDEX IF NOT EXISTS idx_institutions_control       ON institutions (control);
+CREATE INDEX IF NOT EXISTS idx_institutions_hbcu          ON institutions (hbcu) WHERE hbcu = true;
+CREATE INDEX IF NOT EXISTS idx_institutions_sector        ON institutions (sector);
 
-CREATE INDEX idx_completions_unitid         ON completions (unitid);
-CREATE INDEX idx_completions_cip_code       ON completions (cip_code);
-CREATE INDEX idx_completions_year           ON completions (year);
-CREATE INDEX idx_completions_award_level    ON completions (award_level);
-CREATE INDEX idx_completions_major_num      ON completions (major_num);
+CREATE INDEX IF NOT EXISTS idx_completions_unitid         ON completions (unitid);
+CREATE INDEX IF NOT EXISTS idx_completions_cip_code       ON completions (cip_code);
+CREATE INDEX IF NOT EXISTS idx_completions_year           ON completions (year);
+CREATE INDEX IF NOT EXISTS idx_completions_award_level    ON completions (award_level);
+CREATE INDEX IF NOT EXISTS idx_completions_major_num      ON completions (major_num);
 
-CREATE INDEX idx_inst_totals_unitid         ON institution_completion_totals (unitid);
-CREATE INDEX idx_inst_totals_year           ON institution_completion_totals (year);
+CREATE INDEX IF NOT EXISTS idx_inst_totals_unitid         ON institution_completion_totals (unitid);
+CREATE INDEX IF NOT EXISTS idx_inst_totals_year           ON institution_completion_totals (year);
 
-CREATE INDEX idx_degrees_unitid             ON degrees (unitid);
-CREATE INDEX idx_degrees_cip_code          ON degrees (cip_code);
+CREATE INDEX IF NOT EXISTS idx_degrees_unitid             ON degrees (unitid);
+CREATE INDEX IF NOT EXISTS idx_degrees_cip_code          ON degrees (cip_code);
 
 -- =============================================================================
 -- Row-Level Security
@@ -221,24 +224,57 @@ ALTER TABLE institution_locale   ENABLE ROW LEVEL SECURITY;
 ALTER TABLE institution_size     ENABLE ROW LEVEL SECURITY;
 
 -- Authenticated users can read every table.
-CREATE POLICY "auth read institutions"                  ON institutions                  FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read cip_codes"                     ON cip_codes                     FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read completions"                   ON completions                   FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read institution_completion_totals" ON institution_completion_totals  FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read degrees"                       ON degrees                       FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read award_levels"                  ON award_levels                  FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read institution_control"           ON institution_control           FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read institution_level"             ON institution_level             FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read institution_sector"            ON institution_sector            FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read carnegie_class"                ON carnegie_class                FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read institution_locale"            ON institution_locale            FOR SELECT USING (auth.role() = 'authenticated');
-CREATE POLICY "auth read institution_size"              ON institution_size              FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read institutions" ON institutions;
+CREATE POLICY "auth read institutions" ON institutions FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read cip_codes" ON cip_codes;
+CREATE POLICY "auth read cip_codes" ON cip_codes FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read completions" ON completions;
+CREATE POLICY "auth read completions" ON completions FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read institution_completion_totals" ON institution_completion_totals;
+CREATE POLICY "auth read institution_completion_totals" ON institution_completion_totals FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read degrees" ON degrees;
+CREATE POLICY "auth read degrees" ON degrees FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read award_levels" ON award_levels;
+CREATE POLICY "auth read award_levels" ON award_levels FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read institution_control" ON institution_control;
+CREATE POLICY "auth read institution_control" ON institution_control FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read institution_level" ON institution_level;
+CREATE POLICY "auth read institution_level" ON institution_level FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read institution_sector" ON institution_sector;
+CREATE POLICY "auth read institution_sector" ON institution_sector FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read carnegie_class" ON carnegie_class;
+CREATE POLICY "auth read carnegie_class" ON carnegie_class FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read institution_locale" ON institution_locale;
+CREATE POLICY "auth read institution_locale" ON institution_locale FOR SELECT USING (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth read institution_size" ON institution_size;
+CREATE POLICY "auth read institution_size" ON institution_size FOR SELECT USING (auth.role() = 'authenticated');
 
 -- Authenticated users can insert, update, and delete on writable tables.
 -- FOR ALL is required because ipeds-import uses ON CONFLICT DO UPDATE,
 -- which needs UPDATE permission in addition to INSERT.
-CREATE POLICY "auth write institutions"                  ON institutions                  FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
-CREATE POLICY "auth write completions"                   ON completions                   FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
-CREATE POLICY "auth write institution_completion_totals" ON institution_completion_totals  FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
-DROP POLICY IF EXISTS "owner write degrees"              ON degrees;
-CREATE POLICY "auth write degrees"                       ON degrees                       FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth write institutions" ON institutions;
+CREATE POLICY "auth write institutions" ON institutions FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth write completions" ON completions;
+CREATE POLICY "auth write completions" ON completions FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "auth write institution_completion_totals" ON institution_completion_totals;
+CREATE POLICY "auth write institution_completion_totals" ON institution_completion_totals FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
+DROP POLICY IF EXISTS "owner write degrees" ON degrees;
+DROP POLICY IF EXISTS "auth write degrees" ON degrees;
+CREATE POLICY "auth write degrees" ON degrees FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
+
+-- =============================================================================
+-- Table access for signed-in users
+-- The policies above decide which rows; a role also needs the table itself. Supabase
+-- used to grant that on every new table and no longer does on new installations, so it is
+-- granted here. The reference tables are read-only.
+-- =============================================================================
+GRANT SELECT ON
+    award_levels, institution_control, institution_level, institution_sector,
+    carnegie_class, institution_locale, institution_size, cip_codes
+    TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    institutions, completions, institution_completion_totals, degrees
+    TO authenticated;
+GRANT USAGE ON SEQUENCE
+    completions_id_seq, institution_completion_totals_id_seq, degrees_id_seq
+    TO authenticated;

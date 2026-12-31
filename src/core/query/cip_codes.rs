@@ -16,7 +16,7 @@
 use std::sync::Arc;
 
 use crate::core::database::{tables, DbClient, QueryFilters};
-use crate::core::json::{parse_json_array, to_json_pretty};
+use crate::core::json::{error_code, parse_json_array, to_json_pretty};
 use serde::{Deserialize, Serialize};
 
 /// Request parameters for `search_cip_codes`
@@ -55,6 +55,7 @@ pub async fn execute_json(client: &Arc<DbClient>, req: SearchCipCodesRequest) ->
     if req.query.is_none() && req.prefix.is_none() {
         return serde_json::json!({
             "error": "Provide at least one of: query (title keyword) or prefix (CIP code prefix)",
+            "code": error_code::BAD_ARGUMENTS,
             "examples": {
                 "query": "search_cip_codes {\"query\": \"computer science\"}",
                 "prefix": "search_cip_codes {\"prefix\": \"11.\"}",
@@ -84,4 +85,25 @@ pub async fn execute_json(client: &Arc<DbClient>, req: SearchCipCodesRequest) ->
         count: cip_codes.len(),
         cip_codes,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn neither_query_nor_prefix_is_a_bad_argument_and_reaches_no_backend() {
+        let client = Arc::new(crate::core::database::test_backend::unreachable());
+        let out = execute_json(
+            &client,
+            SearchCipCodesRequest {
+                query: None,
+                prefix: None,
+                limit: None,
+            },
+        )
+        .await;
+        let out: serde_json::Value = serde_json::from_str(&out).expect("json");
+        assert_eq!(out["code"], error_code::BAD_ARGUMENTS, "{out}");
+    }
 }

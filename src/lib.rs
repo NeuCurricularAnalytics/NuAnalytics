@@ -7,6 +7,9 @@ pub mod logger;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 
+#[cfg(test)]
+mod test_util;
+
 #[cfg(feature = "database")]
 pub use core::database;
 

@@ -37,6 +37,9 @@ fn main() {
     }
 
     let verbose = setup_logging(&args, &config);
+    for problem in config_sources.problems() {
+        eprintln!("⚠ {problem}");
+    }
 
     // Handle subcommands
     match args.command {
@@ -66,7 +69,9 @@ fn main() {
                 no_report,
                 verbose,
             };
-            run_planner(&config, &opts);
+            if !run_planner(&config, &opts) {
+                std::process::exit(1);
+            }
         }
         Command::Degree { subcommand } => {
             run_degree(subcommand, &config, verbose);
@@ -312,7 +317,10 @@ struct PlannerOptions<'a> {
 /// based on the provided options. Output paths are determined by either:
 /// - Explicit `-o` arguments (must match input count)
 /// - Configured directories with auto-generated filenames
-fn run_planner(config: &Config, opts: &PlannerOptions<'_>) {
+///
+/// A file that fails does not stop the ones after it. Returns whether every file was
+/// processed, so a script can tell from the exit status that one was not.
+fn run_planner(config: &Config, opts: &PlannerOptions<'_>) -> bool {
     // Apply command-level directory overrides (these take precedence over global flags)
     let effective_metrics_dir = opts.metrics_dir.as_ref().map_or_else(
         || config.paths.metrics_dir.clone(),
@@ -330,12 +338,13 @@ fn run_planner(config: &Config, opts: &PlannerOptions<'_>) {
             opts.output.len(),
             opts.input_files.len()
         );
-        return;
+        return false;
     }
 
     // Process each input file
+    let mut all_processed = true;
     for (idx, input_file) in opts.input_files.iter().enumerate() {
-        process_single_input(
+        all_processed &= process_single_input(
             input_file,
             opts.output.get(idx),
             opts,
@@ -343,16 +352,18 @@ fn run_planner(config: &Config, opts: &PlannerOptions<'_>) {
             &effective_reports_dir,
         );
     }
+    all_processed
 }
 
-/// Processes a single input file, generating CSV and/or report output
+/// Processes a single input file, generating CSV and/or report output. Returns whether all
+/// it was asked for was written.
 fn process_single_input(
     input_file: &Path,
     explicit_output: Option<&PathBuf>,
     opts: &PlannerOptions<'_>,
     metrics_dir: &str,
     reports_dir: &str,
-) {
+) -> bool {
     // Determine what to generate based on -o extension or flags
     let (generate_csv, generate_report, output_path, effective_format) = determine_output_type(
         explicit_output,
@@ -361,6 +372,8 @@ fn process_single_input(
         opts.no_report,
     );
 
+    let mut written = true;
+
     // Generate CSV metrics
     if generate_csv {
         let csv_output = output_path.clone().filter(|p| {
@@ -368,25 +381,31 @@ fn process_single_input(
                 .and_then(|e| e.to_str())
                 .is_some_and(|e| e.eq_ignore_ascii_case("csv"))
         });
-        commands::planner::run_single(input_file, csv_output.as_deref(), metrics_dir, opts.verbose);
+        written &= commands::planner::run_single(
+            input_file,
+            csv_output.as_deref(),
+            metrics_dir,
+            opts.verbose,
+        );
     }
 
     // Generate report
     if generate_report {
         if let Some(fmt) = effective_format {
-            generate_report_output(input_file, output_path, fmt, reports_dir, opts);
+            written &= generate_report_output(input_file, output_path, fmt, reports_dir, opts);
         }
     }
+    written
 }
 
-/// Generates a report file for the given input
+/// Generates a report file for the given input. Returns whether it was written.
 fn generate_report_output(
     input_file: &Path,
     output_path: Option<PathBuf>,
     format: ReportFormatArg,
     reports_dir: &str,
     opts: &PlannerOptions<'_>,
-) {
+) -> bool {
     let report_output = output_path.filter(|p| {
         p.extension()
             .and_then(|e| e.to_str())
@@ -403,9 +422,11 @@ fn generate_report_output(
     ) {
         Ok(path) => {
             println!("✓ Report generated: {}", path.display());
+            true
         }
         Err(e) => {
             eprintln!("{e}");
+            false
         }
     }
 }

@@ -11,9 +11,10 @@ pub mod curriculum_graph;
 pub mod mermaid;
 pub mod renderer;
 
+pub use super::markup::escape_html;
 pub use curriculum_graph::{
     spec_from_components, spec_from_report_context, spec_from_scored_plan, CourseNode,
     CurriculumGraphSpec, EdgeType, GraphEdge, TermGroup,
 };
 pub use mermaid::MermaidGenerator;
-pub use renderer::{escape_html, CurriculumGraphRenderer, VanillaJsRenderer};
+pub use renderer::{CurriculumGraphRenderer, VanillaJsRenderer};

@@ -85,7 +85,7 @@ mod tests {
 
         assert_eq!(plan.name, "Standard Track");
         assert_eq!(plan.degree_id, "BS Computer Science");
-        assert!(plan.courses.is_empty());
+        crate::test_util::assert_empty(&plan.courses);
         assert!(plan.institution.is_none());
     }
 

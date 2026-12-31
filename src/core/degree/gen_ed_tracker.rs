@@ -87,6 +87,7 @@ impl GenEdTracker {
             return;
         };
 
+        let mut parents_recorded = HashSet::new();
         for attr in attrs {
             // Track which course satisfies this attribute
             self.satisfied_by
@@ -105,6 +106,11 @@ impl GenEdTracker {
                     .entry(parent.clone())
                     .or_default()
                     .insert(attr.clone());
+
+                // Once for the course, though `[FGA, FGB]` reach the same parent twice
+                if !parents_recorded.insert(parent.clone()) {
+                    continue;
+                }
 
                 // Also track credits against the parent category
                 *self.satisfied_credits.entry(parent.clone()).or_default() += course.credit_hours;
@@ -310,6 +316,12 @@ impl GenEdSummary {
 /// - "DA" -> Some("D") (Arts within Diversification)
 /// - "FQ" -> None (standalone, not a subcategory)
 fn get_parent_category(code: &str) -> Option<String> {
+    // The codes below are taken apart by byte, and a code is letters. A name written out in
+    // another language (`"Métodos"`) is standalone.
+    if !code.is_ascii() {
+        return None;
+    }
+
     // Common patterns for subcategories:
     // - 2-letter base + 1-letter suffix: "FGA" -> "FG"
     // - 1-letter base + 1-letter suffix: "DA" -> "D"
@@ -494,6 +506,9 @@ mod tests {
         assert_eq!(get_parent_category("DH"), Some("D".to_string()));
         assert_eq!(get_parent_category("FQ"), None); // Standalone
         assert_eq!(get_parent_category("FW"), None); // Standalone
+        for name in ["Métodos", "Lógica", "É", "H–S"] {
+            assert_eq!(get_parent_category(name), None, "{name}");
+        }
     }
 
     #[test]

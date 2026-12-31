@@ -609,8 +609,8 @@ mod tests {
             "{v}"
         );
         assert_eq!(v["award_level"], 5);
-        assert!(v["years"].as_array().unwrap().is_empty());
-        assert!(v["shared_cip"].as_array().unwrap().is_empty());
+        crate::test_util::assert_empty(v["years"].as_array().unwrap());
+        crate::test_util::assert_empty(v["shared_cip"].as_array().unwrap());
     }
 
     #[test]
@@ -626,7 +626,7 @@ mod tests {
         assert_eq!(cip_for_year(&[], &[no_cip], 2025), None);
         let mut notes = Vec::new();
         let years = years_with_a_cip(&[], &[], &[2024, 2025], &mut notes);
-        assert!(years.is_empty());
+        crate::test_util::assert_empty(&years);
         assert!(notes[0].contains("left out"), "{notes:?}");
     }
 
@@ -724,7 +724,7 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!(none.is_empty());
+        crate::test_util::assert_empty(&none);
     }
 
     #[test]

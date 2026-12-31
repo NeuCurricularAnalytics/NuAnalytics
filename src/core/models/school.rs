@@ -285,9 +285,9 @@ mod tests {
         let school = School::new("Northeastern University".to_string());
 
         assert_eq!(school.name, "Northeastern University");
-        assert!(school.courses().is_empty());
-        assert!(school.degrees.is_empty());
-        assert!(school.plans.is_empty());
+        crate::test_util::assert_empty(&school.courses());
+        crate::test_util::assert_empty(&school.degrees);
+        crate::test_util::assert_empty(&school.plans);
     }
 
     #[test]

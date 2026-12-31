@@ -13,7 +13,7 @@ use crate::core::models::CourseGraph;
 use crate::core::validate_degree_program;
 use crate::core::DegreeProgram;
 use crate::mcp::tools::shared::{
-    DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_GET_COURSE_DETAIL,
+    in_major_subjects, DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_GET_COURSE_DETAIL,
     TOOL_RENDER_PLAN_GRAPH, TOOL_VALIDATE_DEGREE,
 };
 use rmcp::schemars;
@@ -349,18 +349,10 @@ fn format_parse_error(e: &DegreeParseError) -> String {
 /// external-department findings (e.g. cross-listed JTC/MGT courses that
 /// legitimately don't carry CS prereqs) without losing internal coverage.
 fn classify_prereq_scope(course_key: &str, program: &DegreeProgram) -> &'static str {
-    let Some(subjects) = program.degree.major_subjects.as_ref() else {
-        return "unknown_scope";
-    };
-    let digit_pos = course_key.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
-    if digit_pos == 0 {
-        return "unknown_scope";
-    }
-    let prefix = &course_key[..digit_pos];
-    if subjects.iter().any(|s| s.eq_ignore_ascii_case(prefix)) {
-        "internal_missing_prereq"
-    } else {
-        "external_missing_prereq"
+    match in_major_subjects(course_key, program) {
+        Some(true) => "internal_missing_prereq",
+        Some(false) => "external_missing_prereq",
+        None => "unknown_scope",
     }
 }
 

@@ -55,11 +55,11 @@ impl std::fmt::Display for LogLevelArg {
 /// Specifies the output format for curriculum reports.
 #[derive(Copy, Clone, Debug, ValueEnum, PartialEq, Eq)]
 pub enum ReportFormatArg {
-    /// HTML format with interactive visualizations
+    /// A web page with an interactive graph
     Html,
-    /// Markdown format for documentation
+    /// Markdown
     Md,
-    /// PDF format (not yet implemented)
+    /// PDF, made with headless Chrome or Chromium
     Pdf,
 }
 
@@ -85,12 +85,12 @@ impl std::fmt::Display for CalcStrategyArg {
 /// Sampling strategy for plan enumeration
 #[derive(Copy, Clone, Debug, ValueEnum, PartialEq, Eq, Default)]
 pub enum SamplingStrategyArg {
-    /// Sequential - enumerate in order (may bias statistics)
+    /// The first plans in order, which favours the options listed first
     Sequential,
-    /// Shuffled (default) - randomize order for unbiased sampling
+    /// A random sample of all plans (default). The same degree gives the same sample
     #[default]
     Shuffled,
-    /// Stratified - not yet implemented; currently behaves as shuffled
+    /// Not implemented: behaves as shuffled
     Stratified,
 }
 
@@ -163,17 +163,12 @@ pub enum ConfigSubcommand {
     Reset,
 }
 
-/// Subcommands of `nuanalytics degree`.
-///
-/// `degree` used to be a flat command driven by action flags
-/// (`--validate`, `--analyze`, …). It is now a subcommand dispatcher;
-/// each action takes its own file list and per-action flags.
-/// Serialisation format for a unified degree.
+/// The file format `degree convert` writes.
 #[derive(Copy, Clone, PartialEq, Eq, clap::ValueEnum, Debug)]
 pub enum DegreeFormat {
-    /// Unified degree JSON — what the analysis pipeline reads and the database stores.
+    /// Unified degree JSON, the form the database stores.
     Json,
-    /// The same degree as YAML, for hand editing.
+    /// The same degree as YAML, which is easier to edit by hand.
     Yaml,
 }
 
@@ -188,13 +183,13 @@ impl DegreeFormat {
     }
 }
 
+/// Subcommands of `nuanalytics degree`. Each takes its own files and flags.
 #[derive(Debug, Subcommand)]
 pub enum DegreeSubcommand {
-    /// Validate a degree program YAML file's structure, requirements, and
-    /// cross-listings.
+    /// Check a degree file's structure, requirements, prerequisites and cross-listings.
     Validate {
-        /// Degree YAML file(s) to validate. Per-file failures are reported
-        /// inline but do not abort the batch.
+        /// Degree files (YAML or JSON) to validate. A file that fails does not stop the
+        /// others.
         #[arg(value_name = "FILES", num_args = 1..)]
         files: Vec<PathBuf>,
         /// Report a pattern that matches no listed course as a warning, not an
@@ -207,35 +202,33 @@ pub enum DegreeSubcommand {
 
     /// Print the course prerequisite graph for a degree program.
     PrintGraph {
-        /// Degree YAML file(s) to print.
+        /// Degree files (YAML or JSON) to print.
         #[arg(value_name = "FILES", num_args = 1..)]
         files: Vec<PathBuf>,
     },
 
-    /// Run an audit report on a degree program.
+    /// Validate a degree, then list curriculum warnings.
     ///
-    /// Includes validation, missing prerequisites analysis, and deep
-    /// prerequisite chain detection.
+    /// The warnings are upper-level courses with no prerequisites, and major courses at the
+    /// end of a long prerequisite chain.
     Audit {
-        /// Degree YAML file(s) to audit.
+        /// Degree files (YAML or JSON) to audit.
         #[arg(value_name = "FILES", num_args = 1..)]
         files: Vec<PathBuf>,
     },
 
-    /// Run full degree analysis: generate plans, compute metrics, produce
-    /// HTML reports with statistics, and export CSV plan files.
+    /// Generate a degree's plans, compute their metrics, and write a report.
+    ///
+    /// Plans differ in their `major` and `elective` choices. `supporting` and `gen_ed`
+    /// requirements, and any without a category, use one fixed choice in every plan.
     Analyze {
-        /// Degree YAML file(s) to analyze. Optional when `--from-db` is given;
-        /// otherwise at least one file is required.
+        /// Degree files (YAML or JSON) to analyze. Leave out only with `--from-db`.
         #[arg(value_name = "FILES", num_args = 0..)]
         files: Vec<PathBuf>,
 
-        /// Analyze a stored program's canonical degree fetched from the
-        /// database instead of a local file. The value matches a program by
-        /// exact `program_key`/`degree_id`, then falls back to a name
-        /// substring. Ambiguous matches are listed and the run stops.
-        /// Mutually exclusive with positional FILES; single-program only
-        /// (no worker pool / `--jobs`).
+        /// Analyze one program stored in the database instead of a file. NAME is an exact
+        /// `program_key`, an exact `degree_id`, or part of the program's name. If several
+        /// programs match, they are listed and nothing is analyzed.
         #[cfg(feature = "database")]
         #[arg(long, value_name = "NAME")]
         from_db: Option<String>,
@@ -245,20 +238,19 @@ pub enum DegreeSubcommand {
         #[arg(long, value_enum, value_name = "STRATEGY")]
         calc_strategy: Option<CalcStrategyArg>,
 
-        /// Sampling strategy for plan enumeration (sequential, shuffled, stratified).
-        /// `stratified` is accepted but not yet implemented and behaves as `shuffled`.
+        /// Which plans to analyze when there are more than `--max-plans`
         #[arg(long, value_enum, value_name = "STRATEGY")]
         sampling_strategy: Option<SamplingStrategyArg>,
 
-        /// Number of random plans to sample and export (default: 5)
+        /// Number of random plans to export in full (default: 5)
         #[arg(long, value_name = "COUNT")]
         sample_plans: Option<usize>,
 
-        /// Maximum number of plans to generate (safety cap)
+        /// Most plans to analyze; a degree with more is sampled (default: 1000)
         #[arg(long, value_name = "COUNT")]
         max_plans: Option<usize>,
 
-        /// Generate all plan combinations without deduplication (overrides default)
+        /// Also analyze plans with the same courses as one already analyzed
         #[arg(long)]
         full_run: bool,
 
@@ -285,20 +277,18 @@ pub enum DegreeSubcommand {
         #[arg(long)]
         no_report: bool,
 
-        /// Courses to always include in all generated plans (comma-separated).
+        /// Courses every plan must contain (comma-separated).
         ///
-        /// These courses are pinned into every plan including the shortest path.
-        /// If an included course satisfies a picklist requirement, other options
-        /// for that requirement are not considered.
+        /// A requirement that an included course satisfies is locked to it. The others stay
+        /// open.
         ///
         /// Example: --include "CS3500,MATH2331,PHIL1145"
         #[arg(long, value_name = "COURSES", value_delimiter = ',')]
         include: Option<Vec<String>>,
 
-        /// Number of files to analyze concurrently, each in its own process so
-        /// a pathological degree (e.g. a full-catalog scrape) can't take down
-        /// the whole batch. Applies only when multiple files are given; use
-        /// `-j 1` to run sequentially in-process with full per-degree output.
+        /// Number of files to analyze at once, each in its own process, so one that runs out
+        /// of memory cannot stop the others. Applies only when several files are given;
+        /// `-j 1` runs them one after another with full output for each.
         #[arg(short = 'j', long, value_name = "N", default_value_t = DEFAULT_ANALYZE_JOBS)]
         jobs: usize,
 
@@ -326,79 +316,61 @@ pub enum DegreeSubcommand {
         metrics_out: Option<PathBuf>,
     },
 
-    /// Trim a degree program to a single entry path per course.
+    /// Reduce a degree to one prerequisite path per course.
     ///
-    /// Prerequisite alternatives and `Select` option lists are collapsed to
-    /// the shortest shared entry path, except where every alternative belongs
-    /// to a protected subject (the degree's `major_subjects`, plus any extra
-    /// subjects passed via `--keep-all`).
+    /// Where a prerequisite or a `select` list offers alternatives, only the one with the
+    /// shortest path is kept. Alternatives in a protected subject are all kept: the
+    /// degree's `major_subjects`, plus any subject given with `--keep-all`.
     ///
-    /// Note: comments in the source YAML are not preserved (serializer
-    /// limitation).
-    ///
-    /// # Examples
-    /// ```sh
-    /// # Default: protect major subjects only, write next to the input
-    /// nuanalytics degree trim samples/degrees/neu-khoury-bscs-boston.yaml
-    ///
-    /// # Also protect MATH alternatives, write to a chosen file
-    /// nuanalytics degree trim degree.yaml --keep-all MATH -o degree.trim.yaml
-    ///
-    /// # Batch with shell wildcards, all outputs into one directory
-    /// nuanalytics degree trim samples/degrees/*.yaml -o trimmed/
-    ///
-    /// # Pin specific picks (overrides shortest-path metric)
-    /// nuanalytics degree trim degree.yaml --include "MATH2331,PHIL1145"
-    /// ```
+    /// Comments in a YAML input are lost.
+    #[command(after_long_help = "Examples:\n\
+            \x20 # Protect the major subjects, write next to the input\n\
+            \x20 nuanalytics degree trim samples/degrees/neu-khoury-bscs-boston.yaml\n\n\
+            \x20 # Also keep the MATH alternatives, write to a chosen file\n\
+            \x20 nuanalytics degree trim degree.yaml --keep-all MATH -o degree.trim.yaml\n\n\
+            \x20 # Several files, all written to one directory\n\
+            \x20 nuanalytics degree trim samples/degrees/*.yaml -o trimmed/\n\n\
+            \x20 # Choose these courses wherever they are an option\n\
+            \x20 nuanalytics degree trim degree.yaml --include \"MATH2331,PHIL1145\"")]
     Trim {
-        /// Source degree YAML file(s) to trim. Shell wildcards are expanded
-        /// by the shell, so `samples/degrees/*.yaml` works.
+        /// Degree files (YAML or JSON) to trim.
         #[arg(value_name = "FILES", num_args = 1..)]
         files: Vec<PathBuf>,
 
-        /// Output destination. Without `-o`, each trimmed file is written
-        /// next to its input as `<input-stem>_trimmed.<ext>`. With `-o`,
-        /// the value can be either:
+        /// Where to write the result. Without it, each file is written next to its input as
+        /// `<input-stem>_trimmed.<ext>`.
         ///
-        /// * a **file** path — only valid with a single input; written verbatim.
-        /// * a **directory** (existing, or ending with a path separator) —
-        ///   each input becomes `<dir>/<input-stem>_trimmed.<ext>`;
-        ///   created on demand. Required when multiple inputs are passed.
+        /// Give a file path for one input. Give a directory (one that exists, or a path
+        /// ending in `/`) for several: each is written there as
+        /// `<input-stem>_trimmed.<ext>`.
         ///
-        /// The command refuses to overwrite any input file.
+        /// An input file is never overwritten.
         #[arg(short, long, value_name = "PATH")]
         out: Option<PathBuf>,
 
-        /// Subject prefixes to protect in addition to the degree's
-        /// `major_subjects`. Repeatable; also accepts comma-separated values
-        /// (e.g. `--keep-all MATH,PHIL`).
+        /// More subjects to protect, besides the degree's `major_subjects`. Repeat it, or
+        /// separate them with commas (`--keep-all MATH,PHIL`).
         #[arg(long, value_name = "SUBJECT", value_delimiter = ',')]
         keep_all: Vec<String>,
 
-        /// Course keys to pin as winners at any choice point that lists
-        /// them. Comma-separated. Same semantics as the `analyze --include`
-        /// flag, repurposed for trim.
+        /// Courses to choose wherever they are one of the alternatives (comma-separated).
         #[arg(long, value_name = "COURSES", value_delimiter = ',')]
         include: Option<Vec<String>>,
     },
 
-    /// Convert program file(s) to the unified degree JSON.
+    /// Convert degree files between unified JSON and YAML.
     ///
-    /// Accepts raw ai-landscape program JSON (auto-detected and converted),
-    /// existing unified JSON, or YAML, and emits unified JSON with structured
-    /// prerequisites. Data-quality issues (e.g. assumed credits) are reported
-    /// and embedded as `conversion_warnings` in the output.
-    ///
-    /// This converter is transitional — once upstream emits unified JSON
-    /// directly it is no longer needed.
+    /// Reads unified JSON, YAML, or scraped ai-landscape program JSON, and detects which.
+    /// Problems in the data, such as assumed credits, are printed and kept in the output
+    /// as `conversion_warnings`.
     Convert {
-        /// Source program file(s). Shell wildcards are expanded by the shell.
+        /// Program files to convert.
         #[arg(value_name = "FILES", num_args = 1..)]
         files: Vec<PathBuf>,
 
-        /// Output destination. Without `-o`, each file is written next to its
-        /// input as `<input-stem>.unified.json`. With `-o`, the value is a
-        /// file (single input) or a directory (one output per input).
+        /// Where to write the result: a file for one input, or a directory for several.
+        /// Without it, each file is written next to its input as
+        /// `<input-stem>.unified.json` (or `.unified.yaml`).
         #[arg(short, long, value_name = "PATH")]
         out: Option<PathBuf>,
 
@@ -406,11 +378,7 @@ pub enum DegreeSubcommand {
         #[arg(long)]
         pretty: bool,
 
-        /// Output format. JSON is what the analysis pipeline reads and the database
-        /// stores; YAML is the same degree in a form that is easier to hand-edit.
-        ///
-        /// Input is auto-detected either way, so a degree can be authored in YAML,
-        /// converted to JSON for storage, and converted back for editing.
+        /// The format to write.
         #[arg(long, value_name = "FORMAT", default_value = "json")]
         format: DegreeFormat,
     },
@@ -425,27 +393,13 @@ pub enum DegreeSubcommand {
         out: Option<PathBuf>,
     },
 
-    /// Normalize degree file(s) to a flat, format-agnostic course set.
+    /// Reduce degree files to a plain list of courses, for comparing two versions of one.
     ///
-    /// Accepts unified JSON, YAML, or raw ai-landscape cluster pipeline files
-    /// (the same three formats as `degree convert`). Each input produces one
-    /// `<stem>.normalized.json` file per program with courses keyed by
-    /// normalized code and prerequisites in AND-of-OR list form.
-    ///
-    /// Intended as the common representation for test-suite comparisons between
-    /// automated fetchers (e.g. `degree-author` vs. the ai-landscape pipeline).
-    ///
-    /// # Examples
-    /// ```sh
-    /// # Normalize a cluster pipeline file (one output per program)
-    /// nuanalytics degree normalize Northeastern_University.json -o out/
-    ///
-    /// # Normalize a unified JSON (single output)
-    /// nuanalytics degree normalize neu__bscs.unified.json -o out/
-    ///
-    /// # Normalize a degree-author YAML
-    /// nuanalytics degree normalize neu-khoury-bscs-boston.yaml -o out/
-    /// ```
+    /// Reads the same formats as `degree convert`. Writes one `<stem>.normalized.json` per
+    /// program, with each course's prerequisites as a list of alternatives.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics degree normalize program.unified.json -o out/\n\
+            \x20 nuanalytics degree normalize samples/degrees/neu-khoury-bscs-boston.yaml -o out/")]
     Normalize {
         /// Source file(s). Shell wildcards are expanded by the shell.
         #[arg(value_name = "FILES", num_args = 1..)]
@@ -472,51 +426,35 @@ pub enum Command {
         #[command(subcommand)]
         subcommand: Option<ConfigSubcommand>,
     },
-    /// Plan and analyze curricula.
+    /// Analyze curriculum CSV files: metrics, a term schedule and a report.
     ///
-    /// Load one or more curriculum CSV files, compute metrics, and generate reports.
-    /// By default, generates both CSV metrics files and HTML reports.
-    ///
-    /// # Examples
-    /// ```sh
-    /// # Generate both CSV and HTML for multiple files
-    /// nuanalytics planner course1.csv course2.csv
-    ///
-    /// # Generate only HTML report with explicit output
-    /// nuanalytics planner course.csv -o report.html
-    ///
-    /// # Generate only CSV metrics
-    /// nuanalytics planner course.csv --no-report
-    ///
-    /// # Generate Markdown report to custom directory
-    /// nuanalytics planner course.csv --report-format md --report-dir ./docs
-    /// ```
+    /// Writes a CSV with the metrics added and an HTML report for each file.
+    #[command(after_long_help = "Examples:\n\
+            \x20 # Metrics CSV and HTML report for two files\n\
+            \x20 nuanalytics planner a.csv b.csv\n\n\
+            \x20 # Only the HTML report, at a chosen path\n\
+            \x20 nuanalytics planner a.csv -o report.html\n\n\
+            \x20 # Only the metrics CSV\n\
+            \x20 nuanalytics planner a.csv --no-report\n\n\
+            \x20 # A Markdown report in a chosen directory\n\
+            \x20 nuanalytics planner a.csv --report-format md --report-dir ./docs")]
     Planner {
         /// Paths to curriculum CSV files (supports multiple)
         #[arg(value_name = "FILES", num_args = 1..)]
         input_files: Vec<std::path::PathBuf>,
 
-        /// Explicit output file paths (1:1 mapping with input files, space-separated)
+        /// Output files, one for each input and in the same order
         ///
-        /// When provided, the extension determines output type:
-        /// - `.csv` → generates only CSV metrics (implies --no-report)
-        /// - `.html`, `.md`, `.pdf` → generates only report (implies --no-csv)
-        ///
-        /// Must match the number of input files when provided.
+        /// The extension decides what is written: `.csv` writes only the metrics, and
+        /// `.html`, `.md` or `.pdf` writes only the report.
         #[arg(short, long, value_name = "FILES", num_args = 1..)]
         output: Vec<std::path::PathBuf>,
 
-        /// Report format when generating reports (html, md, pdf)
-        ///
-        /// Used when -o is not provided or when -o extension conflicts (with warning).
-        /// Defaults to html if not specified.
+        /// Report format (default: html). It wins over the extension given to `-o`
         #[arg(long, value_enum, value_name = "FORMAT")]
         report_format: Option<ReportFormatArg>,
 
-        /// Custom PDF converter command (e.g., chrome, chromium, wkhtmltopdf)
-        ///
-        /// When generating PDF reports, specifies which tool to use for HTML-to-PDF conversion.
-        /// If not provided, will auto-detect Chrome/Chromium.
+        /// The Chrome or Chromium to make PDF reports with. Found automatically if omitted
         #[arg(long, value_name = "COMMAND")]
         pdf_converter: Option<String>,
 
@@ -542,28 +480,13 @@ pub enum Command {
     },
     /// Validate, analyze, audit, trim, or convert a degree program (YAML or JSON).
     ///
-    /// Dispatches to one of several actions via subcommand. Inputs may be YAML
-    /// or unified-JSON degree files (raw ai-landscape JSON is auto-converted).
-    /// Circular prerequisites are automatically broken by removing optional
-    /// edges to create a valid DAG for analysis.
-    ///
-    /// # Examples
-    /// ```sh
-    /// # Validate one or more files
-    /// nuanalytics degree validate samples/degrees/neu-khoury-bscs-boston.yaml
-    ///
-    /// # Run full plan-enumeration analysis
-    /// nuanalytics degree analyze samples/degrees/csu-cs-bscs-general.yaml
-    ///
-    /// # Trim alternatives down to a single shared shortest path
-    /// nuanalytics degree trim samples/degrees/neu-khoury-bscs-boston.yaml
-    ///
-    /// # Convert ai-landscape program JSON to unified JSON (glob into a dir)
-    /// nuanalytics degree convert ai-landscape-tools/validation_jsons/*.json -o converted/
-    ///
-    /// # Emit the unified-degree JSON Schema
-    /// nuanalytics degree schema -o degree.schema.json
-    /// ```
+    /// Every subcommand reads YAML or unified JSON and detects which.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics degree validate samples/degrees/neu-khoury-bscs-boston.yaml\n\
+            \x20 nuanalytics degree analyze samples/degrees/csu-cs-bscs-general.yaml\n\
+            \x20 nuanalytics degree trim samples/degrees/neu-khoury-bscs-boston.yaml\n\
+            \x20 nuanalytics degree convert degree.yaml -o degree.unified.json\n\
+            \x20 nuanalytics degree schema -o degree.schema.json")]
     Degree {
         #[command(subcommand)]
         subcommand: DegreeSubcommand,
@@ -606,20 +529,15 @@ pub enum Command {
     /// `.claude/` with five skills: degree authoring, review, analysis, the
     /// stored programs, and IPEDS research. Running `claude` in the directory
     /// picks both up; accept the trust prompt once so its settings apply.
-    ///
-    /// # Examples
-    /// ```sh
-    /// nuanalytics init my-cs-study
-    /// nuanalytics init ./projects/curriculum-2026 --force
-    /// ```
     #[command(
         long_about = "Initialize a new NuAnalytics research project directory.\n\n\
             Creates <DIR> if it does not exist and scaffolds:\n\
-            \x20 .claude/settings.json       MCP wiring (auto-detected binary path)\n\
-            \x20 .claude/skills/             SKILL.md skills for Claude Code\n\
+            \x20 .mcp.json                   registers the MCP server with Claude Code\n\
+            \x20 .claude/settings.json       approves that server\n\
+            \x20 .claude/skills/             five skills for Claude Code\n\
             \x20 degrees/                    workspace for degree YAML files\n\
             \x20 plans/                      workspace for curriculum CSV plans\n\
-            \x20 nuanalytics.toml            local config (overrides global)\n\
+            \x20 nuanalytics.toml            this project's settings (override yours)\n\
             \x20 README.md                   one-page orientation\n\n\
             If any target file already exists, init aborts unless --force is set.\n\n\
             Examples:\n\
@@ -650,24 +568,22 @@ fn parse_institution_ref_arg(s: &str) -> Result<String, String> {
 pub enum DbSubcommand {
     /// Sign in to Supabase and save the session for database operations.
     ///
-    /// Two ways in. OAuth (the default) opens your browser to authenticate with the
-    /// chosen provider, then redirects back to a temporary local server; the provider
-    /// must be enabled in the project under Authentication → Providers, which on a
-    /// self-hosted stack means registering an OAuth application first. A password sign-in
-    /// (`--email`) needs no provider at all, so it is the way in to a stack that has not
-    /// had one set up — the password is prompted for, never passed as an argument.
+    /// There are two ways. OAuth, the default, opens your browser to sign in with a
+    /// provider such as GitHub; whoever runs the backend must have enabled that provider. A
+    /// password (`--email`) needs no provider. It is prompted for, never passed as an
+    /// argument.
     ///
-    /// Neither path creates an account: the user must already exist on the backend, so
-    /// `--email` does not require signup to be enabled.
+    /// Password sign-in never creates an account. OAuth creates one on first use, unless
+    /// the backend has sign-ups turned off.
     ///
-    /// Requires `database.endpoint` and `database.anon_key` to be set in config.
+    /// A session belongs to the `database.endpoint` it was made for. Sign in again after
+    /// changing the endpoint.
     ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db login                          # OAuth via GitHub
-    /// nuanalytics db login --provider google
-    /// nuanalytics db login --email you@example.edu   # prompts for a password
-    /// ```
+    /// Set `database.endpoint` and `database.anon_key` first.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics db login                           # OAuth with GitHub\n\
+            \x20 nuanalytics db login --provider google\n\
+            \x20 nuanalytics db login --email you@example.edu   # prompts for a password")]
     Login {
         /// OAuth provider to use (github, google, gitlab, discord, azure, ...). Default: github.
         #[arg(long, value_name = "PROVIDER", conflicts_with = "email")]
@@ -687,31 +603,18 @@ pub enum DbSubcommand {
     Whoami,
     /// Execute an SQL file via the Supabase Management API. Cloud projects only.
     ///
-    /// This is a Supabase-cloud path. A self-hosted stack has no Management API and no
-    /// project ref — apply SQL to it directly instead (`psql -f <file>`).
+    /// It can change tables and data. To read, use `db query --sql <FILE>`, which works on
+    /// any deployment. A self-hosted stack has no Management API: apply SQL to it with
+    /// `psql -f <file>`.
     ///
-    /// This is the write and DDL path. To *read*, use `db query --sql <FILE>`, which goes
-    /// through a `STABLE` Postgres function over the normal REST transport and so works
-    /// on both cloud and self-hosted deployments.
-    ///
-    /// Requires two settings, both explicit:
-    ///
-    /// ```sh
-    /// nuanalytics config set database.project_ref <ref>
-    /// nuanalytics config set database.management_key <pat>
-    /// ```
-    ///
-    /// `project_ref` is not derived from `database.endpoint`: a custom-domain cloud
-    /// project has no `.supabase.co` in its URL, and a self-hosted host would otherwise
-    /// yield a meaningless ref. Get a PAT at
-    /// <https://app.supabase.com/account/tokens>; it gives DDL access (CREATE TABLE,
-    /// INSERT, ...) which the project anon key cannot do.
-    ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db exec-sql docs/database/schema.sql
-    /// nuanalytics db exec-sql docs/database/cip-seed.sql
-    /// ```
+    /// It needs `database.project_ref`, the project's reference, and
+    /// `database.management_key`, a personal access token from
+    /// <https://supabase.com/dashboard/account/tokens>. The reference is never guessed from
+    /// `database.endpoint`.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics config set database.project_ref <ref>\n\
+            \x20 nuanalytics config set database.management_key <token>\n\
+            \x20 nuanalytics db exec-sql docs/database/programs-schema.sql")]
     ExecSql {
         /// Path to the SQL file to execute
         #[arg(value_name = "FILE")]
@@ -722,24 +625,21 @@ pub enum DbSubcommand {
     Status,
     /// Apply the schema and seed files a deployment needs, in the order they require.
     ///
-    /// The ordering is the part that goes wrong: the seed files insert into tables the
-    /// schema files create, so running them out of sequence fails on a missing relation.
+    /// On Supabase cloud it applies the files itself, once `database.project_ref` and
+    /// `database.management_key` are set. For a self-hosted stack, `--print` writes the
+    /// files in order for you to pipe to `psql`.
     ///
-    /// How the SQL reaches the database depends on the deployment. A Supabase cloud
-    /// project has a Management API that accepts SQL, so `db bootstrap` can apply the
-    /// files itself once `database.project_ref` and `database.management_key` are set. A
-    /// self-hosted stack has neither, and this tool speaks only `PostgREST` over HTTP — so
-    /// for those, `--print` emits every file in order for you to pipe wherever you like.
-    ///
-    /// Every object uses `IF NOT EXISTS` and policies are dropped before being recreated,
-    /// so both paths are safe to re-run against a live database.
-    ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db bootstrap --print | psql "$DATABASE_URL"   # any deployment
-    /// nuanalytics db bootstrap --print > schema.sql             # review it first
-    /// nuanalytics db bootstrap                                  # Supabase cloud only
-    /// ```
+    /// It is safe to run again on a database that already has the schema.
+    #[command(after_long_help = "Examples:\n\
+            \x20 # Supabase cloud\n\
+            \x20 nuanalytics db bootstrap\n\n\
+            \x20 # Any database psql can reach\n\
+            \x20 nuanalytics db bootstrap --print | psql -v ON_ERROR_STOP=1 \"$DATABASE_URL\"\n\n\
+            \x20 # A self-hosted stack, through its database container\n\
+            \x20 nuanalytics db bootstrap --print | docker exec -i supabase-db \\\n\
+            \x20   psql -U postgres -d postgres -v ON_ERROR_STOP=1\n\n\
+            \x20 # Read it first\n\
+            \x20 nuanalytics db bootstrap --print > schema.sql")]
     Bootstrap {
         /// Write the combined SQL to stdout instead of applying it. Works for any
         /// deployment and makes no network calls.
@@ -748,28 +648,21 @@ pub enum DbSubcommand {
     },
     /// Check the stored data against the IPEDS file it was imported from.
     ///
-    /// `db doctor` asks whether the deployment is set up correctly; this asks whether
-    /// what is in it is *right*. Two checks run:
+    /// `db doctor` asks whether the backend is set up correctly; this asks whether the
+    /// numbers in it are right.
     ///
-    /// - **Fidelity** — every column compared against the survey file, with mismatch
-    ///   counts and examples. Catches a stale year, a partial import, or rows that never
-    ///   landed. It parses the file with the importer's own code, so it cannot detect a
-    ///   parsing defect — both sides would share it.
-    /// - **Provenance** — for measures IPEDS ships under several column names in the
-    ///   same file, which one the stored data actually agrees with. Pick the wrong
-    ///   vintage and every row count still ties; only the meaning is wrong. This is the
-    ///   check a count comparison cannot make.
+    /// For an institutions file (HD) it compares every column of every institution, and
+    /// says which Carnegie classification year the stored values came from. The table holds
+    /// one row per institution whatever the year, so only the newest HD file can match.
     ///
-    /// The year is taken from `--year` and used only to build comparable rows; it does
-    /// not filter the backend.
+    /// For a completions file (`C_A`) it compares that year's row count, and every column
+    /// for a sample of institutions.
     ///
-    /// Exits 1 if any column disagrees or the data came from an unintended column.
-    ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db validate ~/Downloads/HD2025.zip --year 2025
-    /// nuanalytics db validate ./hd2025.csv --year 2025
-    /// ```
+    /// It reads the file with the importer's own code, so it cannot find a mistake in how
+    /// the file is read. Exits 1 if anything disagrees.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics db validate ~/ipeds/HD2025.zip --year 2025\n\
+            \x20 nuanalytics db validate ~/ipeds/C2025_A.zip --year 2025")]
     Validate {
         /// IPEDS survey file to compare against — `.csv` or `.zip`.
         #[arg(value_name = "FILE")]
@@ -780,32 +673,21 @@ pub enum DbSubcommand {
     },
     /// Drop old analysis runs, keeping a bounded history per program.
     ///
-    /// Runs accumulate — every re-analysis appends rather than replacing, which is what
-    /// lets you compare a metric across analyzer versions. This bounds that.
+    /// Importing a program again adds a run and keeps the old ones. This removes old runs.
     ///
-    /// History is kept per **program and variant**: `full` and `trimmed` are different
-    /// analyses of one degree, not competing versions of it, so a burst of `full`
-    /// re-runs never evicts a degree's only `trimmed` run.
-    ///
-    /// Always reports what it would remove before removing it; pass `--dry-run` to stop
-    /// there.
-    ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db prune --keep 3 --dry-run
-    /// nuanalytics db prune --keep 3
-    /// nuanalytics db prune --analyzer-version 0.5.3
-    /// ```
+    /// The history is counted per program and variant, so new `full` runs never push out a
+    /// program's only `trimmed` run. It says what it will remove before removing it.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics db prune --keep 3 --dry-run\n\
+            \x20 nuanalytics db prune --keep 3\n\
+            \x20 nuanalytics db prune --analyzer-version 0.5.3")]
     Prune {
         /// Keep this many newest runs per program and variant; delete older ones.
         #[arg(long, value_name = "N", conflicts_with = "analyzer_version")]
         keep: Option<usize>,
 
-        /// Delete every run produced by this analyzer version, regardless of age.
-        ///
-        /// A correctness decision rather than a retention policy — "that release
-        /// computed the metric wrongly" — so it is not softened by a keep floor and may
-        /// empty a program's history.
+        /// Delete every run made by this analyzer version, whatever its age. For a version
+        /// that computed something wrongly. It can remove a program's only run.
         #[arg(long, value_name = "VERSION")]
         analyzer_version: Option<String>,
 
@@ -813,43 +695,35 @@ pub enum DbSubcommand {
         #[arg(long)]
         dry_run: bool,
     },
-    /// Diagnose a whole deployment: config source, reachability, RLS behaviour, session,
-    /// schema completeness and seed data.
+    /// Check a whole backend: configuration, access without signing in, session, schema and
+    /// data.
     ///
-    /// Written for somebody who did not set the backend up. Cloud and self-hosted should
-    /// behave identically; the one real difference is whether the schema and seed files
-    /// were applied, which this reports table by table. Exits 1 on any hard failure —
-    /// missing seed data is a warning, not a failure.
+    /// The checks run in order, and one that cannot run because an earlier one failed is
+    /// marked as skipped. The schema checks need a signed-in session. Exits 1 if any check
+    /// fails; a warning does not count as a failure.
     Doctor,
     /// Read the database: schools, degrees, analysis metrics, IPEDS demographics, CIP codes, or the lookup tables.
     ///
-    /// Read-only. Results print as JSON by default because the usual caller is a script
-    /// or an LLM; `--format table` is for reading in a terminal.
+    /// It only reads. Results print as JSON; `--format table` prints columns for a terminal.
     ///
-    /// The subcommand filters are deliberately a small set, for quick questions — "which
-    /// schools in Hawaii", "what degrees does this one have". Anything more goes through
-    /// `--sql`, which runs one read-only SELECT from a file.
-    ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db query schools --state HI
-    /// nuanalytics db query schools --with-programs --format table
-    /// nuanalytics db query degrees --school 141574
-    /// nuanalytics db query metrics --degree <PROGRAM_KEY> --variant trimmed
-    /// nuanalytics db query demographics --school 141574 --cip 11.
-    /// nuanalytics db query cip --search computer
-    /// nuanalytics db query lookup --table carnegie_class
-    /// nuanalytics db query --sql ./report.sql --max-rows 500
-    /// ```
+    /// The subcommands answer common questions. For anything else, `--sql` runs one SELECT
+    /// from a file.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics db query schools --state HI\n\
+            \x20 nuanalytics db query schools --with-programs --format table\n\
+            \x20 nuanalytics db query degrees --school 141574\n\
+            \x20 nuanalytics db query metrics --degree <PROGRAM_KEY> --variant trimmed\n\
+            \x20 nuanalytics db query demographics --school 141574 --cip 11.\n\
+            \x20 nuanalytics db query cip --search computer\n\
+            \x20 nuanalytics db query lookup --table carnegie_class\n\
+            \x20 nuanalytics db query --sql ./report.sql --max-rows 500")]
     Query {
         #[command(subcommand)]
         subcommand: Option<QuerySubcommand>,
         /// Run one read-only SELECT read from FILE.
         ///
-        /// Goes through the backend's `query_readonly` function, which is declared
-        /// `STABLE` — Postgres itself refuses any write inside it, so the guarantee is
-        /// the engine's rather than a keyword check. Use `db exec-sql` for writes and
-        /// DDL; that path is Supabase cloud only.
+        /// The database itself refuses any write in it. To change data or tables, use
+        /// `db exec-sql` (Supabase cloud) or `psql`.
         #[arg(long, value_name = "FILE")]
         sql: Option<std::path::PathBuf>,
         /// Row cap for `--sql` (default 1000, max 10000).
@@ -864,24 +738,19 @@ pub enum DbSubcommand {
     },
     /// Record the CIP codes schools confirm for their programs.
     ///
-    /// Most stored CIPs are guesses. A CIP recorded here is keyed on the program —
-    /// school and `degree_id` — so it covers every catalog year and dated version of
-    /// it: `db import` uses it in place of the document's guess, and setting one
-    /// corrects the programs already stored. A program not built yet can be
-    /// registered too, so its CIP lines up with IPEDS demographics
-    /// (`db query demographics --school <UNITID> --degree <DEGREE_ID>`).
+    /// A CIP is the federal code for a field of study. Most stored ones are guesses made
+    /// from a program's name. One recorded here belongs to the program (a school and a
+    /// `degree_id`), so it covers every catalog year. It corrects the programs already
+    /// stored, and later imports use it. A program that is not stored yet can be recorded
+    /// too.
     ///
-    /// Schools recode programs: `--from 2024-2025` records a CIP from that academic
-    /// year on, and without it the CIP applies to all years.
-    ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db cip set 167358 neu-bscs 11.0701 --source "registrar email 2026-11-02"
-    /// nuanalytics db cip set 167358 neu-bscs 11.0102 --from 2024-2025 --source "catalog 2024"
-    /// nuanalytics db cip set 167358 neu-bs-ai 11.0102 --name "BS in AI" --degree-type BS --source "dept"
-    /// nuanalytics db cip list --school 167358 --format table
-    /// nuanalytics db cip import confirmed.csv           # dry run; add --apply to write
-    /// ```
+    /// When a school changes a program's CIP, record the new one with `--from 2024-2025`.
+    /// Without `--from`, a CIP applies to all years.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics db cip set <UNITID> <DEGREE_ID> 11.0701 --source \"registrar\"\n\
+            \x20 nuanalytics db cip set <UNITID> <DEGREE_ID> 11.0102 --from 2024-2025 --source \"catalog\"\n\
+            \x20 nuanalytics db cip list --school <UNITID> --format table\n\
+            \x20 nuanalytics db cip import confirmed.csv    # a dry run; add --apply to write")]
     Cip {
         /// The `db cip` subcommand to run.
         #[command(subcommand)]
@@ -889,20 +758,15 @@ pub enum DbSubcommand {
     },
     /// Generate the degree analysis report (HTML) for a stored program.
     ///
-    /// Reads the stored analysis run rather than re-running the analysis, so the report
-    /// is produced in one round trip and its numbers match `db query metrics` exactly.
-    /// Re-running would not: which plans a run samples varies between invocations.
+    /// It uses the stored analysis run, so its numbers match `db query metrics`. A fresh run
+    /// can differ from the stored one if the settings or the analyzer version differ.
     ///
-    /// Anything not given, or ambiguous, is asked for — pass `--school`, `--degree` and
-    /// `--variant` to run unattended. With no terminal attached it lists the candidates
-    /// and exits 1 instead of prompting, so a script never blocks.
-    ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db report --school 141574
-    /// nuanalytics db report --school hawaii --variant trimmed -o ./reports
-    /// nuanalytics db report --school 141574 --degree "computer science" -o out.html
-    /// ```
+    /// It asks for anything missing or ambiguous. In a script, pass `--school`, `--degree`
+    /// and `--variant`: without a terminal it lists the candidates and exits 1.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics db report --school 141574\n\
+            \x20 nuanalytics db report --school hawaii --variant trimmed -o ./reports\n\
+            \x20 nuanalytics db report --school 141574 --degree \"computer science\" -o out.html")]
     Report {
         /// IPEDS unitid, or part of the institution name (case-insensitive).
         #[arg(long, value_name = "ID|NAME")]
@@ -925,27 +789,17 @@ pub enum DbSubcommand {
     },
     /// Import IPEDS data from locally downloaded CSV or ZIP files into Supabase.
     ///
-    /// Only two files are needed — the completions file is used in a single pass to
-    /// populate both the `completions` table (every row of the file: all CIP codes and
-    /// both major numbers, roughly 313,000 rows per year) and the
-    /// `institution_completion_totals` table (per-school totals, CIP 99 excluded). The
-    /// representation ratios sum `completions` rather than reading that table.
+    /// IPEDS is the U.S. Department of Education's college data. Two files are used for each
+    /// year: `HD{year}` (the institutions) and `C{year}_A` (the degrees they awarded), as
+    /// `.csv` or `.zip`. Download them from <https://nces.ed.gov/ipeds/use-the-data>.
     ///
-    /// That per-year magnitude is worth knowing before writing a query against it: it is
-    /// what makes a `PGRST_DB_MAX_ROWS` cap bite, and `db doctor`'s row-limit check is
-    /// what detects it.
-    ///
-    /// Download from <https://nces.ed.gov/ipeds/use-the-data>:
-    /// - HD{year}.csv or HD{year}.zip  (institution directory)
-    /// - C{year}_A.csv or C{year}_A.zip  (completions by award level)
-    ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db ipeds-import --year 2024 --dir ./ipeds_data/
-    /// nuanalytics db ipeds-import --year 2024 --institutions HD2024.zip --completions C2024_A.zip
-    /// ```
+    /// Every completions row is stored, about 300,000 a year. Importing a year again
+    /// updates it.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics db ipeds-import --year 2024 --dir ./ipeds/\n\
+            \x20 nuanalytics db ipeds-import --year 2024 --institutions HD2024.zip --completions C2024_A.zip")]
     IpedsImport {
-        /// Directory containing IPEDS CSV/ZIP files (auto-detected by filename pattern)
+        /// Directory holding that year's CSV or ZIP files, found by name
         #[arg(long, value_name = "DIR")]
         dir: Option<std::path::PathBuf>,
         /// Path to the HD (institutions) CSV or ZIP file
@@ -956,47 +810,44 @@ pub enum DbSubcommand {
         completions: Option<std::path::PathBuf>,
         /// Import an HD file older than the data already stored.
         ///
-        /// Institutions are keyed on `unitid` with no year dimension, so the last HD
-        /// import wins outright. Importing an older year over a newer one silently
-        /// replaces current attributes with stale ones; this is refused unless you say
-        /// you mean it. Completions are unaffected — `year` is part of their key.
+        /// There is one row per institution, so an older file would replace current values
+        /// with old ones. Without this flag that is refused. Completions are not affected:
+        /// they are stored per year.
         #[arg(long)]
         force: bool,
-        /// Academic year for the data (e.g. 2023 for 2023-2024 data)
-        #[arg(long, default_value = "2023")]
+        /// IPEDS survey year: the one in the file name. `C2024_A` is 2024, and counts
+        /// awards from 2023-2024. Every row is stored under it.
+        #[arg(long)]
         year: u16,
     },
-    /// Import degree analysis report(s) into the normalized program tables.
+    /// Store degree programs and their analysis in the database.
     ///
-    /// Each input is a degree-first analysis report (`*_report.json`) or a plain
-    /// unified degree (JSON/YAML). The shared import core parses the document,
-    /// resolves its institution against IPEDS, and upserts the program projection
-    /// (`programs`, `courses`, `program_courses`, `program_requirements`) plus, when
-    /// the report carries an `analysis` block, one analysis run with its course
-    /// metrics and selected plans.
+    /// A `*_report.json` from `degree analyze` stores the program and its analysis run. A
+    /// plain degree file (YAML or JSON) stores only the program.
     ///
-    /// Each positional argument may be a file or a directory; a directory is
-    /// expanded to its `*_report.json` files (falling back to `*.json` when none
-    /// match). Overwriting an existing program requires `--replace` (unverified) or
-    /// `--force` (verified) — that explicit flag is the double-check, so there is no
-    /// interactive prompt. `--dry-run` reports the row counts without writing.
+    /// If the program is already stored and the new document differs, nothing is stored
+    /// unless you pass `--replace` (or `--force`, for a program marked verified). Replacing
+    /// it removes courses and requirements the new document no longer has, and keeps
+    /// earlier analysis runs.
     ///
-    /// Examples:
-    /// ```sh
-    /// nuanalytics db import metrics/neu-khoury-bscs-boston_report.json
-    /// nuanalytics db import metrics/ --dry-run
-    /// nuanalytics db import report.json --unitid 167358 --replace
-    /// nuanalytics db import report.json --version-date 2026-03-15
-    /// nuanalytics db import report.json --institution-ref ca:university-of-toronto
-    /// ```
+    /// With several files, one that fails does not stop the others. Files that failed or
+    /// were blocked are listed in `import_failures.log` with the reason, and the command
+    /// exits 1.
+    #[command(after_long_help = "Examples:\n\
+            \x20 nuanalytics db import metrics/neu-khoury-bscs-boston_report.json\n\
+            \x20 nuanalytics db import metrics/ --dry-run\n\
+            \x20 nuanalytics db import report.json --unitid 167358 --replace\n\
+            \x20 nuanalytics db import report.json --version-date 2026-03-15\n\
+            \x20 nuanalytics db import report.json --institution-ref ca:university-of-toronto")]
     Import {
-        /// Degree report / unified degree file(s) and/or directories. A directory
-        /// is expanded to its `*_report.json` files (fallback `*.json`).
+        /// Report or degree files, or directories. From a directory, its `*_report.json`
+        /// files are taken, or every `*.json` if it has none.
         #[arg(value_name = "FILES", num_args = 1..)]
         files: Vec<std::path::PathBuf>,
 
-        /// Analysis-run variant label. `full` (default) writes the program
-        /// projection; a non-`full` variant only attaches an analysis run.
+        /// Which kind of analysis the report holds: `full` (the default), or another name
+        /// such as `trimmed`. A run that is not `full` is added to the stored program, which
+        /// is left as it is and reported as skipped.
         #[arg(long, value_name = "NAME")]
         variant: Option<String>,
 
@@ -1004,9 +855,8 @@ pub enum DbSubcommand {
         #[arg(long, value_name = "N", conflicts_with = "institution_ref")]
         unitid: Option<i32>,
 
-        /// Key the program on a non-US institution (`<country>:<slug>`, e.g.
-        /// `ca:university-of-toronto`) instead of an IPEDS unit id. Sets
-        /// `programs.country` from the prefix and skips IPEDS name resolution.
+        /// A school outside the US, as `<country>:<slug>` (e.g.
+        /// `ca:university-of-toronto`), instead of an IPEDS unit id.
         #[arg(
             long = "institution-ref",
             value_name = "REF",
@@ -1043,11 +893,11 @@ pub enum DbSubcommand {
         #[arg(long = "degree-id", value_name = "ID")]
         degree_id: Option<String>,
 
-        /// Overwrite a verified program / skip confirmation.
+        /// Replace the stored program even if it is marked verified.
         #[arg(long)]
         force: bool,
 
-        /// Replace an existing (unverified) program.
+        /// Replace the stored program if the new document differs.
         #[arg(long)]
         replace: bool,
 
@@ -1055,12 +905,11 @@ pub enum DbSubcommand {
         #[arg(long = "skip-existing")]
         skip_existing: bool,
 
-        /// Build the plan and report counts, but write nothing.
+        /// Report what would be stored, and store nothing.
         #[arg(long = "dry-run")]
         dry_run: bool,
 
-        /// Number of files to process concurrently. v1 always runs sequentially;
-        /// reserved for a future worker pool.
+        /// Accepted but not used yet: files are imported one at a time.
         #[arg(short = 'j', long, value_name = "N", default_value_t = 1)]
         jobs: usize,
     },
@@ -1194,10 +1043,12 @@ pub struct DemographicsArgs {
     /// Exact CIP codes, comma-separated. Takes priority over `--cip`.
     #[arg(long = "cip-codes", value_name = "LIST")]
     pub cip_codes: Option<String>,
-    /// Academic year, e.g. 2024. Defaults to the latest year with matching data.
+    /// IPEDS survey year, e.g. 2024 for awards from 2023-2024. Defaults to the latest year
+    /// with matching data.
     #[arg(long, value_name = "YEAR")]
     pub year: Option<i32>,
-    /// Award level: 3 associate, 5 bachelors, 7 masters, 9 doctoral. Omit for all.
+    /// Award level: 3 associate, 5 bachelor's, 7 master's, 17 to 19 doctoral (research,
+    /// professional, other). Omit for all.
     #[arg(long = "award-level", value_name = "N")]
     pub award_level: Option<i32>,
     /// Two-letter state code. Refused with `--group-by cip`, which is one school.
@@ -1299,9 +1150,9 @@ pub enum QuerySubcommand {
         tribal: bool,
         /// Only schools that hold stored degree programs, with those programs attached.
         ///
-        /// 582 of 6,515 institutions have any, so this restricts as well as annotates —
-        /// `--limit` then counts schools that actually have programs. The program list is
-        /// nested, so `--format table` shows `program_count` and names the omission.
+        /// Most institutions have none, so this shortens the list, and `--limit` counts only
+        /// schools that have some. `--format table` shows the number of programs, not the
+        /// programs themselves.
         #[arg(long = "with-programs")]
         with_programs: bool,
         /// Maximum rows (engine default 25, capped at 100).
@@ -1416,7 +1267,7 @@ pub struct Cli {
     pub log_file: Option<PathBuf>,
 
     // --- Config overrides ---
-    /// Override config logging level (stored in config file)
+    /// Override the configured log level for this run (`--log-level` wins over it)
     #[arg(long = "config-level", value_enum)]
     pub config_level: Option<LogLevelArg>,
 

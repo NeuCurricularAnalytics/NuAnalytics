@@ -6,6 +6,7 @@ use nu_analytics::config::Config;
 use nu_analytics::core::degree::audit::{
     detect_lowest_course_level, find_deep_chains, find_upper_level_without_prereqs,
 };
+use nu_analytics::core::degree::json_parser::looks_like_landscape;
 use nu_analytics::core::degree::ValidationOptions;
 use nu_analytics::core::degree::{
     load_degree_from_json, load_degree_from_yaml, DegreeParseError, PlanGeneratorConfig,
@@ -14,7 +15,8 @@ use nu_analytics::core::degree::{
 use nu_analytics::core::models::{CourseGraph, School};
 use nu_analytics::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
 use nu_analytics::core::report::plan_export::{
-    export_degree_summary_jsonl, export_index_csv, export_selected_plans, PlanExportConfig,
+    export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
+    PlanExportConfig,
 };
 use nu_analytics::core::statistics::aggregator::MetricsAggregator;
 use nu_analytics::core::{validate_degree_program, validate_degree_program_with_options};
@@ -828,13 +830,18 @@ fn report_pool_outcome(total: usize, failed: &[(PathBuf, String)], metrics_dir: 
     if failed.is_empty() {
         return;
     }
+    // With `--no-metrics` nothing else has made the directory.
     let faillog = metrics_dir.join("failures.log");
     let mut body = String::new();
     for (path, reason) in failed {
         let _ = writeln!(body, "{}\t{reason}", path.display());
     }
-    if std::fs::write(&faillog, body).is_ok() {
-        println!("  failures listed in {}", faillog.display());
+    match std::fs::create_dir_all(metrics_dir).and_then(|()| std::fs::write(&faillog, &body)) {
+        Ok(()) => println!("  failures listed in {}", faillog.display()),
+        Err(e) => eprint!(
+            "Warning: could not write {}: {e}\n{body}",
+            faillog.display()
+        ),
     }
     if let Some((first, _)) = failed.first() {
         println!(
@@ -1196,9 +1203,7 @@ fn trim_one(
 
     let opts = TrimOptions {
         keep_all_subjects: keep_all.iter().map(|s| s.to_uppercase()).collect(),
-        include_courses: include
-            .map(|v| v.iter().cloned().collect())
-            .unwrap_or_default(),
+        include_courses: include.map_or_default(|v| v.iter().cloned().collect()),
     };
 
     let (trimmed, report) = trim_program(&program, &opts);
@@ -1441,7 +1446,12 @@ fn report_analysis_event(
             if !config.include_courses.is_empty() {
                 eprintln!("  Included courses: {}", config.include_courses.join(", "));
             }
-            eprintln!("  Estimated total plans: {}", stats.total_possible);
+            let more = if stats.pools_sampled || stats.total_possible == usize::MAX {
+                "more than "
+            } else {
+                ""
+            };
+            eprintln!("  Estimated total plans: {more}{}", stats.total_possible);
             eprintln!("  Variable requirements: {}", stats.variable_requirements);
             if stats.total_possible > config.max_plans {
                 eprintln!(
@@ -1489,22 +1499,17 @@ pub fn run_schema(out: Option<&Path>) {
 /// - Unified degree JSON → one file
 /// - Degree YAML → one file
 pub fn run_normalize(files: &[PathBuf], out: Option<&Path>, pretty: bool, verbose: bool) {
-    let dir_mode = out
-        .is_some_and(|p| p.is_dir() || p.to_string_lossy().ends_with(std::path::MAIN_SEPARATOR))
-        || files.len() > 1;
+    let dir_mode = out.is_some_and(looks_like_directory) || files.len() > 1;
 
     let mut total_programs: usize = 0;
     let mut total_warnings: usize = 0;
 
-    for file in files {
-        match normalize_file(file, out, dir_mode, pretty, verbose) {
-            Ok((programs, warnings)) => {
-                total_programs += programs;
-                total_warnings += warnings;
-            }
-            Err(e) => eprintln!("✗ {}: {e}", file.display()),
-        }
-    }
+    run_batch(files, |file| {
+        let (programs, warnings) = normalize_file(file, out, dir_mode, pretty, verbose)?;
+        total_programs += programs;
+        total_warnings += warnings;
+        Ok(())
+    });
 
     if files.len() > 1 {
         println!("Normalized {total_programs} program(s) with {total_warnings} warning(s)");
@@ -1532,15 +1537,14 @@ fn normalize_file(
                 let out_dir = cluster_out_dir(input, out);
                 let stem = file_stem_or(input, "degree");
                 let mut warnings = 0usize;
+                let mut used_stems: HashSet<String> = HashSet::new();
                 for (prog_name, landscape_prog) in &cluster_programs {
                     let result = convert_landscape(landscape_prog);
                     warnings += result.warnings.len();
                     let normalized = normalize_program(&result.program, None, Some(prog_name));
-                    let out_path = out_dir.join(format!(
-                        "{stem}{}{}.normalized.json",
-                        CLUSTER_NAME_SEP,
-                        slug_filename(prog_name),
-                    ));
+                    let base = format!("{stem}{CLUSTER_NAME_SEP}{}", slug_filename(prog_name));
+                    let program_stem = unique_stem(base, &mut used_stems);
+                    let out_path = out_dir.join(format!("{program_stem}.normalized.json"));
                     write_normalized(&normalized, &out_path, pretty, verbose)?;
                 }
                 println!(
@@ -1599,7 +1603,7 @@ fn write_normalized(
 }
 
 /// Build a filesystem-safe slug from an arbitrary program name for use in
-/// cluster output filenames (mirrors the slug logic in `convert_cluster`).
+/// cluster output filenames. Two names can give the same one: see [`unique_stem`].
 fn slug_filename(name: &str) -> String {
     name.chars()
         .map(|c| {
@@ -1655,7 +1659,7 @@ fn convert_file(
             // (`courses` category map), nor a unified degree (top-level `degree`)
             // is skipped rather than failing the batch (e.g. pipeline sidecar
             // files like checkpoint/metrics in a cluster dump).
-            if !is_landscape_value(&value) && value.get("degree").is_none() {
+            if !looks_like_landscape(&value) && value.get("degree").is_none() {
                 println!(
                     "• {}: skipped (not a degree/program/cluster file)",
                     input.display()
@@ -1832,8 +1836,8 @@ fn write_cluster_program(
     })?;
     let base = format!(
         "{}{CLUSTER_NAME_SEP}{}",
-        safe_filename(school),
-        safe_filename(name)
+        sanitize_filename(school),
+        sanitize_filename(name)
     );
     let stem = unique_stem(base, used_stems);
     let out_path = out_dir.join(format!("{stem}{}", convert_output_suffix(out_format)));
@@ -1964,26 +1968,6 @@ fn unique_stem(base: String, used: &mut HashSet<String>) -> String {
         }
         n += 1;
     }
-}
-
-/// True if `value` is an ai-landscape flat program: a `courses` object whose
-/// values are arrays (category -> list).
-fn is_landscape_value(value: &serde_json::Value) -> bool {
-    value
-        .get("courses")
-        .and_then(serde_json::Value::as_object)
-        .is_some_and(|m| m.values().next().is_some_and(serde_json::Value::is_array))
-}
-
-/// Replace filesystem-hostile characters with `_`. Local to this binary crate;
-/// the library's equivalent (`plan_export::sanitize_filename`) is crate-private.
-fn safe_filename(s: &str) -> String {
-    s.chars()
-        .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | ' ' => '_',
-            _ => c,
-        })
-        .collect()
 }
 
 /// Load a degree program, dispatching on file extension: `.json` uses the
@@ -2118,9 +2102,7 @@ fn export_metrics_files(
     let mut outputs = Vec::new();
     let metrics_dir = metrics_dir_or_default(options);
     let warn = |what: &str, e: &dyn std::fmt::Display| {
-        if ctx.verbose {
-            eprintln!("Warning: Failed to export {what}: {e}");
-        }
+        eprintln!("Warning: Failed to export {what}: {e}");
     };
 
     if !options.no_csv {
@@ -2151,19 +2133,19 @@ fn export_metrics_files(
     }
 
     // The whole degree structure plus degree- and course-level metrics, for downstream
-    // visualization and `db import`.
+    // visualization and `db import`. Without it the degree has not been analyzed as far as
+    // either can tell, so failing to write it fails the run.
     let run_params = ctx.run_parameters();
-    match nu_analytics::core::report::unified_report::export_degree_report_json(
+    let path = nu_analytics::core::report::unified_report::export_degree_report_json(
         ctx.program,
         aggregator,
         selected,
         run_params.sampling_strategy,
         &run_params,
         &metrics_dir,
-    ) {
-        Ok(path) => outputs.push(format!("Report JSON: {}", path.display())),
-        Err(e) => warn("unified report JSON", &e),
-    }
+    )
+    .map_err(|e| format!("Failed to export the report JSON: {e}"))?;
+    outputs.push(format!("Report JSON: {}", path.display()));
     Ok(outputs)
 }
 
@@ -2462,16 +2444,6 @@ courses:
     }
 
     #[test]
-    fn test_safe_filename_replaces_hostile_chars() {
-        assert_eq!(
-            safe_filename("Computer Science (BS): A/B"),
-            "Computer_Science_(BS)__A_B"
-        );
-        // Clean names pass through untouched.
-        assert_eq!(safe_filename("CS-BS_2024"), "CS-BS_2024");
-    }
-
-    #[test]
     fn test_cluster_out_dir_branches() {
         // None -> next to the input (parent dir); bare filename -> ".".
         assert_eq!(
@@ -2491,19 +2463,19 @@ courses:
     }
 
     #[test]
-    fn test_is_landscape_value() {
+    fn test_looks_like_landscape() {
         // `courses` object whose first value is an array -> landscape.
         let yes: serde_json::Value =
             serde_json::from_str(r#"{"courses":{"cs_course_core":[{"course_code":"CS1"}]}}"#)
                 .unwrap();
-        assert!(is_landscape_value(&yes));
+        assert!(looks_like_landscape(&yes));
         // Unified: course keys map to objects, not arrays.
         let unified: serde_json::Value =
             serde_json::from_str(r#"{"courses":{"CS1":{"name":"Intro"}}}"#).unwrap();
-        assert!(!is_landscape_value(&unified));
+        assert!(!looks_like_landscape(&unified));
         // No `courses`, or `courses` not an object.
-        assert!(!is_landscape_value(&serde_json::json!({"degree": "BS"})));
-        assert!(!is_landscape_value(&serde_json::json!({"courses": []})));
+        assert!(!looks_like_landscape(&serde_json::json!({"degree": "BS"})));
+        assert!(!looks_like_landscape(&serde_json::json!({"courses": []})));
     }
 
     #[test]

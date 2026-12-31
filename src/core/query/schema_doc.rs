@@ -75,7 +75,7 @@ pub fn describe(table: Option<&str>) -> serde_json::Value {
             || {
                 serde_json::json!({
                     "error": format!("no table `{name}`"),
-                    "code": "bad_arguments",
+                    "code": crate::core::json::error_code::BAD_ARGUMENTS,
                     "tables": tables.keys().collect::<Vec<_>>(),
                 })
             },

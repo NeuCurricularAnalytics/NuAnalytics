@@ -800,7 +800,10 @@ mod tests {
     fn test_default_config() {
         let config = PlanSelectorConfig::default();
         assert_eq!(config.sample_count, 5);
-        assert!(!config.calculus_courses.is_empty());
+        assert!(
+            !config.calculus_courses.is_empty(),
+            "the default config names calculus courses"
+        );
     }
 
     #[test]

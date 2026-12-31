@@ -571,7 +571,8 @@ fn run_bootstrap(config: &Config, print: bool) {
         return;
     }
 
-    let alternative = "`nuanalytics db bootstrap --print | psql \"$DATABASE_URL\"`";
+    let alternative =
+        "`nuanalytics db bootstrap --print | psql -v ON_ERROR_STOP=1 \"$DATABASE_URL\"`";
     let Some((management_key, project_ref)) =
         management_api_credentials(config, "db bootstrap", alternative)
     else {
@@ -626,6 +627,14 @@ fn run_login(config: &Config, provider: Option<&str>, email: Option<&str>) {
         std::process::exit(1);
     }
 
+    if sends_in_the_clear(&config.database.endpoint) {
+        eprintln!(
+            "⚠ {} is not https: anyone on the network between here and there can read the \
+             password and the session.",
+            config.database.endpoint
+        );
+    }
+
     let Some(rt) = make_runtime() else { return };
 
     let outcome = email.map_or_else(
@@ -645,6 +654,21 @@ fn run_login(config: &Config, provider: Option<&str>, email: Option<&str>) {
         eprintln!("✗ Login failed: {e}");
         std::process::exit(1);
     }
+}
+
+/// Whether requests to `endpoint` cross a network unencrypted: plain `http` to anything but
+/// this machine.
+fn sends_in_the_clear(endpoint: &str) -> bool {
+    let Some(rest) = endpoint.strip_prefix("http://") else {
+        return false;
+    };
+    let host = rest.split('/').next().unwrap_or_default();
+    let host = if host.starts_with('[') {
+        host.split_inclusive(']').next().unwrap_or_default()
+    } else {
+        host.split(':').next().unwrap_or_default()
+    };
+    !(host == "localhost" || host == "[::1]" || host.starts_with("127."))
 }
 
 /// Sign in with an email address and a password read from the terminal.
@@ -793,6 +817,7 @@ async fn do_oauth_login(config: &Config, provider: &str) -> Result<(), String> {
         .unwrap_or_else(|| chrono::Utc::now().timestamp() + session.expires_in);
 
     let state = AuthState {
+        endpoint: nu_analytics::config::normalize_endpoint(&config.database.endpoint).to_string(),
         access_token: session.access_token,
         refresh_token: session.refresh_token,
         expires_at,
@@ -1070,6 +1095,16 @@ fn run_logout(config: &Config) {
 fn run_whoami(config: &Config) {
     let path = auth_file_path(&config.database);
     match load_auth_state(&path) {
+        Some(state) if !state.belongs_to(&config.database.endpoint) => println!(
+            "Not signed in to {}: the session at {} is for {}. Run `nuanalytics db login`.",
+            endpoint_or_unset(&config.database),
+            path.display(),
+            if state.endpoint.is_empty() {
+                "an unnamed backend (saved before 0.8.0)"
+            } else {
+                &state.endpoint
+            }
+        ),
         Some(state) if state.is_valid() => {
             let email = state.user_email.as_deref().unwrap_or("(email not stored)");
             let expires = chrono::DateTime::from_timestamp(state.expires_at, 0).map_or_else(
@@ -1081,8 +1116,9 @@ fn run_whoami(config: &Config) {
             println!("Token expires: {expires}");
             println!("Auth file:     {}", path.display());
         }
+        // The next database command renews it, unless the backend has revoked it since.
         Some(_) => println!(
-            "Session expired for {}. Run `nuanalytics db login` to sign in again.",
+            "Signed in to {}; the access token has expired and is renewed on next use.",
             endpoint_or_unset(&config.database)
         ),
         None => println!(
@@ -1185,7 +1221,7 @@ fn run_exec_sql(config: &Config, file: &std::path::Path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("✗ Cannot read {}: {e}", file.display());
-            return;
+            std::process::exit(1);
         }
     };
 
@@ -1405,7 +1441,8 @@ fn format_session_descriptor(state: &AuthState) -> String {
 
 /// Resolve IPEDS file paths, preferring auto-detection from `dir` over explicit paths.
 ///
-/// When `dir` is provided, searches for standard IPEDS filenames for the given year.
+/// When `dir` is provided, searches it for the given year's files and no other's: every row
+/// is stored under `year`, so a file from another year would be stored under the wrong one.
 /// Falls back to the explicitly supplied paths when `dir` is `None`.
 fn resolve_ipeds_paths(
     dir: Option<&std::path::Path>,
@@ -1415,20 +1452,14 @@ fn resolve_ipeds_paths(
 ) -> (Option<std::path::PathBuf>, Option<std::path::PathBuf>) {
     dir.map_or((institutions_path, completions_path), |d| {
         (
+            auto_detect_file(d, &[&format!("HD{year}.csv"), &format!("HD{year}.zip")]),
             auto_detect_file(
                 d,
                 &[
-                    &format!("HD{year}.csv"),
-                    &format!("HD{year}.zip"),
-                    "HD*.csv",
-                ],
-            ),
-            auto_detect_file(
-                d,
-                &[
+                    // The revised release, preferred here as it is inside an archive.
+                    &format!("C{year}_A_RV.csv"),
                     &format!("C{year}_A.csv"),
                     &format!("C{year}_A.zip"),
-                    "C*_A.csv",
                 ],
             ),
         )
@@ -1583,7 +1614,7 @@ fn run_import_single(
     match rt.block_on(execute_import(client, &text, opts)) {
         Ok(outcome) => {
             print_import_outcome(path, &outcome, dry);
-            if is_blocked(&outcome.result) {
+            if blocked_reason(&outcome.result).is_some() {
                 std::process::exit(1);
             }
         }
@@ -1597,6 +1628,8 @@ fn run_import_single(
 /// Running tally of batch outcomes by class.
 #[derive(Default)]
 struct ImportTally {
+    /// Analysis runs stored, whatever happened to the program.
+    runs: usize,
     created: usize,
     updated: usize,
     skipped: usize,
@@ -1607,9 +1640,9 @@ struct ImportTally {
 }
 
 /// Import many files with per-file isolation: a read/parse/transport error on
-/// one file is logged and the run continues. Failures are written to
-/// `import_failures.log`; a one-line progress is printed per file plus a final
-/// summary.
+/// one file is logged and the run continues. A file that failed or was blocked is written
+/// to `import_failures.log` with the reason; a one-line progress is printed per file plus
+/// a final summary. Exits non-zero when any file was not imported.
 fn run_import_batch(
     rt: &tokio::runtime::Runtime,
     client: &DbClient,
@@ -1636,12 +1669,15 @@ fn run_import_batch(
         };
         match rt.block_on(execute_import(client, &text, opts)) {
             Ok(outcome) => {
-                tally_outcome(&mut tally, &outcome.result);
-                println!(
-                    "  {} {label}: {}",
-                    outcome_marker(&outcome.result),
-                    result_label(&outcome.result)
-                );
+                tally_outcome(&mut tally, &outcome);
+                let marker = outcome_marker(&outcome.result);
+                let result = result_label(&outcome.result);
+                if let Some(reason) = blocked_reason(&outcome.result) {
+                    println!("  {marker} {label}: {result}: {reason}");
+                    failures.push((path.clone(), format!("{result}: {reason}")));
+                } else {
+                    println!("  {marker} {label}: {result}");
+                }
             }
             Err(e) => {
                 tally.errors += 1;
@@ -1653,6 +1689,9 @@ fn run_import_batch(
 
     print_import_summary(&tally, total, dry, &opts.variant);
     write_import_failures(&failures);
+    if !failures.is_empty() {
+        std::process::exit(1);
+    }
 }
 
 /// Expand `files` into a flat list of report files. A directory is expanded to
@@ -1708,14 +1747,17 @@ fn collect_dir_reports(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     reports
 }
 
-/// Whether a result requires the user to act before the import can proceed.
-const fn is_blocked(result: &ImportResult) -> bool {
-    matches!(
-        result,
-        ImportResult::NeedsConfirmation(_)
-            | ImportResult::InstitutionAmbiguous(_)
-            | ImportResult::Rejected(_)
-    )
+/// Why an import left the program unwritten and needs the user, or `None` when it did not.
+fn blocked_reason(result: &ImportResult) -> Option<String> {
+    match result {
+        ImportResult::NeedsConfirmation(reason) => Some(reason.clone()),
+        ImportResult::Rejected(reasons) => Some(reasons.join("; ")),
+        ImportResult::InstitutionAmbiguous(candidates) => Some(format!(
+            "the institution name matches {} institutions; pass --unitid",
+            candidates.len()
+        )),
+        ImportResult::Created | ImportResult::Updated | ImportResult::Skipped => None,
+    }
 }
 
 /// The `✓`/`⚠`/`✗` status marker for a result class.
@@ -1740,9 +1782,10 @@ const fn result_label(result: &ImportResult) -> &'static str {
     }
 }
 
-/// Increment the batch tally for one result.
-const fn tally_outcome(tally: &mut ImportTally, result: &ImportResult) {
-    match result {
+/// Add one file's outcome to the batch tally.
+fn tally_outcome(tally: &mut ImportTally, outcome: &ImportOutcome) {
+    tally.runs += usize::from(outcome.run_written);
+    match &outcome.result {
         ImportResult::Created => tally.created += 1,
         ImportResult::Updated => tally.updated += 1,
         ImportResult::Skipped => tally.skipped += 1,
@@ -1806,6 +1849,8 @@ fn print_import_outcome(path: &std::path::Path, outcome: &ImportOutcome, dry: &s
                 }
                 _ => println!("  analysis:       {} sample plans", outcome.plans_written),
             }
+        } else if outcome.variations_run.is_some() {
+            println!("  analysis:       not stored");
         } else {
             println!("  analysis:       none (no metrics in upload)");
         }
@@ -1859,17 +1904,14 @@ fn print_blocked_guidance(result: &ImportResult) {
 
 /// Print the final batch summary line(s).
 ///
-/// `variant` is the run label; a non-`full` batch deliberately leaves the program
-/// projection alone, so its counters describe what did *not* need doing rather than a
-/// failure. Importing 1,088 trimmed reports read as `0 created, 371 skipped` with `717
-/// needs-confirmation` while every one of the 1,088 runs landed correctly.
+/// `variant` is the run label. A non-`full` import attaches a run and leaves an existing
+/// program alone, so for one the runs are the result and the program counters, which read
+/// `0 created, 1088 skipped` on a complete success, are secondary.
 fn print_import_summary(tally: &ImportTally, total: usize, dry: &str, variant: &str) {
-    let programs_untouched =
-        !variant.eq_ignore_ascii_case(nu_analytics::core::database::variants::FULL);
-    if programs_untouched {
+    if !variant.eq_ignore_ascii_case(nu_analytics::core::database::variants::FULL) {
         println!(
-            "✓ attached {total} analysis run(s) as variant `{variant}`{dry}\n               the counters below are for the program projection, which `--variant` \
-             leaves alone"
+            "✓ attached {} `{variant}` run(s) from {total} file(s){dry}; the programs:",
+            tally.runs
         );
     }
     println!(
@@ -1909,36 +1951,22 @@ fn write_import_failures(failures: &[(std::path::PathBuf, String)]) {
 // Helpers
 // ============================================================================
 
-/// Auto-detect a file in a directory by trying names in order.
-///
-/// Supports simple glob-style patterns with a single `*` wildcard
-/// (e.g. `"HD*.csv"` matches `"HD2023.csv"`). Returns the first match, or `None`.
+/// The first of `candidates` present in `dir`, matched case-insensitively: IPEDS ships
+/// `hd2022.csv` and `hd2025.csv` lowercase but `HD2023.csv` and `HD2024.csv` uppercase, so
+/// an exact-case lookup skipped whole years and reported "no file provided or found".
 fn auto_detect_file(dir: &std::path::Path, candidates: &[&str]) -> Option<std::path::PathBuf> {
-    // Matching is case-insensitive: IPEDS ships `hd2022.csv` and `hd2025.csv` lowercase
-    // but `HD2023.csv` and `HD2024.csv` uppercase, so an exact-case lookup silently
-    // skipped whole years and the import reported "no file provided or found".
     let entries = directory_names(dir);
-
-    for candidate in candidates {
-        // Fast path for an exact, correctly-cased name.
-        let direct = dir.join(candidate);
-        if direct.exists() {
-            return Some(direct);
+    candidates.iter().find_map(|candidate| {
+        // The exact name first, where a directory holds the file in both cases.
+        let exact = dir.join(candidate);
+        if exact.exists() {
+            return Some(exact);
         }
-
-        let wanted = candidate.to_lowercase();
-        let matched = if let Some((prefix, suffix)) = wanted.split_once('*') {
-            find_name(&entries, |name| {
-                name.starts_with(prefix) && name.ends_with(suffix)
-            })
-        } else {
-            find_name(&entries, |name| name == wanted)
-        };
-        if let Some(name) = matched {
-            return Some(dir.join(name));
-        }
-    }
-    None
+        entries
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(candidate))
+            .map(|name| dir.join(name))
+    })
 }
 
 /// File names in `dir`, sorted, for deterministic matching.
@@ -1954,11 +1982,6 @@ fn directory_names(dir: &std::path::Path) -> Vec<String> {
         .collect();
     names.sort_unstable();
     names
-}
-
-/// First name whose lower-cased form satisfies `matches`.
-fn find_name(names: &[String], matches: impl Fn(&str) -> bool) -> Option<&String> {
-    names.iter().find(|name| matches(&name.to_lowercase()))
 }
 
 // ============================================================================
@@ -2905,56 +2928,6 @@ mod tests {
         }
     }
 
-    // --- auto_detect_file --------------------------------------------------
-
-    #[test]
-    fn test_auto_detect_file_exact_match() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join("HD2023.csv");
-        std::fs::File::create(&file_path)
-            .unwrap()
-            .write_all(b"")
-            .unwrap();
-        let result = auto_detect_file(dir.path(), &["HD2023.csv"]);
-        assert_eq!(result, Some(file_path));
-    }
-
-    #[test]
-    fn test_auto_detect_file_not_found() {
-        let dir = tempfile::tempdir().unwrap();
-        let result = auto_detect_file(dir.path(), &["HD2023.csv", "HD*.csv"]);
-        assert_eq!(result, None);
-    }
-
-    #[test]
-    fn test_auto_detect_file_glob_match() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join("HD2023.csv");
-        std::fs::File::create(&file_path)
-            .unwrap()
-            .write_all(b"")
-            .unwrap();
-        // Pattern "HD*.csv" — no exact match; must fall through to glob branch
-        let result = auto_detect_file(dir.path(), &["HD*.csv"]);
-        assert_eq!(result, Some(file_path));
-    }
-
-    #[test]
-    fn test_auto_detect_file_glob_suffix_mismatch() {
-        use std::io::Write;
-        let dir = tempfile::tempdir().unwrap();
-        let file_path = dir.path().join("HD2023.csv");
-        std::fs::File::create(&file_path)
-            .unwrap()
-            .write_all(b"")
-            .unwrap();
-        // Pattern "C*.csv" should NOT match "HD2023.csv"
-        let result = auto_detect_file(dir.path(), &["C*.csv"]);
-        assert_eq!(result, None);
-    }
-
     // --- suggest_project_ref -----------------------------------------------
 
     #[test]
@@ -2975,7 +2948,7 @@ mod tests {
         for endpoint in [
             "https://db.example.edu",
             "http://localhost:8000",
-            "https://nu.lionelle.com",
+            "https://supabase.example.org",
             "https://api.db.example.com",
             "https://.supabase.co",
             "https://",
@@ -3019,11 +2992,11 @@ mod tests {
     #[test]
     fn test_terminal_message_names_backend_and_quotes_the_provider() {
         let f = CallbackFailure::from_request_line(REAL_FAILURE);
-        let msg = f.terminal_message("https://nu.example.com");
+        let msg = f.terminal_message("https://db.example.com");
 
         // (a) which backend
         assert!(
-            msg.contains("https://nu.example.com"),
+            msg.contains("https://db.example.com"),
             "message must name the backend: {msg}"
         );
         // (b) what actually failed — the provider's own words, not a summary
@@ -3050,7 +3023,7 @@ mod tests {
             f.provider_text().is_none(),
             "an empty callback yields no provider text"
         );
-        let msg = f.terminal_message("https://nu.example.com");
+        let msg = f.terminal_message("https://db.example.com");
         assert!(
             msg.contains("nothing"),
             "an empty callback must report that the provider said nothing, not guess: {msg}"
@@ -3071,14 +3044,14 @@ mod tests {
     #[test]
     fn test_error_page_carries_the_description_and_escapes_it() {
         let f = CallbackFailure::from_request_line(REAL_FAILURE);
-        let page = f.error_page("https://nu.example.com");
+        let page = f.error_page("https://db.example.com");
         assert!(
             page.contains("confirmation_token"),
             "the browser page must show the provider's explanation — it is the page the \
              user was previously forced to read out of the address bar"
         );
         assert!(
-            page.contains("https://nu.example.com"),
+            page.contains("https://db.example.com"),
             "page names the backend"
         );
         assert!(
@@ -3103,7 +3076,7 @@ mod tests {
     fn test_error_page_escapes_injected_markup() {
         let line =
             "GET /callback?error=x&error_description=%3Cscript%3Ealert(1)%3C%2Fscript%3E HTTP/1.1";
-        let page = CallbackFailure::from_request_line(line).error_page("https://nu.example.com");
+        let page = CallbackFailure::from_request_line(line).error_page("https://db.example.com");
         assert!(
             !page.contains("<script>"),
             "a callback URL must not be able to inject script into the page"
@@ -3120,6 +3093,25 @@ mod tests {
         assert!(f.error_page("e").contains("unexpected_failure"));
     }
 
+    #[test]
+    fn test_only_plain_http_to_another_machine_is_in_the_clear() {
+        for safe in [
+            "https://db.example.edu",
+            "http://localhost:8000",
+            "http://127.0.0.1:8000/",
+            "http://[::1]:8000",
+        ] {
+            assert!(!sends_in_the_clear(safe), "{safe}");
+        }
+        for exposed in [
+            "http://db.example.edu",
+            "http://192.0.2.7:8000",
+            "http://localhost.example.edu",
+        ] {
+            assert!(sends_in_the_clear(exposed), "{exposed}");
+        }
+    }
+
     // ---- IPEDS filename casing ---------------------------------------------
 
     fn touch(dir: &std::path::Path, name: &str) {
@@ -3134,41 +3126,34 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         touch(dir.path(), "hd2022.csv");
 
-        let found = auto_detect_file(dir.path(), &["HD2022.csv", "HD2022.zip", "HD*.csv"])
+        let found = auto_detect_file(dir.path(), &["HD2022.csv", "HD2022.zip"])
             .expect("a lowercase IPEDS file must be found");
         assert_eq!(found.file_name().unwrap(), "hd2022.csv");
-    }
 
-    #[test]
-    fn test_auto_detect_file_matches_mixed_case_zip_and_glob() {
-        let dir = tempfile::tempdir().expect("tempdir");
         touch(dir.path(), "Hd2024.ZIP");
         let found = auto_detect_file(dir.path(), &["HD2024.csv", "HD2024.zip"])
             .expect("case-insensitive zip match");
         assert_eq!(found.file_name().unwrap(), "Hd2024.ZIP");
-
-        let glob_dir = tempfile::tempdir().expect("tempdir");
-        touch(glob_dir.path(), "c2023_a.csv");
-        let found = auto_detect_file(glob_dir.path(), &["C2023_A.csv", "C*_A.csv"])
-            .expect("case-insensitive glob match");
-        assert_eq!(found.file_name().unwrap(), "c2023_a.csv");
     }
 
     #[test]
-    fn test_auto_detect_file_prefers_an_exact_name_over_the_glob() {
-        // The year-specific candidate must win, or a directory holding several years
-        // imports the wrong one.
+    fn test_resolve_ipeds_paths_never_takes_another_year() {
+        // Every row is stored under `--year`, so a 2023 file must not stand in for 2025.
         let dir = tempfile::tempdir().expect("tempdir");
-        touch(dir.path(), "HD2019.csv");
-        touch(dir.path(), "hd2024.csv");
+        touch(dir.path(), "HD2023.csv");
+        touch(dir.path(), "C2023_A.csv");
 
-        let found =
-            auto_detect_file(dir.path(), &["HD2024.csv", "HD2024.zip", "HD*.csv"]).expect("found");
+        let names = |year| {
+            let found: [_; 2] = resolve_ipeds_paths(Some(dir.path()), None, None, year).into();
+            found.map(|p| p.map(|p| p.file_name().unwrap().to_string_lossy().into_owned()))
+        };
+        assert_eq!(names(2025), [None, None]);
         assert_eq!(
-            found.file_name().unwrap(),
-            "hd2024.csv",
-            "the requested year must win over an earlier glob match"
+            names(2023),
+            [Some("HD2023.csv".into()), Some("C2023_A.csv".into())]
         );
+        touch(dir.path(), "c2023_a_rv.csv");
+        assert_eq!(names(2023)[1], Some("c2023_a_rv.csv".into()), "revised");
     }
 
     #[test]
@@ -3176,24 +3161,16 @@ mod tests {
         // read_dir order is arbitrary; with both cases present the same file must be
         // chosen every time rather than alternating between runs.
         let dir = tempfile::tempdir().expect("tempdir");
-        touch(dir.path(), "HD2022.csv");
+        touch(dir.path(), "Hd2022.csv");
         touch(dir.path(), "hd2022.csv");
 
-        let first = auto_detect_file(dir.path(), &["HD*.csv"]).expect("found");
+        let first = auto_detect_file(dir.path(), &["HD2022.csv"]).expect("found");
         for _ in 0..20 {
             assert_eq!(
-                auto_detect_file(dir.path(), &["HD*.csv"]).expect("found"),
-                first,
-                "case-variant selection must not vary between calls"
+                auto_detect_file(dir.path(), &["HD2022.csv"]),
+                Some(first.clone())
             );
         }
-    }
-
-    #[test]
-    fn test_auto_detect_file_still_returns_none_when_nothing_matches() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        touch(dir.path(), "readme.txt");
-        assert!(auto_detect_file(dir.path(), &["HD2022.csv", "HD*.csv"]).is_none());
     }
 }
 

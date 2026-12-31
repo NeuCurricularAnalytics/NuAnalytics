@@ -3,6 +3,7 @@
 use super::metrics::CurriculumMetrics;
 use super::models::DAG;
 use crate::core::models::{Course, Degree, Plan, School};
+use crate::core::planner::csv_format::{field, quoted};
 use std::error::Error;
 use std::path::Path;
 
@@ -350,11 +351,11 @@ fn write_csv_header(
     meta: &CsvDegreeMetadata<'_>,
     scaled_total_complexity: f64,
 ) -> Result<(), Box<dyn Error>> {
-    writeln!(file, "Curriculum,{}", plan.name)?;
-    writeln!(file, "Institution,{}", meta.institution)?;
-    writeln!(file, "Degree Type,\"{}\"", meta.degree_type)?;
-    writeln!(file, "System Type,{}", meta.system_type)?;
-    writeln!(file, "CIP,\"{}\"", meta.cip_code)?;
+    writeln!(file, "Curriculum,{}", field(&plan.name))?;
+    writeln!(file, "Institution,{}", field(meta.institution))?;
+    writeln!(file, "Degree Type,{}", quoted(&meta.degree_type))?;
+    writeln!(file, "System Type,{}", field(&meta.system_type))?;
+    writeln!(file, "CIP,{}", quoted(&meta.cip_code))?;
     writeln!(
         file,
         "Total Structural Complexity,{scaled_total_complexity:.1}"
@@ -362,14 +363,15 @@ fn write_csv_header(
 
     write!(file, "Longest Delay,{}", summary.longest_delay)?;
     if !summary.longest_delay_path.is_empty() {
-        write!(file, ",{}", summary.longest_delay_path.join("->"))?;
+        write!(file, ",{}", field(&summary.longest_delay_path.join("->")))?;
     }
     writeln!(file)?;
 
     writeln!(
         file,
-        "Highest Centrality Course,\"{}\",{}",
-        summary.highest_centrality_course, summary.highest_centrality
+        "Highest Centrality Course,{},{}",
+        quoted(&summary.highest_centrality_course),
+        summary.highest_centrality
     )?;
 
     writeln!(file, "Courses")?;
@@ -424,17 +426,17 @@ fn write_csv_courses(
 
         writeln!(
             file,
-            "{},{},\"{}\",\"{}\",\"{}\",\"{}\",\"{}\",{},\"{}\",\"{}\",{:.1},{},{},{},{}",
-            csv_id,
-            course.name,
-            course.prefix,
-            course.number,
-            prereqs,
-            coreqs,
-            strict_coreqs,
+            "{},{},{},{},{},{},{},{},{},{},{:.1},{},{},{},{}",
+            field(csv_id),
+            field(&course.name),
+            quoted(&course.prefix),
+            quoted(&course.number),
+            quoted(&prereqs),
+            quoted(&coreqs),
+            quoted(&strict_coreqs),
             course.credit_hours,
-            institution,
-            course.canonical_name.as_deref().unwrap_or(""),
+            quoted(institution),
+            quoted(course.canonical_name.as_deref().unwrap_or("")),
             scaled_complexity,
             blocking,
             delay,
@@ -521,6 +523,40 @@ mod tests {
         fs::remove_file(output_path).ok();
     }
 
+    /// The exported file is a curriculum file too, so its names have to read back whole.
+    #[test]
+    fn a_course_name_with_a_comma_stays_in_its_column() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let source = dir.path().join("plan.csv");
+        fs::write(
+            &source,
+            "Curriculum,\"Business, BS\"\nInstitution,\"University of California, Davis\"\n\
+             Degree Type,BS\nSystem Type,semester\nCIP,11.0701\nCourses\n\
+             Course ID,Course Name,Prefix,Number,Prerequisites,Corequisites,\
+             Strict-Corequisites,Credit Hours,Institution,Canonical Name\n\
+             1,\"Creativity, Innovation, and Value Creation\",MGT,330,,,,3,,\n\
+             2,Capstone,MGT,430,1,,,4,,\n",
+        )
+        .expect("write");
+        let school = parse_curriculum_csv(&source).expect("parse");
+        let plan = &school.plans[0];
+        let metrics = metrics::compute_all_metrics(&school.build_dag()).expect("metrics");
+        let exported = dir.path().join("exported.csv");
+        export_metrics_csv(&school, plan, &metrics, &exported).expect("export");
+
+        let read = parse_curriculum_csv(&exported).expect("parse the export");
+        assert_eq!(read.name, "University of California, Davis");
+        assert_eq!(read.plans[0].name, "Business, BS");
+        assert_eq!(read.courses().len(), 2);
+        let course = read.get_course("MGT330").expect("MGT330");
+        assert_eq!(course.name, "Creativity, Innovation, and Value Creation");
+        assert!((course.credit_hours - 3.0).abs() < f32::EPSILON);
+        assert_eq!(
+            read.get_course("MGT430").expect("MGT430").prerequisites,
+            ["MGT330"]
+        );
+    }
+
     #[test]
     fn computes_curriculum_summary() {
         let school =
@@ -533,8 +569,8 @@ mod tests {
 
         assert!(summary.total_complexity > 0);
         assert!(summary.longest_delay > 0);
-        assert!(!summary.highest_centrality_course.is_empty());
-        assert!(!summary.longest_delay_course.is_empty());
+        assert_ne!(summary.highest_centrality_course, "");
+        assert_ne!(summary.longest_delay_course, "");
     }
 
     #[test]

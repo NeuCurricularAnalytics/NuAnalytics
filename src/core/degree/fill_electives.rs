@@ -22,6 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::course_pattern::is_unrestricted;
 use crate::core::models::degree::{Requirement, RequirementType};
 use crate::core::models::DegreeProgram;
 
@@ -168,11 +169,11 @@ fn is_unrestricted_pool(req: &Requirement) -> bool {
     if from.courses.is_some() || from.groups.is_some() {
         return false;
     }
-    let pattern_open = from.pattern.as_deref().is_some_and(|p| p.trim() == "*:*");
+    let pattern_open = from.pattern.as_deref().is_some_and(is_unrestricted);
     let include_open = from
         .include
         .as_ref()
-        .is_some_and(|inc| !inc.is_empty() && inc.iter().all(|p| p.trim() == "*:*"));
+        .is_some_and(|inc| !inc.is_empty() && inc.iter().all(|p| is_unrestricted(p)));
     pattern_open || include_open
 }
 
@@ -290,24 +291,6 @@ pub struct FillResize {
     pub added: HashMap<String, Vec<String>>,
 }
 
-/// Leading letters of a placeholder name — its prefix, e.g. `FE` of `FE07S`.
-fn placeholder_prefix(name: &str) -> &str {
-    let end = name
-        .char_indices()
-        .find(|(_, c)| !c.is_ascii_alphabetic())
-        .map_or(name.len(), |(i, _)| i);
-    &name[..end]
-}
-
-/// Digits in a placeholder's number, e.g. 2 for `FE07S`.
-fn placeholder_width(name: &str) -> usize {
-    name[placeholder_prefix(name).len()..]
-        .chars()
-        .take_while(char::is_ascii_digit)
-        .count()
-        .max(1)
-}
-
 /// Size flagged blocks so a plan lands on its target rather than above it.
 ///
 /// `plan_courses` is the plan after prerequisite expansion; `choices` maps requirement ids
@@ -317,8 +300,7 @@ fn placeholder_width(name: &str) -> usize {
 /// The flagged blocks are allowed `min(stated, max(0, target − rest))` credits, where
 /// `rest` excludes their placeholders and any `ELEC` filler (which the caller recomputes
 /// afterwards). The allowance is shared across flagged blocks in id order, and each block
-/// is **rebuilt** at its share with [`placeholder_names`](crate::core::degree::placeholder::placeholder_names),
-/// so an integral allowance is met exactly: Colorado State's 13 credits become four 3s and
+/// is **rebuilt** at its share, so an integral allowance is met exactly: Colorado State's 13 credits become four 3s and
 /// a 1-credit `FE05S1`, where removing whole placeholders could only reach 14. A fractional
 /// allowance rounds up, so the plan never lands below target.
 ///
@@ -383,11 +365,7 @@ pub fn shrink_fill_blocks<S: std::hash::BuildHasher>(
         let share = own_credits.min(remaining);
         remaining -= share;
 
-        let rebuilt = crate::core::degree::placeholder::placeholder_names(
-            placeholder_prefix(own[0]),
-            share,
-            placeholder_width(own[0]),
-        );
+        let rebuilt = crate::core::degree::placeholder::resized(own, share);
         let old: HashSet<&str> = own.iter().copied().collect();
         let new: HashSet<&str> = rebuilt.iter().map(String::as_str).collect();
         removed.extend(old.difference(&new).map(|c| (*c).to_string()));
@@ -725,12 +703,12 @@ mod tests {
         program
             .requirements
             .insert("free_electives".to_string(), tulsa);
-        assert!(mark_fill_to_total(&mut program).is_empty());
+        crate::test_util::assert_empty(&mark_fill_to_total(&mut program));
         assert_eq!(
             program.requirements["free_electives"].fills_to_total,
             Some(false)
         );
-        assert!(fill_requirement_ids(&program.requirements).is_empty());
+        crate::test_util::assert_empty(&fill_requirement_ids(&program.requirements));
     }
 
     // --- per-plan sizing -----------------------------------------------------------------

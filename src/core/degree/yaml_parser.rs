@@ -110,9 +110,20 @@ pub fn parse_degree_yaml(yaml_content: &str) -> Result<DegreeProgram, DegreePars
     })?;
 
     resolve_prerequisites(&mut program);
+    settle_course_credits(&mut program);
     super::group_choice::expand_group_choices(&mut program);
 
     Ok(program)
+}
+
+/// Give every course the credits it counts for.
+///
+/// Everything downstream reads `credit_hours`, so a course stated only as a range (1 to 3
+/// credits) counted as 0: its plans were filled up to the total with electives instead.
+pub(crate) fn settle_course_credits(program: &mut DegreeProgram) {
+    for course in program.courses.values_mut() {
+        course.credit_hours = course.actual_credits();
+    }
 }
 
 /// Helper to populate `prerequisites` vector from `prerequisites_raw` string.
@@ -206,6 +217,31 @@ pub fn save_degree_to_yaml<P: AsRef<Path>>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_course_with_only_a_credit_range_counts_its_least() {
+        let program = parse_degree_yaml(
+            "degree: {id: t, institution: T, name: T}\nrequirements: {}\ncourses:\n  \
+             CS1: {title: A, prefix: CS, number: '1', credit_range: {min: 2, max: 4}}\n  \
+             CS2: {title: B, prefix: CS, number: '2', credits: 3, credit_range: {min: 1, max: 3}}\n  \
+             CS3: {title: C, prefix: CS, number: '3', credits: 0}\n",
+        )
+        .expect("parses");
+        let credits = |key: &str| program.courses[key].credit_hours;
+        assert!((credits("CS1") - 2.0).abs() < f32::EPSILON);
+        assert!(
+            (credits("CS2") - 3.0).abs() < f32::EPSILON,
+            "stated credits win"
+        );
+        assert!(
+            credits("CS3").abs() < f32::EPSILON,
+            "a course can carry none"
+        );
+
+        let json = crate::core::degree::serialize_degree_json(&program, false).expect("json");
+        let again = crate::core::degree::parse_degree_json(&json).expect("json");
+        assert_eq!(again.courses["CS1"], program.courses["CS1"]);
+    }
     use std::fs;
     use tempfile::TempDir;
 

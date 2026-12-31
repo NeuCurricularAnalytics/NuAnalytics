@@ -18,7 +18,8 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   lands in, in each selected plan. Use it to explain why a metric is high.
 - `render_degree_report(path=…, output_dir="reports/")` writes the HTML report.
   `render_plan_graph(path=…, plan_category="shortest", output_path="reports/graphs/…")`
-  writes one plan's graph. Both refuse to replace a file unless `overwrite=true`.
+  writes one plan's graph, to an `.html` file. Both refuse to replace a file unless
+  `overwrite=true`.
 - `compare_degrees(sources=[{degree: …}, {path: …}])` compares degrees side by side.
 - `list_sample_degrees` lists bundled degrees to try things on (`degree="sample:csu"`).
 
@@ -28,7 +29,10 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   prerequisite chain through it) plus its *blocking* (how many courses depend on it),
   summed over the plan. Each figure is a five-number summary across the plans
   enumerated.
-- **`is_full_population`** says whether every possible plan was seen. When it is false,
+- **Plans differ only in their `major` and `elective` choices.** `supporting` and `gen_ed`
+  requirements use one fixed choice in every plan. Say so when a user asks about every
+  path a student could take.
+- **`is_full_population`** says whether every one of those plans was seen. When it is false,
   the figures describe a sample. `was_truncated` and `time_limit_reached` say why.
   `seed_used` reproduces the sample; pass it back as `random_seed`.
 - `selected_plans` holds the shortest and longest plans plus random samples, each with a

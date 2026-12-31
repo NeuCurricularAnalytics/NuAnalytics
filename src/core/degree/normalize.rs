@@ -249,9 +249,9 @@ mod tests {
 
     #[test]
     fn empty_prereq_raw() {
-        assert!(prereq_raw_to_and_of_or(None).is_empty());
-        assert!(prereq_raw_to_and_of_or(Some("")).is_empty());
-        assert!(prereq_raw_to_and_of_or(Some("   ")).is_empty());
+        crate::test_util::assert_empty(&prereq_raw_to_and_of_or(None));
+        crate::test_util::assert_empty(&prereq_raw_to_and_of_or(Some("")));
+        crate::test_util::assert_empty(&prereq_raw_to_and_of_or(Some("   ")));
     }
 
     #[test]

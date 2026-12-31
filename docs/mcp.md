@@ -1,8 +1,9 @@
 # MCP Server
 
-`nuanalytics mcp` is an MCP (Model Context Protocol) server. It lets a model author,
-validate, analyze and render degree programs; read the stored programs and the analysis
-stored with them; and query IPEDS completion data, through typed tools or read-only SQL.
+`nuanalytics mcp` is an MCP (Model Context Protocol) server. MCP is how an AI assistant such
+as Claude calls outside tools. With it, a model can write, validate, analyze and render
+degree programs; read the programs stored in the database and their analysis; and query
+IPEDS data (the U.S. Department of Education's data on the degrees colleges award).
 
 - [Quick start](#quick-start)
 - [Installation](#installation)
@@ -72,9 +73,12 @@ absolute `command` path if `nuanalytics` is not on the PATH Claude Desktop sees.
 
 `import_degree`, which writes a degree and its analysis into the database, is served
 only when the server is started with `nuanalytics mcp --allow-writes`. The flag goes in
-the `args` of `.mcp.json`, where it is visible. Every other tool reads the database, if
-it touches it at all. Tools that write files say so, and refuse to replace a file unless
-passed `overwrite=true`.
+the `args` of `.mcp.json`, where it is visible. No other tool changes the database.
+
+Some tools can write a file. They refuse to replace one unless passed `overwrite=true`, and
+the file's extension must be the tool's own: `.html` for a report or a graph, for example.
+For `render_degree_report`, `overwrite=true` also covers the plan CSVs and the summary it
+writes beside the report.
 
 ## How the tools work
 
@@ -91,9 +95,6 @@ passed `overwrite=true`.
 | SQL | `query_sql` |
 | Writes | `import_degree` (with `--allow-writes` only) |
 
-The server's instructions to the model carry the same map, generated from one table
-that a test keeps equal to the tools served.
-
 ### Passing a degree
 
 Every tool that takes a degree takes exactly one of three arguments:
@@ -108,34 +109,39 @@ Every tool that takes a degree takes exactly one of three arguments:
 - **`content`**: the degree inline, as YAML or unified JSON. It is cached as it passes
   through, and the response's `source.handle` is a `cache:` reference to pass next time
   instead of the text.
-- **`path`**: a file on the server's filesystem.
+- **`path`**: a `.yaml`, `.yml` or `.json` file on the machine the server runs on, of at most
+  16 MB.
 
 Every response says where its degree came from, in `source`.
 
 ### Stored or fresh
 
-**A stored program means its stored run.** Its plans were enumerated when it was
-imported, so `analyze_degree`, `render_degree_report`, `render_plan_graph`,
-`get_course_detail` and `compare_degrees` read that run and enumerate nothing. The
-response's `source.run` names the run (`run_key`, `variant`, `created_at`,
-`analyzer_version`). `variant` picks `full` (the default) or `trimmed`.
+A **run** is one analysis of a degree: its plans, their statistics, and a few plans in full.
 
-- **`fresh=true`** enumerates a stored program's degree afresh instead — with
-  `compare_degrees`, `metrics="fresh"`. It is also what the settings that shape a run
-  need: `max_plans`, `include_courses`, `random_seed`, `analysis_timeout_seconds` and
-  `target_course` are refused for a stored program without it, rather than ignored.
-- **A program with no run of that variant** is reported as `source_not_found`. It is
-  never replaced by a fresh run silently.
-- **Files, inline content and samples** are always enumerated afresh.
+**A stored program means its stored run.** `analyze_degree`, `render_degree_report`,
+`render_plan_graph`, `get_course_detail` and `compare_degrees` read the run that was stored
+with the program, and compute nothing. The response's `source.run` names the run
+(`run_key`, `variant`, `created_at`, `analyzer_version`). `variant` picks `full` (the
+default), the degree as written, or `trimmed`, the degree
+[reduced to one path per course](degree.md#trim-trim).
 
-A fresh run is reproducible: the same degree, settings and analyzer give the same
-figures. It can still differ from a stored run analyzed with other settings or an older
-analyzer. A stored run records its cap but not the size of its population, so a stored
-run that reached its cap reports `is_full_population: false` and `population_size` equal
-to the plans it analyzed.
+- **`fresh=true`** analyzes a stored program again instead. For `compare_degrees` it is
+  `metrics="fresh"`. The settings that shape a run (`max_plans`, `include_courses`,
+  `random_seed`, `analysis_timeout_seconds` and `target_course`) are refused for a stored
+  program without it.
+- **A program with no run of that variant** is reported as `source_not_found`. No fresh run
+  is made in its place.
+- **Files, inline content and samples** are always analyzed fresh.
 
-Runs append, so a program can hold several runs per variant. The stored tools report
-the newest run of each variant unless asked for the history.
+The same degree, settings and analyzer version give the same figures every time. A fresh
+run can differ from a stored one that used other settings or an older version.
+
+`is_full_population` says whether the run covers every plan the degree allows
+([which plans](degree.md#which-plans) those are). When it is false, the figures describe a
+sample.
+
+Importing a program again adds a run and keeps the old ones. The tools use the newest run of
+each variant unless asked for the history.
 
 ### Errors
 
@@ -166,16 +172,14 @@ under `errors` and `warnings`.
 ### The database
 
 The IPEDS, stored-program and SQL tools need a backend (see
-[database/setup.md](database/setup.md)). The server builds its database client once, at
-startup. When that fails, every database tool reports the reason recorded then, with the
-steps to fix it, and the server has to be restarted afterwards. The other tools work with
-no backend at all.
+[database/setup.md](database/setup.md)) and a signed-in session. The server connects once,
+at startup. If that fails, every database tool reports the reason and the steps to fix it.
+Restart the server afterwards. The other tools work with no backend at all.
 
-`query_sql` runs one `SELECT` or `WITH` inside a read-only transaction. It returns at most
-2,000 rows (200 by default), says when that cap truncated the result, and stops a
+`query_sql` runs one `SELECT` or `WITH`, and the database refuses any write in it. It
+returns at most 2,000 rows (200 by default), says when it left some out, and stops a
 statement after 30 seconds. Its inputs go in `params`, read in the SQL as `$1`.
-`get_reference(topic="database")` describes the tables, how they join, and the rows not
-to sum.
+`get_reference(topic="database")` describes the tables and how they join.
 
 ## Skills
 
@@ -190,9 +194,8 @@ matches its description, and each pre-approves only tools that read:
 | `stored-programs` | Finding, exporting, analyzing and comparing stored programs |
 | `curriculum-research` | IPEDS completions and cross-school questions, with SQL when needed |
 
-Tests keep the skills honest: every tool and argument a skill names must exist, no
-retired name may appear, every file a skill points to is shipped, and the example degree
-must validate.
+For contributors: tests check that every tool, argument and file a skill names exists, and
+that the example degree validates.
 
 ## Testing
 
@@ -211,7 +214,7 @@ cargo test mcp::                                      # unit tests
 
 | Type | Meaning | Usual fix |
 |---|---|---|
-| `CircularPrerequisite` | Prerequisites form a cycle (A→B→C→A) | Remove one prerequisite |
+| `CircularPrerequisite` | A course ends up requiring itself (A→B→C→A), with no alternative that avoids it | Remove one prerequisite |
 | `MissingCourse` | A requirement names a course not under `courses:` | Add the course, or fix the key |
 | `MissingPrerequisite` | A prerequisite is not under `courses:` | Add it, or fix the reference |
 | `MissingCorequisite` | A corequisite is not under `courses:` | Add it |

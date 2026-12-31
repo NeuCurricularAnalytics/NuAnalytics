@@ -20,9 +20,9 @@
 --   * `programs.document` is the authoritative, lossless unified-JSON degree;
 --     the normalized rows are a queryable projection. Reads reconstruct from
 --     `document`, so a partially-written projection is never user-visible.
---   * Child rows carry a `generation` stamp; a re-import bumps the program's
---     `generation` last (the commit marker) and stale children
---     (generation < programs.generation) are filtered at read time / GC'd later.
+--   * Child rows carry a `generation` stamp. A re-import writes the program row last,
+--     then deletes the program_courses and program_requirements rows left over from
+--     earlier generations (what the new document no longer has).
 --
 -- Safe to run on a live database: every object uses IF NOT EXISTS, columns added after
 -- a table first shipped are `ALTER TABLE ... ADD COLUMN IF NOT EXISTS` (see "later
@@ -610,6 +610,20 @@ DROP POLICY IF EXISTS "auth write institutions_intl" ON institutions_intl;
 CREATE POLICY "auth write institutions_intl" ON institutions_intl FOR ALL USING (auth.role() = 'authenticated') WITH CHECK (auth.role() = 'authenticated');
 
 -- =============================================================================
+-- Table access for signed-in users (see the same section in schema.sql)
+-- =============================================================================
+GRANT SELECT ON degree_types, programs_latest TO authenticated;
+GRANT SELECT, INSERT, UPDATE, DELETE ON
+    programs, institutions_intl, program_cips, courses, program_courses,
+    program_requirements, analysis_runs, analysis_course_metrics, analysis_plans
+    TO authenticated;
+GRANT USAGE ON SEQUENCE
+    programs_id_seq, program_cips_id_seq, courses_id_seq, program_courses_id_seq,
+    program_requirements_id_seq, analysis_runs_id_seq, analysis_course_metrics_id_seq,
+    analysis_plans_id_seq
+    TO authenticated;
+
+-- =============================================================================
 -- query_readonly — the backend half of `nuanalytics db query --sql`
 -- =============================================================================
 -- PostgREST exposes no SQL endpoint, and `db exec-sql` reaches the Supabase
@@ -649,6 +663,12 @@ CREATE POLICY "auth write institutions_intl" ON institutions_intl FOR ALL USING 
 -- and blocks a search-path hijack. It is NOT a write barrier: this schema
 -- grants authenticated members FOR ALL on several tables.
 --
+-- Only a signed-in user may call it, so EXECUTE is revoked from `anon` by name as well as
+-- from PUBLIC. Supabase installations created before 2026-12-21 grant EXECUTE on every new
+-- function to `anon` directly, and revoking from PUBLIC leaves that in place: anyone with
+-- the anon key, which is public, could then run any SELECT. RLS still hid the tables, but
+-- not the database's settings, where older self-hosted stacks keep the JWT secret.
+--
 -- The client-side check in src/core/query/sql.rs is for a clearer message
 -- before a round trip. It is not part of the guarantee.
 --
@@ -685,7 +705,7 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.query_readonly(text, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.query_readonly(text, integer) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.query_readonly(text, integer) TO authenticated;
 
 -- -----------------------------------------------------------------------------
@@ -734,5 +754,5 @@ BEGIN
 END;
 $$;
 
-REVOKE ALL ON FUNCTION public.query_readonly_params(text, jsonb, integer) FROM PUBLIC;
+REVOKE ALL ON FUNCTION public.query_readonly_params(text, jsonb, integer) FROM PUBLIC, anon;
 GRANT EXECUTE ON FUNCTION public.query_readonly_params(text, jsonb, integer) TO authenticated;
