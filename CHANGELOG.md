@@ -55,9 +55,14 @@ project uses semantic versioning.
   much a student's choices change each. As `cv` in `analyze_degree`, `get_stored_analysis`,
   `db query metrics`, the report JSON and the school report, as `complexity_cv`, `delay_cv` and
   `credits_cv` for stored runs in `compare_degrees` and `get_degree`, and in what `degree
-  analyze` prints. It is
-  worked out from the mean and the standard deviation when a run is read, so stored runs have
-  it too. Null for fewer than two plans.
+  analyze` prints. It is worked out from the mean and the standard deviation when a run is read,
+  so stored runs have it too. Null for fewer than two plans.
+- **Blocking share of complexity**, with `total_delay` and `total_blocking`, over all plans and
+  for each selected plan: how much of a degree's complexity comes from courses that hold up
+  others, and not from long sequences. `highest_blocking_course` names the course that holds up
+  the most in the most plans. In `analyze_degree`, `get_stored_analysis`, `db query metrics`,
+  the report JSON, the school report and what `degree analyze` prints; `compare_degrees` has the
+  share and the course. A run stored before 0.9 has none of them.
 - **Normalized percentage of women** (and men) in completion demographics:
   `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
   equals their share of all graduates and less means underrepresented, so schools with

@@ -276,9 +276,11 @@ pub async fn latest_run_summary(
 /// says how much each varies.
 const SUMMARY_COLS: &str = "run_key,variant,created_at,analyzer_version,variations_run,\
 complexity_mean,delay_mean,credits_mean,complexity:degree_metrics->complexity,\
-delay:degree_metrics->delay,credits:degree_metrics->credits";
+delay:degree_metrics->delay,credits:degree_metrics->credits,\
+blocking_share:degree_metrics->blocking_share";
 
-/// A row of [`SUMMARY_COLS`] with the coefficients of variation in place of the metrics.
+/// A row of [`SUMMARY_COLS`] with, in place of the full metrics, the coefficients of
+/// variation and the mean blocking share, which is null for a run from before it was kept.
 fn in_brief(mut row: serde_json::Value) -> serde_json::Value {
     let plans = row["variations_run"].as_u64().unwrap_or(0);
     if let Some(row) = row.as_object_mut() {
@@ -286,6 +288,8 @@ fn in_brief(mut row: serde_json::Value) -> serde_json::Value {
             let stats = row.remove(metric).unwrap_or_default();
             row.insert(format!("{metric}_cv"), stored_cv(&stats, plans).into());
         }
+        let share = row.remove("blocking_share").unwrap_or_default();
+        row.insert("blocking_share_mean".to_string(), share["mean"].clone());
     }
     row
 }
@@ -421,7 +425,8 @@ mod tests {
         let row = |plans: serde_json::Value, metrics: &serde_json::Value| {
             in_brief(serde_json::json!({"run_key": "r", "complexity_mean": 200.0,
                 "variations_run": plans, "complexity": metrics["complexity"],
-                "delay": metrics["delay"], "credits": metrics["credits"]}))
+                "delay": metrics["delay"], "credits": metrics["credits"],
+                "blocking_share": metrics["blocking_share"]}))
         };
         let brief = row(50.into(), &metrics);
         assert_eq!(
@@ -429,6 +434,10 @@ mod tests {
             (&0.15.into(), &0.0.into())
         );
         assert!(brief["credits_cv"].is_null());
+        assert!(brief["blocking_share_mean"].is_null(), "a run from before");
+        let mut now = metrics.clone();
+        now["blocking_share"] = stats(0.4, 0.1);
+        assert_eq!(row(50.into(), &now)["blocking_share_mean"], 0.4);
         assert_eq!(brief["complexity_mean"], 200.0);
         assert!(brief.get("complexity").is_none(), "{brief}");
         // One plan cannot vary, and neither can a run that says nothing of itself.
@@ -444,7 +453,7 @@ mod tests {
             let whole = column == "degree_metrics" || column.ends_with(":degree_metrics");
             assert!(!whole, "{column}");
         }
-        for metric in VARIED_METRICS {
+        for metric in VARIED_METRICS.into_iter().chain(["blocking_share"]) {
             let column = format!("{metric}:degree_metrics->{metric}");
             assert!(SUMMARY_COLS.split(',').any(|c| c == column), "{column}");
         }

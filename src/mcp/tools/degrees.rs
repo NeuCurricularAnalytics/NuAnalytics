@@ -106,6 +106,8 @@ pub fn fresh_metrics(yaml: &str, max_plans: Option<usize>) -> serde_json::Value 
         "complexity": response.complexity,
         "longest_delay": response.longest_delay,
         "total_credits": response.total_credits,
+        "blocking_share": response.blocking_share,
+        "highest_blocking_course": response.highest_blocking_course,
     })
 }
 

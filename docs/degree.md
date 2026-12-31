@@ -429,6 +429,7 @@ Plans analyzed: 200
 Degree Statistics (across all plans):
   Complexity: median 208.0, range 153.0-394.0, coefficient of variation 17.4%
   Longest Delay: median 6.0, range 5.0-10.0, coefficient of variation 17.2%
+  Blocking share of complexity: median 38.5%, range 34.6%-43.8%; MATH127 holds up the most in 92 of 200 plans, 20.4 courses
 
 Degree Requirements:
   Credits: 20 fixed, 32.5 either/or, 24 from pools, 33.5 open
@@ -453,6 +454,22 @@ such as two calculus sequences, do not count, since
 it as `cv`, a part of 1, under `complexity`, `delay` and `credits`, and so has the school
 report of `--school`. Compare only degrees analyzed with the same `--sampling-strategy`: the
 first 1,000 plans of a large degree (`sequential`) are more alike than 1,000 drawn from all.
+
+The **blocking share of complexity** says why a degree is hard. Complexity adds up two things
+over all courses: delay, for courses that sit on long sequences, and blocking, for courses
+that hold up later ones. Three courses in a row (A, then B, then C) and two courses that are
+both required by two others have the same complexity, 12. In the row 25% of it is blocking, and
+with the two gates 33%. The share is worked out for each plan and then summarized. The line
+also names the course that is most often the one that holds up the most others of its plan: in
+how many plans it is, and how many it holds up in those on average.
+
+It does not tell every structure apart: a row of five courses and one course that four others
+need have the same share. Read it with the totals and the longest delay. In the report JSON,
+`total_delay` and `total_blocking` are the delay and the blocking of a plan's courses added up.
+`total_delay` is not the longest delay (`delay`), which is that of the longest single chain.
+They are there for each selected plan too, with the course that holds up the most in it
+(`highest_blocking_course`), and in the school report for each program. A run stored before 0.9
+has none of these, and the plans of a stored run never have them, so they are null.
 
 With `-v` (`nuanalytics -v degree analyze …`) it also shows loading, any prerequisite cycle
 it had to break, plan generation, the selected plans and a check of the shortest plan:

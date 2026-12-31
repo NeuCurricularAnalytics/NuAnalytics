@@ -14,6 +14,8 @@ use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{
     is_placeholder_course, parse_degree_auto, DegreeParseError, SamplingStrategy,
 };
+use crate::core::metrics::{ComplexityParts, ComplexityPartsReport};
+use crate::core::statistics::aggregator::HighestBlockingCourse;
 use crate::core::statistics::MetricStats;
 use crate::mcp::tools::shared::{
     DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_AUDIT_DEGREE, TOOL_VALIDATE_DEGREE,
@@ -169,6 +171,11 @@ pub struct PlanSummaryJson {
     pub complexity: usize,
     /// Longest delay factor
     pub longest_delay: usize,
+    /// The delay and the blocking factors of all courses, each added up, the part of the
+    /// complexity that is blocking, and the course that holds up the most others. Left out
+    /// for a stored plan, which does not keep them.
+    #[serde(flatten, skip_serializing_if = "Option::is_none")]
+    pub parts: Option<ComplexityPartsReport>,
     /// Critical path (longest delay chain)
     pub critical_path: Vec<String>,
     /// Total credits
@@ -286,6 +293,14 @@ pub struct AnalysisResponse {
     pub total_credits: Option<VariedStatsJson>,
     /// Aggregate average chain length per plan (mean of per-course chain lengths)
     pub avg_chain_length: Option<MetricStatsJson>,
+    /// The delay factors of a plan's courses added up. `None` for a run stored before 0.9.
+    pub total_delay: Option<MetricStatsJson>,
+    /// Their blocking factors added up. `None` as `total_delay`.
+    pub total_blocking: Option<MetricStatsJson>,
+    /// The part of complexity that is blocking. `None` as `total_delay`.
+    pub blocking_share: Option<MetricStatsJson>,
+    /// The course that holds up the most others in the most plans. `None` as `total_delay`.
+    pub highest_blocking_course: Option<HighestBlockingCourse>,
     /// What the degree's requirements ask for and leave open, read from the document and so
     /// the same for any sample of its plans.
     pub document_metrics: Option<DocumentMetrics>,
@@ -463,6 +478,10 @@ fn parse_error_response(error: &str) -> AnalysisResponse {
         longest_delay: None,
         total_credits: None,
         avg_chain_length: None,
+        total_delay: None,
+        total_blocking: None,
+        blocking_share: None,
+        highest_blocking_course: None,
         document_metrics: None,
         selected_plans: vec![],
         per_course_metrics: vec![],
@@ -523,6 +542,7 @@ fn plan_summary_json(
         terms: plan.score.terms_required,
         complexity: plan.score.total_complexity,
         longest_delay: plan.score.longest_delay,
+        parts: plan.score.parts.as_ref().map(ComplexityParts::report),
         critical_path: plan.score.longest_delay_chain.clone(),
         credits: plan.variant.total_credits,
         course_count: plan.variant.courses.len(),
@@ -555,6 +575,7 @@ fn build_response(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> Analysi
     let is_full_population = view.is_full_population();
     let was_truncated = !is_full_population;
     let population_size = view.population_size();
+    let parts = degree_stats.parts.as_ref();
     let varied = |stats: &MetricStats| VariedStatsJson {
         stats: metric_stats_json(stats),
         cv: stats.cv(degree_stats.plan_count),
@@ -601,6 +622,11 @@ fn build_response(view: &AnalysisView<'_>, opts: &AnalyzeOptions<'_>) -> Analysi
         longest_delay: Some(varied(&degree_stats.longest_delay)),
         total_credits: Some(varied(&degree_stats.total_credits)),
         avg_chain_length: Some(metric_stats_json(&degree_stats.avg_chain_length)),
+        total_delay: parts.map(|parts| metric_stats_json(&parts.total_delay)),
+        total_blocking: parts.map(|parts| metric_stats_json(&parts.total_blocking)),
+        blocking_share: parts
+            .and_then(|parts| parts.blocking_share.as_ref().map(metric_stats_json)),
+        highest_blocking_course: parts.and_then(|parts| parts.highest_blocking_course.clone()),
         document_metrics: Some(DocumentMetrics::of(
             view.program,
             opts.elective_min_options

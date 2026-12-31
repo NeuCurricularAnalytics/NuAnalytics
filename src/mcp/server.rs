@@ -205,7 +205,7 @@ impl NuAnalyticsMcpServer {
 
     /// Analyze a degree program YAML
     #[tool(
-        description = "A degree's plan metrics: complexity, delay and credits as summaries with a coefficient of variation (cv), and selected_plans (shortest, longest, random samples). A stored program is read from its stored run (variant, default full); any other source, or fresh=true, enumerates plans afresh, up to max_plans. is_full_population says whether every plan was seen. document_metrics (elective_share, effective_choice_ways, usable_options, …) come from the requirements, not the plans.",
+        description = "A degree's plan metrics: complexity, delay and credits as summaries with a coefficient of variation (cv), blocking_share, and selected_plans (shortest, longest, random samples). A stored program is read from its stored run (variant, default full); any other source, or fresh=true, enumerates plans afresh, up to max_plans. is_full_population says whether every plan was seen. document_metrics (elective_share, effective_choice_ways, usable_options, …) come from the requirements, not the plans.",
         annotations(read_only_hint = true)
     )]
     fn analyze_degree(&self, Parameters(req): Parameters<AnalyzeDegreeRequest>) -> String {

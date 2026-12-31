@@ -883,6 +883,7 @@ mod tests {
                 longest_delay_chain: Vec::new(),
                 is_calc_ready: false,
                 avg_chain_length: 0.0,
+                parts: None,
             },
             schedule: TermPlan::new(8, false, 15.0),
             course_metrics: metrics,
