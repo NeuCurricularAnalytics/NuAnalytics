@@ -568,6 +568,7 @@ nuanalytics db report --school 126818 --include-demographics           # a store
 | The field and the school | A dot for each group's share of the field and one for its share of the school, in the newest year. The table below it has the counts of every year on file |
 | Women's representation by year | The [normalized percentage of women](design/CLI.md#db-query): 50% where women are as common in the field as in the school. A year in which fewer than 10 women would be expected at the school's rate has a hollow point, since one more or less changes it a lot. Where the program's CIP code changed, the line ends and starts again |
 | Representation by group | Each racial and ethnic group's share of the field over its share of the school, in the newest year: 1.0 is as in the school. The underrepresented groups together (URM) come first, and the groups they add up below. A hollow dot is a group with fewer than 10 graduates expected, where a 0 is no finding. A ratio above 2 is an arrow at the edge |
+| Uptake by year | The part of all women graduates of the school who earned a degree in this field, and the same for men. Unlike a share it shows growth when both groups grow. Small years and a change of CIP code are drawn as in the chart of women |
 
 Asked over MCP it is
 `include_demographics=true` on `render_degree_report` and `render_stored_report`, with

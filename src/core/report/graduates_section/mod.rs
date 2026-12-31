@@ -6,6 +6,7 @@
 mod field_and_school;
 mod numbers;
 mod parity;
+mod uptake;
 mod women;
 
 use crate::core::report::charts::{self, Chart};
@@ -31,6 +32,7 @@ fn charts_of(graduates: &Graduates) -> Vec<Chart> {
     let mut charts: Vec<Chart> = field_and_school::chart(graduates).into_iter().collect();
     charts.push(women::chart(graduates));
     charts.extend(parity::chart(graduates));
+    charts.push(uptake::chart(graduates));
     charts
 }
 
