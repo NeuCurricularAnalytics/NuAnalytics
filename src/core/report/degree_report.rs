@@ -3,8 +3,10 @@
 //! Generates HTML reports for degree analysis with box plots, per-course
 //! statistics, and selected plan details.
 
+use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
-use crate::core::models::{Degree, School};
+use crate::core::models::{Degree, DegreeProgram, School};
+use crate::core::report::charts;
 use crate::core::report::markup::{escape_html, fill_template};
 use crate::core::report::plan_export::sanitize_filename;
 use crate::core::report::report_stats::ReportStats;
@@ -25,6 +27,10 @@ pub struct DegreeReportContext<'a> {
     pub school: &'a School,
     /// Degree being analyzed
     pub degree: &'a Degree,
+    /// The whole document: the degree with its requirements and courses.
+    pub program: &'a DegreeProgram,
+    /// What the document's requirements come to, without any plan.
+    pub document: &'a DocumentMetrics,
     /// Aggregated statistics from all plans. Reduced form rather than the aggregator
     /// itself, so a report can also be built from stored rows — see [`ReportStats`].
     pub stats: &'a ReportStats,
@@ -35,18 +41,22 @@ pub struct DegreeReportContext<'a> {
 }
 
 impl<'a> DegreeReportContext<'a> {
-    /// Create a new degree report context
+    /// Create a new degree report context. `document` is of the same `program`, so a stored
+    /// run's report has it too.
     #[must_use]
     pub const fn new(
         school: &'a School,
-        degree: &'a Degree,
+        program: &'a DegreeProgram,
+        document: &'a DocumentMetrics,
         stats: &'a ReportStats,
         selected_plans: &'a SelectedPlans,
         equivalences: &'a std::collections::HashMap<String, std::collections::HashSet<String>>,
     ) -> Self {
         Self {
             school,
-            degree,
+            degree: &program.degree,
+            program,
+            document,
             stats,
             selected_plans,
             equivalences,
@@ -147,6 +157,7 @@ impl DegreeReportGenerator {
                     ctx.selected_plans.total_count().to_string(),
                 ),
                 ("stats_section", Self::render_degree_stats(degree_stats)),
+                ("choice_section", Self::render_choice_section(ctx)),
                 ("box_plots", Self::render_box_plots(degree_stats)),
                 ("course_stats_table", Self::render_course_stats_table(ctx)),
                 // One tab per selected plan (named plans + each random sample)
@@ -205,6 +216,12 @@ impl DegreeReportGenerator {
         );
 
         html
+    }
+
+    /// What the requirements leave open, as charts. Nothing when there are none.
+    fn render_choice_section(ctx: &DegreeReportContext) -> String {
+        let _ = (ctx.program, ctx.document);
+        charts::section("Choice and Credits", &[])
     }
 
     /// Render SVG box plots for degree metrics
@@ -657,6 +674,27 @@ mod tests {
     use crate::core::statistics::aggregator::AggregatorConfig;
     use std::collections::HashMap;
 
+    /// The context of a report on `degree`, in a document with nothing else.
+    fn context<'a>(
+        school: &'a School,
+        degree: &Degree,
+        stats: &'a ReportStats,
+        selected: &'a SelectedPlans,
+        equivalences: &'a HashMap<String, std::collections::HashSet<String>>,
+    ) -> DegreeReportContext<'a> {
+        let program = DegreeProgram {
+            degree: degree.clone(),
+            requirements: HashMap::new(),
+            courses: HashMap::new(),
+            conversion_warnings: Vec::new(),
+            corrections_applied: Vec::new(),
+        };
+        // Each lives as long as the test.
+        let document = Box::leak(Box::new(DocumentMetrics::of(&program, 5)));
+        let program = Box::leak(Box::new(program));
+        DegreeReportContext::new(school, program, document, stats, selected, equivalences)
+    }
+
     fn create_test_school() -> School {
         School::new("Test University".to_string())
     }
@@ -734,7 +772,7 @@ mod tests {
         let selected = create_test_selected_plans();
         let equivalences = std::collections::HashMap::new();
 
-        let ctx = DegreeReportContext::new(&school, &degree, &aggregator, &selected, &equivalences);
+        let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
         let gen = DegreeReportGenerator::new();
 
         let result = gen.render(&ctx);
@@ -824,7 +862,7 @@ mod tests {
             total_plans_seen: 200,
             calc_ready_suppressed: false,
         };
-        let ctx = DegreeReportContext::new(&school, &degree, &aggregator, &selected, &equivalences);
+        let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
         let html = DegreeReportGenerator::new().render(&ctx).unwrap();
 
         assert_eq!(
@@ -900,7 +938,7 @@ mod tests {
 
         let stats = ReportStats::from_aggregator(&aggregator);
         let equivalences = HashMap::new();
-        let ctx = DegreeReportContext::new(&school, &degree, &stats, &selected, &equivalences);
+        let ctx = context(&school, &degree, &stats, &selected, &equivalences);
         let html = DegreeReportGenerator::new().render(&ctx).unwrap();
         assert_hostile_is_escaped(&html);
     }
@@ -923,7 +961,7 @@ mod tests {
         let stats = create_test_aggregator();
         let selected = create_test_selected_plans();
         let equivalences = HashMap::new();
-        let ctx = DegreeReportContext::new(&school, &degree, &stats, &selected, &equivalences);
+        let ctx = context(&school, &degree, &stats, &selected, &equivalences);
         for (course, major) in [
             ("CS1000", true),
             ("CS_HONORS", true),
@@ -958,7 +996,7 @@ mod tests {
             total_plans_seen: 0,
             calc_ready_suppressed: false,
         };
-        let ctx = DegreeReportContext::new(&school, &degree, &aggregator, &selected, &equivalences);
+        let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
         let html = DegreeReportGenerator::new().render(&ctx).unwrap();
         assert!(html.contains("plan-tabs-empty"));
         assert!(!html.contains("class=\"tab-btn"));
@@ -972,7 +1010,7 @@ mod tests {
         let selected = create_test_selected_plans();
         let equivalences = std::collections::HashMap::new();
 
-        let ctx = DegreeReportContext::new(&school, &degree, &aggregator, &selected, &equivalences);
+        let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
         assert_eq!(ctx.degree.name, "Computer Science");
         assert_eq!(ctx.school.name, "Test University");
     }

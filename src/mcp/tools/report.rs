@@ -19,6 +19,7 @@
 
 use std::path::PathBuf;
 
+use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::report::degree_report::{DegreeReportContext, DegreeReportGenerator};
 use crate::core::report::plan_export::{
     export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
@@ -363,9 +364,11 @@ struct WrittenPaths {
 /// The report page. For a stored run this is the page `db report` renders: the same
 /// template, fed the same school and equivalences (`build_report_inputs`).
 fn render_html(view: &AnalysisView<'_>) -> Result<String, Box<dyn std::error::Error>> {
+    let document = DocumentMetrics::of(view.program, DEFAULT_ELECTIVE_MIN_OPTIONS);
     let ctx = DegreeReportContext::new(
         view.school,
-        &view.program.degree,
+        view.program,
+        &document,
         view.stats,
         view.selected,
         view.equivalences,

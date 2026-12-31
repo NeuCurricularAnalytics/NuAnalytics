@@ -1,0 +1,327 @@
+//! What the drawings have in common: sizes, text, axes and reference lines.
+
+use std::fmt::Write as _;
+
+use crate::core::report::markup::escape_html;
+
+/// The width of every drawing.
+pub const WIDTH: f64 = 860.0;
+
+/// The width of the column with the names of the rows, and of the one with their values.
+pub const LABELS: f64 = 230.0;
+pub const ENDS: f64 = 120.0;
+
+/// The size of text, and the space for a line of it.
+pub const TEXT: f64 = 12.0;
+pub const LINE: f64 = 18.0;
+
+const INK: &str = "#333333";
+const MUTED: &str = "#666666";
+const GRID: &str = "#e3e6ea";
+
+/// A coordinate, with as many digits as can be seen.
+pub fn at(value: f64) -> String {
+    let rounded = format!("{value:.1}");
+    rounded.strip_suffix(".0").map_or_else(
+        || rounded.clone(),
+        |whole| if whole == "-0" { "0" } else { whole }.to_string(),
+    )
+}
+
+/// An amount as text: `22`, `8.5`, `1,204`.
+#[must_use]
+pub fn amount(value: f64) -> String {
+    let rounded = (value * 10.0).round() / 10.0;
+    let text = format!("{:.1}", rounded.abs());
+    let (whole, tenths) = text.split_once('.').unwrap_or((&text, "0"));
+    let mut grouped = String::new();
+    for (place, digit) in whole.chars().enumerate() {
+        if place > 0 && (whole.len() - place) % 3 == 0 {
+            grouped.push(',');
+        }
+        grouped.push(digit);
+    }
+    let sign = if rounded < 0.0 { "-" } else { "" };
+    if tenths == "0" {
+        format!("{sign}{grouped}")
+    } else {
+        format!("{sign}{grouped}.{tenths}")
+    }
+}
+
+/// About how wide `text` is: a little more than a sans-serif font takes.
+pub fn width_of(text: &str) -> f64 {
+    let ems = text.chars().map(|letter| match letter {
+        'i' | 'j' | 'l' | 't' | 'f' | 'r' | 'I' | '.' | ',' | ' ' | '|' | '(' | ')' | '\'' => 0.38,
+        'm' | 'w' | 'M' | 'W' | '%' | '@' => 0.95,
+        'A'..='Z' | '&' => 0.72,
+        letter if letter.is_ascii() => 0.58,
+        _ => 1.0,
+    });
+    ems.sum::<f64>() * TEXT
+}
+
+/// `text`, or as much of its start as is no wider than `width`.
+pub fn fitted(text: &str, width: f64) -> String {
+    if width_of(text) <= width {
+        return text.to_string();
+    }
+    let mut start = String::new();
+    for letter in text.chars() {
+        start.push(letter);
+        if width_of(&start) + TEXT > width {
+            start.pop();
+            break;
+        }
+    }
+    format!("{}…", start.trim_end())
+}
+
+/// Where text stands to its position.
+#[derive(Debug, Clone, Copy)]
+pub enum Anchor {
+    Start,
+    Middle,
+    End,
+}
+
+/// A line of text with its middle at height `y`.
+pub fn text(x: f64, y: f64, anchor: Anchor, color: &str, text: &str) -> String {
+    let anchor = match anchor {
+        Anchor::Start => "start",
+        Anchor::Middle => "middle",
+        Anchor::End => "end",
+    };
+    format!(
+        "<text x=\"{}\" y=\"{}\" text-anchor=\"{anchor}\" dominant-baseline=\"central\" font-size=\"{TEXT}\" fill=\"{color}\">{}</text>\n",
+        at(x),
+        at(y),
+        escape_html(text)
+    )
+}
+
+/// The name of a row, cut where the column ends. All of it shows on hover.
+pub fn row_label(y: f64, name: &str) -> String {
+    let short = fitted(name, LABELS - 12.0);
+    let line = text(0.0, y, Anchor::Start, INK, &short);
+    if short == name {
+        line
+    } else {
+        format!("<g><title>{}</title>{line}</g>\n", escape_html(name))
+    }
+}
+
+/// The value of a row, after its plot.
+pub fn row_end(y: f64, value: &str) -> String {
+    text(WIDTH, y, Anchor::End, INK, value)
+}
+
+/// What to say in the plot of a row that has no value.
+pub fn missing(y: f64, why: &str) -> String {
+    let why = format!("not available: {why}");
+    let why = fitted(&why, WIDTH - LABELS);
+    text(LABELS, y, Anchor::Start, MUTED, &why)
+}
+
+/// A horizontal axis across the plot, from `low` to `high`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Axis {
+    low: f64,
+    high: f64,
+    /// Where there is a line, and what it says.
+    ticks: Vec<(f64, String)>,
+}
+
+impl Axis {
+    /// From 0 to at least `most`, with round steps that `write` puts into words.
+    #[must_use]
+    pub fn from_zero(most: f64, write: impl Fn(f64) -> String) -> Self {
+        Self::between(0.0, most, write)
+    }
+
+    /// From at most `low` to at least `high`, with round steps that `write` puts into words.
+    #[must_use]
+    pub fn between(low: f64, high: f64, write: impl Fn(f64) -> String) -> Self {
+        let high = if high > low { high } else { low + 1.0 };
+        let step = round_step((high - low) / 4.0);
+        let first = (low / step + 1e-9).floor();
+        let last = (high / step - 1e-9).ceil();
+        // There are no more than seven.
+        let numbers = (0..8).map(|number| first + f64::from(number));
+        let values = numbers.take_while(|number| *number < last + 0.5);
+        let values = values.map(|number| number * step);
+        Self {
+            low: first * step,
+            high: last * step,
+            ticks: values.map(|value| (value, write(value))).collect(),
+        }
+    }
+
+    /// From 0 to `whole` exactly, with no steps: for bars that are parts of a whole.
+    #[must_use]
+    pub const fn whole(whole: f64) -> Self {
+        Self {
+            low: 0.0,
+            high: whole,
+            ticks: Vec::new(),
+        }
+    }
+
+    /// From 0% to 100% of `whole`.
+    #[must_use]
+    pub fn percent(whole: f64) -> Self {
+        let ticks = [0.0, 25.0, 50.0, 75.0, 100.0];
+        Self {
+            ticks: ticks.map(|p| (whole * p / 100.0, format!("{p}%"))).to_vec(),
+            ..Self::whole(whole)
+        }
+    }
+
+    /// Where `value` is on it, in a plot from `left` to `right`. What is not on the axis is at
+    /// its end.
+    pub(super) fn place(&self, value: f64, left: f64, right: f64) -> f64 {
+        let span = self.high - self.low;
+        let share = if span > 0.0 {
+            ((value - self.low) / span).clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        share.mul_add(right - left, left)
+    }
+
+    /// Whether it has steps to write.
+    pub(super) const fn has_ticks(&self) -> bool {
+        !self.ticks.is_empty()
+    }
+
+    /// The steps as lines from `top` to `bottom`, with what they say above.
+    pub(super) fn draw(&self, left: f64, right: f64, top: f64, bottom: f64) -> String {
+        let mut marks = String::new();
+        for (value, says) in &self.ticks {
+            let x = self.place(*value, left, right);
+            let _ = writeln!(
+                marks,
+                "<line x1=\"{0}\" y1=\"{1}\" x2=\"{0}\" y2=\"{2}\" stroke=\"{GRID}\"/>",
+                at(x),
+                at(top),
+                at(bottom)
+            );
+            marks += &text(x, TEXT.mul_add(-0.75, top), Anchor::Middle, MUTED, says);
+        }
+        marks
+    }
+
+    /// The steps as lines across a plot from `left` to `right`, for an axis that goes up.
+    pub(super) fn draw_up(&self, left: f64, right: f64, top: f64, bottom: f64) -> String {
+        let mut marks = String::new();
+        for (value, says) in &self.ticks {
+            let y = self.place(*value, bottom, top);
+            let _ = writeln!(
+                marks,
+                "<line x1=\"{1}\" y1=\"{0}\" x2=\"{2}\" y2=\"{0}\" stroke=\"{GRID}\"/>",
+                at(y),
+                at(left),
+                at(right)
+            );
+            marks += &text(left - 8.0, y, Anchor::End, MUTED, says);
+        }
+        marks
+    }
+}
+
+/// The smallest of 1, 2 or 5 times a power of ten that is at least `step`.
+fn round_step(step: f64) -> f64 {
+    let power = 10_f64.powf(step.log10().floor());
+    let step = [1.0, 2.0, 5.0]
+        .map(|times| times * power)
+        .into_iter()
+        .find(|s| *s >= step * 0.999);
+    step.unwrap_or(10.0 * power)
+}
+
+/// A value to compare with, as a dashed line.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reference {
+    /// Where it is on the axis.
+    pub value: f64,
+    /// Its name and number.
+    pub says: String,
+}
+
+impl Reference {
+    /// The line from one point to another.
+    pub(super) fn draw(&self, from: (f64, f64), to: (f64, f64)) -> String {
+        format!(
+            "<line x1=\"{}\" y1=\"{}\" x2=\"{}\" y2=\"{}\" stroke=\"{MUTED}\" stroke-width=\"1.5\" stroke-dasharray=\"6 4\"><title>{}</title></line>\n",
+            at(from.0),
+            at(from.1),
+            at(to.0),
+            at(to.1),
+            escape_html(&self.says)
+        )
+    }
+
+    /// What it says, above a line that goes up at `x`, and inside the plot.
+    pub(super) fn name_at(&self, x: f64, y: f64, left: f64, right: f64) -> String {
+        let half = width_of(&self.says) / 2.0;
+        let x = x.clamp(left + half, (right - half).max(left + half));
+        text(x, y, Anchor::Middle, INK, &self.says)
+    }
+}
+
+/// The color of text that explains, for the drawings.
+pub const fn muted() -> &'static str {
+    MUTED
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn amounts_have_no_more_digits_than_they_need() {
+        let said = [22.0, 8.5, 1204.0, 0.0, -0.04, -3.25, 1_234_567.89, 99.96].map(amount);
+        assert_eq!(
+            said,
+            ["22", "8.5", "1,204", "0", "0", "-3.3", "1,234,567.9", "100"]
+        );
+    }
+
+    #[test]
+    fn an_axis_has_round_steps_and_holds_all_there_is() {
+        let steps = |axis: &Axis| {
+            axis.ticks
+                .iter()
+                .map(|(value, _)| *value)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            steps(&Axis::from_zero(17.0, amount)),
+            [0.0, 5.0, 10.0, 15.0, 20.0]
+        );
+        assert_eq!(
+            steps(&Axis::from_zero(20.0, amount)),
+            [0.0, 5.0, 10.0, 15.0, 20.0]
+        );
+        assert_eq!(
+            steps(&Axis::between(-38.0, 38.0, amount)),
+            [-40.0, -20.0, 0.0, 20.0, 40.0]
+        );
+        // Nothing to show is an axis all the same.
+        assert_eq!(steps(&Axis::from_zero(0.0, amount)), [0.0, 0.5, 1.0]);
+        let axis = Axis::percent(80.0);
+        assert_eq!(axis.place(20.0, 100.0, 500.0), 200.0);
+        assert_eq!(axis.place(900.0, 100.0, 500.0), 500.0, "at the end");
+        assert_eq!(Axis::whole(0.0).place(3.0, 100.0, 500.0), 100.0);
+    }
+
+    #[test]
+    fn a_long_name_is_cut_and_said_in_full_on_hover() {
+        let long = "A requirement with a name that goes on & on and says very little";
+        let label = row_label(10.0, long);
+        assert!(label.contains("<title>A requirement with a name that goes on &amp; on"));
+        assert!(label.contains("…</text>"));
+        assert!(!row_label(10.0, "Capstone").contains("<title>"));
+        assert!(width_of(&fitted(long, 100.0)) <= 100.0);
+    }
+}
