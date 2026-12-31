@@ -8,7 +8,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::core::degree::DegreeParseError;
 use crate::core::json::{coded_error, error_code};
-use crate::core::DegreeProgram;
 
 // ─── DegreeParseError formatting ─────────────────────────────────────────────
 
@@ -128,19 +127,6 @@ impl ParseFailure {
                 .map(|(line, column)| format_yaml_context(text, line, column)),
         }
     }
-}
-
-// ─── Course subjects ─────────────────────────────────────────────────────────
-
-/// Whether `course_key`'s subject is one of the degree's `major_subjects`, ignoring case.
-///
-/// `None` when that cannot be told: the degree declares none, or the key does not start
-/// with a subject.
-pub(crate) fn in_major_subjects(course_key: &str, program: &DegreeProgram) -> Option<bool> {
-    let subjects = program.degree.major_subjects.as_ref()?;
-    let digits = course_key.find(|c: char| c.is_ascii_digit())?;
-    let subject = &course_key[..digits];
-    (!subject.is_empty()).then(|| subjects.iter().any(|s| s.eq_ignore_ascii_case(subject)))
 }
 
 // ─── Tool-name constants ─────────────────────────────────────────────────────
@@ -1059,29 +1045,5 @@ mod tests {
         // A column past the end of a line points at its end, not off to the right.
         let context = format_yaml_context("short\n", 1, 9_000);
         assert!(context.lines().all(|l| l.len() < 40), "{context}");
-    }
-
-    #[test]
-    fn a_subject_is_major_minor_or_untold() {
-        let program = |majors: &str| {
-            crate::core::degree::parse_degree_auto(&format!(
-                "degree: {{id: t, institution: T, name: T, total_credits: 3{majors}}}\n\
-                 requirements: {{}}\ncourses: {{}}\n"
-            ))
-            .expect("parses")
-            .0
-        };
-        let declared = program(", major_subjects: [CS, math]");
-        for (key, want) in [
-            ("CS101", Some(true)),
-            ("MATH156", Some(true)),
-            ("cs101", Some(true)),
-            ("CSE101", Some(false)),
-            ("101", None),
-            ("CAPSTONE", None),
-        ] {
-            assert_eq!(in_major_subjects(key, &declared), want, "{key}");
-        }
-        assert_eq!(in_major_subjects("CS101", &program("")), None);
     }
 }

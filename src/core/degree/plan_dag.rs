@@ -176,9 +176,8 @@ pub(crate) fn select_or_group_branch<'b>(
 /// How many courses in the plan, other than `excluding`, list `course` as a prerequisite
 /// or corequisite.
 ///
-/// References of every kind count, not just required ones — that is the *counting rule*
-/// the CLI used, and tightening it would move edge selection, so it is left alone here
-/// and tracked in `docs/clean-up-analysis-todo.md`.
+/// References of every kind count, not just required ones. Counting only those would move edge
+/// selection, and with it stored figures.
 ///
 /// `CourseNode::dependents` is the reverse index the graph already maintains;
 /// `break_cycles` prunes it alongside the forward edges, so it cannot name an edge that
@@ -207,10 +206,9 @@ fn in_plan_references(
 /// CS4820 itself; the self-loop made the plan's metrics fail and the plan was discarded
 /// (614 of 9,978 plans for the BA, 1,033 of 5,922 for Miami's BS).
 ///
-/// `pub(crate)` for one other caller: `report::visualization::curriculum_graph`, which
-/// draws the graph. The picture and the metrics must resolve an equivalence to the same
-/// course, and two implementations that agree only by comment is the failure mode this
-/// module exists to end.
+/// `pub(crate)` for one other caller: `plan_validation`. The check of a plan and its metrics
+/// must resolve an equivalence to the same course, and two implementations that agree only by
+/// comment is the failure mode this module exists to end.
 ///
 /// Lexicographic minimum rather than the first hit: the groups of `equivalences` are `HashSet`s,
 /// so `find_map` would pick whichever the per-process hash order yielded. That choice
@@ -247,7 +245,6 @@ mod tests {
     fn node(key: &str, edges: Vec<(&str, PrerequisiteType, Option<usize>)>) -> CourseNode {
         CourseNode {
             key: key.to_string(),
-            has_course_data: true,
             prerequisites: edges
                 .into_iter()
                 .map(|(p, t, g)| PrerequisiteEdge {

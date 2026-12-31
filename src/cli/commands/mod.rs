@@ -4,13 +4,16 @@
 //!
 //! ## Command Handlers
 //! - [`config`] - Configuration management
-//! - [`degree`] - Degree program validation
+//! - [`degree`] - Degree programs: validate, audit, analyze, convert
 //! - [`init`] - Scaffold a research project directory
-//! - [`planner`] - Curriculum planning and CSV export
+//! - [`planner`] - Curriculum CSVs: metrics and reports
+//! - [`db`] - The database backend (feature-gated)
+//! - [`cip`] - `db cip`, the confirmed CIP codes (feature-gated)
 //! - [`mcp`] - MCP server for AI model integration (feature-gated)
 //!
-//! ## Utilities
-//! - [`report`] - Report generation utilities (used by multiple commands)
+//! ## Shared by several commands
+//! - [`report`] - The report of a curriculum CSV
+//! - [`graduates`] - Who completes a program, for its report (feature-gated)
 
 pub mod config;
 pub mod degree;

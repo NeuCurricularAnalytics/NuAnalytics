@@ -772,7 +772,7 @@ pub async fn execute_json(client: &Arc<DbClient>, req: CompletionDemographicsReq
     }
     match execute(client, &req).await {
         Ok(answer) => to_json_pretty(&answer),
-        Err(e) => e.to_json_value().to_string(),
+        Err(e) => e.to_json_value(client.endpoint()).to_string(),
     }
 }
 

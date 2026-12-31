@@ -11,12 +11,12 @@
 //! read only when `include_analysis` is true (default).
 
 use crate::core::degree::audit::extract_course_level;
-use crate::core::degree::{parse_degree_auto, DegreeParseError};
+use crate::core::degree::parse_degree_auto;
 use crate::core::json::error_code;
 use crate::core::models::CourseGraph;
 use crate::core::DegreeProgram;
 use crate::mcp::tools::analyze::{metric_stats_json, MetricStatsJson};
-use crate::mcp::tools::shared::{in_major_subjects, DegreeSourceArgs};
+use crate::mcp::tools::shared::{format_degree_parse_error, DegreeSourceArgs};
 use crate::mcp::tools::view::AnalysisView;
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,7 @@ pub struct GetCourseDetailRequest {
     pub course_id: String,
 
     /// When true (default), also run the analysis pipeline and include
-    /// `analysis` with per-course metric medians + plan-level term placement.
+    /// `analysis` with the course's metrics over the plans and its term in each selected plan.
     /// Set false to skip plan generation entirely.
     #[schemars(
         description = "Include analysis-derived stats + term placement per selected plan (default true). Set false to skip the analysis pass (~10x faster, static data only)."
@@ -76,7 +76,8 @@ pub struct PlanPlacement {
 pub struct CourseAnalysis {
     /// Complexity contribution distribution.
     pub complexity: MetricStatsJson,
-    /// Centrality (incoming + outgoing edge count) distribution.
+    /// Centrality (total length of the full prerequisite paths through the course). In a run
+    /// stored before 0.9, `median` is the mean of this and the metrics below.
     pub centrality: MetricStatsJson,
     /// Delay-factor distribution.
     pub delay: MetricStatsJson,
@@ -87,7 +88,7 @@ pub struct CourseAnalysis {
 }
 
 /// Complete response for `get_course_detail`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct CourseDetailResponse {
     /// True when the YAML parsed and the requested course was found.
     pub success: bool,
@@ -147,7 +148,7 @@ pub fn execute(
 ) -> CourseDetailResponse {
     let program = match parse_degree_auto(yaml_content) {
         Ok((p, _warnings)) => p,
-        Err(e) => return error_response(course_id, format_parse_error(&e)),
+        Err(e) => return error_response(course_id, format_degree_parse_error(&e)),
     };
 
     // Before the analysis, which a course that is not there would waste.
@@ -203,7 +204,7 @@ fn populate_static_fields(
         .unwrap_or_default();
 
     let level = extract_course_level(course_id);
-    let in_major_subjects = in_major_subjects(course_id, program).unwrap_or(false);
+    let in_major_subjects = program.is_of_major(course_id).unwrap_or(false);
 
     let (direct_prerequisites, dependents) = graph.get(course_id).map_or_else(
         || (Vec::new(), Vec::new()),
@@ -279,30 +280,11 @@ fn course_analysis(course_id: &str, view: &AnalysisView<'_>) -> CourseAnalysis {
         })
         .collect();
 
-    let (complexity, centrality, delay, blocking) = stats.map_or_else(
-        || {
-            (
-                MetricStatsJson::default(),
-                MetricStatsJson::default(),
-                MetricStatsJson::default(),
-                MetricStatsJson::default(),
-            )
-        },
-        |s| {
-            (
-                metric_stats_json(&s.complexity),
-                metric_stats_json(&s.centrality),
-                metric_stats_json(&s.delay),
-                metric_stats_json(&s.blocking),
-            )
-        },
-    );
-
     CourseAnalysis {
-        complexity,
-        centrality,
-        delay,
-        blocking,
+        complexity: stats.map_or_default(|s| metric_stats_json(&s.complexity)),
+        centrality: stats.map_or_default(|s| metric_stats_json(&s.centrality)),
+        delay: stats.map_or_default(|s| metric_stats_json(&s.delay)),
+        blocking: stats.map_or_default(|s| metric_stats_json(&s.blocking)),
         appears_in_selected_plans,
     }
 }
@@ -340,28 +322,10 @@ fn refuse_unknown_course(course_id: &str, program: &DegreeProgram) -> Option<Cou
 
 fn error_response(course_id: &str, error: impl Into<String>) -> CourseDetailResponse {
     CourseDetailResponse {
-        success: false,
         error: Some(error.into()),
-        code: None,
         course_id: course_id.to_string(),
-        title: None,
-        prefix: None,
-        number: None,
-        credits: 0.0,
-        level: None,
-        in_major_subjects: false,
-        raw_prerequisites: None,
-        direct_prerequisites: Vec::new(),
-        transitive_prerequisites: Vec::new(),
-        dependents: Vec::new(),
-        cross_listed_as: Vec::new(),
-        requirements_referencing: Vec::new(),
-        analysis: None,
+        ..CourseDetailResponse::default()
     }
-}
-
-fn format_parse_error(e: &DegreeParseError) -> String {
-    crate::mcp::tools::shared::format_degree_parse_error(e)
 }
 
 // ============================================================================

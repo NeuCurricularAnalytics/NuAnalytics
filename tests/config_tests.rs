@@ -223,65 +223,6 @@ fn test_config_display_format() {
 }
 
 #[test]
-fn test_merge_defaults_adds_missing_fields() {
-    // Create a minimal config with empty fields
-    let toml_str = r#"
-[logging]
-level = "error"
-file = ""
-verbose = false
-
-[database]
-token = ""
-endpoint = ""
-
-[paths]
-metrics_dir = ""
-reports_dir = ""
-"#;
-
-    let mut config = Config::from_toml(toml_str).expect("Failed to parse minimal config");
-    let defaults = Config::from_defaults();
-
-    // Before merge, non-logging fields should be empty
-
-    // Merge should add missing fields from defaults
-    let changed = config.merge_defaults(&defaults);
-
-    assert!(
-        changed,
-        "merge_defaults should return true when fields are added"
-    );
-}
-
-#[test]
-fn test_merge_defaults_preserves_existing() {
-    let toml_str = r#"
-[logging]
-level = "error"
-file = "/my/custom/path.log"
-verbose = false
-
-[database]
-token = ""
-endpoint = ""
-
-[paths]
-metrics_dir = ""
-reports_dir = ""
-"#;
-
-    let mut config = Config::from_toml(toml_str).expect("Failed to parse config");
-    let defaults = Config::from_defaults();
-
-    config.merge_defaults(&defaults);
-
-    // Custom values should be preserved
-    assert_eq!(config.logging.level, "error");
-    assert_eq!(config.logging.file, "/my/custom/path.log");
-}
-
-#[test]
 fn test_get_nuanalytics_dir() {
     let dir = Config::get_nuanalytics_dir();
 

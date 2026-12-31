@@ -10,9 +10,7 @@ use nu_analytics::core::degree::parse_degree_auto;
 use nu_analytics::core::metrics::compute_all_metrics;
 use nu_analytics::core::models::DAG;
 use nu_analytics::core::planner::parse_curriculum_csv;
-use nu_analytics::core::report::plan_export::{
-    export_selected_plans, PlanExportConfig, PlanGraphSource,
-};
+use nu_analytics::core::report::plan_export::{export_selected_plans, PlanGraphSource};
 use tempfile::TempDir;
 
 use super::degree_fixtures::{BOWDOIN, CSU_CALC_READY, LIBERTY, NMSU, SYRACUSE, WKU};
@@ -95,10 +93,7 @@ fn the_prerequisites_of_an_exported_plan_give_the_metrics_it_states() {
                 equivalences: &analysis.equivalences,
                 include_courses: &analysis.gen_config.include_courses,
             },
-            &PlanExportConfig {
-                base_dir: folder.path().to_string_lossy().into_owned(),
-                create_dirs: true,
-            },
+            folder.path(),
         )
         .expect("exports");
         assert!(files.len() > 10, "{name}: {} files", files.len());

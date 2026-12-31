@@ -150,7 +150,7 @@ impl NuAnalyticsMcpServer {
 
     /// Convert a degree between formats
     #[tool(
-        description = "Convert a degree between formats: any source — YAML, unified JSON, or an ai-landscape program or cluster JSON — out as unified JSON (default) or YAML. For a cluster file, omit program to list its programs. output_path (a .json, .yaml or .yml file) writes the result instead of returning it, which is how a stored program is exported; it refuses to replace a file unless overwrite=true.",
+        description = "Convert a degree between formats: any source — YAML, unified JSON, or an ai-landscape program or cluster JSON — out as unified JSON (default) or YAML. For a cluster file, omit program to list its programs. output_path (a .json, .yaml or .yml file) writes the result instead of returning it, which is how a stored program is exported, unchanged; it refuses to replace a file unless overwrite=true. Elsewhere, free electives that only fill the total are marked; fills_to_total_set_on names them.",
         annotations(read_only_hint = false, destructive_hint = true)
     )]
     fn convert_degree(&self, Parameters(req): Parameters<ConvertDegreeRequest>) -> String {
@@ -159,7 +159,7 @@ impl NuAnalyticsMcpServer {
         let output_path = req.output_path;
         let overwrite = req.overwrite.unwrap_or(false);
         let pretty = req.pretty.unwrap_or(true);
-        self.run_yaml_tool("convert_degree", req.source, move |text, _| {
+        self.run_yaml_tool("convert_degree", req.source, move |text, origin| {
             convert::execute_json(
                 text,
                 &convert::ConvertOptions {
@@ -168,6 +168,7 @@ impl NuAnalyticsMcpServer {
                     pretty,
                     output_path: output_path.as_deref(),
                     overwrite,
+                    is_stored: origin.program_key.is_some(),
                 },
             )
         })
@@ -329,7 +330,9 @@ impl NuAnalyticsMcpServer {
                 let key = origin.program_key.as_deref();
                 crate::core::query::graduates::for_degree(db, degree, *school, key)
             });
-            asked.map(Some).map_err(|error| error.to_json())
+            asked
+                .map(Some)
+                .map_err(|error| error.to_json(db.endpoint()))
         };
         let max_plans = req.max_plans;
         let include_courses = req
@@ -629,7 +632,7 @@ impl NuAnalyticsMcpServer {
             use crate::core::query::sql;
             match sql::execute_request(&db, &req, sql::RowLimits::AGENT).await {
                 Ok(rows) => crate::core::json::to_json_pretty(&rows),
-                Err(e) => e.to_json_value().to_string(),
+                Err(e) => e.to_json_value(db.endpoint()).to_string(),
             }
         })
     }
@@ -686,10 +689,10 @@ impl NuAnalyticsMcpServer {
             .variant
             .clone()
             .unwrap_or_else(|| crate::core::database::variants::FULL.to_string());
-        let (program_key, report) = block_on(move || async move {
+        let (program_key, report) = block_on(|| async {
             crate::core::query::report_source::load_reference(&db, &reference, Some(&variant)).await
         })
-        .map_err(stored_load_refusal)?;
+        .map_err(|error| stored_load_refusal(error, db.endpoint()))?;
         let stored = StoredAnalysis::new(report);
         let origin = SourceInfo {
             program_key: Some(program_key),
@@ -877,7 +880,10 @@ fn refuse_fresh_run_settings(reference: &str, generation: &[(&str, bool)]) -> Re
 /// The payload for a stored run that could not be read. A program with no run of the
 /// variant is `source_not_found` and names `fresh=true`; any other failure is reported as
 /// it is, with the program it was for.
-fn stored_load_refusal(error: crate::core::query::report_source::ReferenceError) -> String {
+fn stored_load_refusal(
+    error: crate::core::query::report_source::ReferenceError,
+    endpoint: &str,
+) -> String {
     use crate::core::query::report_source::{LoadError, ReferenceError};
     match error {
         ReferenceError::Load {
@@ -888,7 +894,7 @@ fn stored_load_refusal(error: crate::core::query::report_source::ReferenceError)
             format_args!("{message}. fresh=true enumerates the program's degree afresh instead."),
         )
         .to_string(),
-        other => other.into_payload(),
+        other => other.into_payload(endpoint),
     }
 }
 
@@ -2000,12 +2006,13 @@ mod tests {
     fn a_missing_stored_run_is_source_not_found_and_a_failed_read_is_not() {
         use crate::core::query::report_source::{LoadError, ReferenceError};
         let json = |s: String| serde_json::from_str::<serde_json::Value>(&s).unwrap();
+        let refusal = |error| stored_load_refusal(error, "https://db.example.org");
         let load = |error| ReferenceError::Load {
             program_key: "prog:1".to_string(),
             error,
         };
 
-        let missing = json(stored_load_refusal(load(LoadError::NoRun(
+        let missing = json(refusal(load(LoadError::NoRun(
             "no `trimmed` analysis run stored for prog:1".to_string(),
         ))));
         assert_eq!(missing["code"], "source_not_found");
@@ -2013,9 +2020,7 @@ mod tests {
             .as_str()
             .is_some_and(|m| m.contains("trimmed") && m.contains("fresh=true")));
 
-        let failed = json(stored_load_refusal(load(LoadError::Failed(
-            "timed out".to_string(),
-        ))));
+        let failed = json(refusal(load(LoadError::Failed("timed out".to_string()))));
         assert_ne!(failed["code"], "source_not_found");
         assert_eq!(failed["program_key"], "prog:1");
         assert_eq!(failed["error"], "timed out");
@@ -2026,19 +2031,22 @@ mod tests {
 
         // A backend failure keeps its kind, which the envelope makes the error code
         // (`envelope::tests` pins that step).
-        let unreachable = json(stored_load_refusal(load(LoadError::Backend {
+        let unreachable = json(refusal(load(LoadError::Backend {
             op: "reading the stored runs of prog:1".to_string(),
             error: crate::core::database::DatabaseError::ConnectionError("timed out".to_string()),
         })));
         assert_eq!(unreachable["kind"], "unreachable", "{unreachable}");
         assert_eq!(unreachable["program_key"], "prog:1");
+        assert!(unreachable["next_steps"]
+            .to_string()
+            .contains("could not reach https://db.example.org"));
         assert!(unreachable["error"]
             .as_str()
             .is_some_and(|m| m.starts_with("reading the stored runs of prog:1: ")));
 
         let unresolved = r#"{"error":"no stored program","code":"source_not_found"}"#;
         assert_eq!(
-            stored_load_refusal(ReferenceError::Unresolved(unresolved.to_string())),
+            refusal(ReferenceError::Unresolved(unresolved.to_string())),
             unresolved,
             "the resolution's own payload is returned as is"
         );

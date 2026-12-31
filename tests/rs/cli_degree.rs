@@ -1575,3 +1575,41 @@ fn an_audit_says_how_many_courses_it_did_not_check() {
     assert!(said.contains("were not checked"), "{said}");
     assert!(!said.contains("prerequisite chains >="), "{said}");
 }
+
+/// `--calc-strategy` was only recorded with the run.
+#[test]
+fn the_figure_that_is_shown_is_the_one_asked_for() {
+    let folder = tempfile::tempdir().expect("a folder");
+    let analyze = |strategy: &str| {
+        let run = Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
+            .args([
+                "degree",
+                "analyze",
+                "samples/degrees/uhm-ics-bscs-general.yaml",
+            ])
+            .args([
+                "--max-plans",
+                "30",
+                "--no-metrics",
+                "--calc-strategy",
+                strategy,
+            ])
+            .arg("--report-dir")
+            .arg(folder.path())
+            .env("HOME", folder.path())
+            .output()
+            .expect("runs");
+        let page = folder.path().join("uhm-ics-bscs-general-analysis.html");
+        let page = std::fs::read_to_string(page).expect("the report");
+        (String::from_utf8_lossy(&run.stdout).into_owned(), page)
+    };
+    for (strategy, heading, other) in [("median", "Median", "Mean"), ("mean", "Mean", "Median")] {
+        let (said, page) = analyze(strategy);
+        assert!(said.contains(&format!("Complexity: {strategy} ")), "{said}");
+        let columns = |heading: &str| {
+            page.matches(&format!("<th>{heading} / Min / Max</th>"))
+                .count()
+        };
+        assert_eq!((columns(heading), columns(other)), (4, 0), "{strategy}");
+    }
+}

@@ -8,9 +8,7 @@
 use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{ScoredPlan, SelectedPlans};
 use crate::core::json::error_code;
-use crate::core::report::visualization::{
-    spec_from_scored_plan, CurriculumGraphRenderer, VanillaJsRenderer,
-};
+use crate::core::report::visualization::{spec_from_scored_plan, VanillaJsRenderer};
 use crate::mcp::cache::cached_artifacts;
 use crate::mcp::tools::shared::{deliver_output, DegreeSourceArgs, FileKind};
 use crate::mcp::tools::view::AnalysisView;
@@ -110,7 +108,7 @@ pub struct RenderPlanGraphRequest {
 }
 
 /// Response for `render_plan_graph`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct RenderPlanGraphResponse {
     /// True when the YAML parsed, the plan was found, and rendering succeeded.
     pub success: bool,
@@ -240,7 +238,7 @@ pub(crate) fn present(
     let graph_id = category.file_name().to_string();
     let spec = spec_from_scored_plan(
         view.school,
-        view.equivalences,
+        view.plan_graphs(),
         plan,
         Some(view.stats),
         &graph_id,
@@ -264,8 +262,6 @@ pub(crate) fn present(
 
     RenderPlanGraphResponse {
         success: true,
-        error: None,
-        code: None,
         plan_category: Some(category.display_name().to_string()),
         plan_index: Some(idx),
         terms: Some(plan.score.terms_required),
@@ -273,11 +269,9 @@ pub(crate) fn present(
         longest_delay: Some(plan.score.longest_delay),
         html: html_field,
         html_bytes,
-        path: None,
         node_count: Some(node_count),
         dry_run,
-        available_samples: None,
-        requested_sample_index: None,
+        ..RenderPlanGraphResponse::default()
     }
 }
 
@@ -427,21 +421,8 @@ fn pick_by_category<'p, P>(
 
 fn error_response(error: impl Into<String>) -> RenderPlanGraphResponse {
     RenderPlanGraphResponse {
-        success: false,
         error: Some(error.into()),
-        code: None,
-        plan_category: None,
-        plan_index: None,
-        terms: None,
-        complexity: None,
-        longest_delay: None,
-        html: None,
-        html_bytes: 0,
-        path: None,
-        node_count: None,
-        dry_run: false,
-        available_samples: None,
-        requested_sample_index: None,
+        ..RenderPlanGraphResponse::default()
     }
 }
 

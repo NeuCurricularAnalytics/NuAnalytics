@@ -201,7 +201,8 @@ requirements:
 
       # ----- Grouped Selection (alternative to A/B/C) -----
 
-      # Option D: Grouped selection (pick from N groups)
+      # Option D: Grouped selection (pick from N groups). Without `count` or `credits` the groups
+      # say how many courses are taken: groups_required times per_group.
       groups:
         - id: string
           name: string | null
@@ -216,7 +217,8 @@ requirements:
       min: integer
       max: integer
 
-    # Constraints on selection
+    # Constraints on selection. Write what the catalog says. Only `exclude_used` changes the
+    # plans that are analyzed; the others are recorded and not applied yet.
     constraints:
       exclude_used: boolean           # Exclude courses used in prior requirements
       distinct_subjects: boolean      # Selections must be from different subjects
@@ -581,7 +583,7 @@ courses:
 #
 # 3. From block consistency (UPDATED in v5.2):
 #    - Must have at least one of: `courses`, `pattern`, `include`, or `groups`
-#    - `pattern` and `include` can coexist (include takes precedence if both present)
+#    - `pattern` and `include` can coexist: the pool has what matches either
 #    - `exclude` is for pattern/include matches: a course is not in both `courses` and `exclude`
 #    - `groups` is mutually exclusive with courses/pattern/include
 #
@@ -715,7 +717,8 @@ courses:
 #
 # 6. Pattern Exclusions:
 #    - List specific courses: exclude: [CS5010, CY4930]
-#    - Use ranges: exclude: ["CS:480-499"]
+#    - Use ranges: exclude: ["CS:480-499"]. The figures of the requirements leave them out and
+#      the plans do not yet, so list the courses where the plans matter
 #    - Combine both: exclude: [CS5010, "CS:480-499"]
 #
 # 7. Combined Courses + Patterns (NEW in v5.2):

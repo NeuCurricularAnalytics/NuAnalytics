@@ -233,7 +233,7 @@ fn include_and_exclude_narrow_the_pools() {
             ..Default::default()
         };
         let generator = PlanGenerator::new(&program.requirements, &program.courses, config);
-        (generator.estimate_plan_count(), generator.generate_all().0)
+        (generator.estimate_plan_count(), generator.generate_all())
     };
 
     let (total, without) = plans(&[], &["LOW100", "AREQ100"]);

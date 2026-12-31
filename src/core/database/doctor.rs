@@ -411,8 +411,8 @@ async fn cip_seed_outcome(client: &DbClient) -> Outcome {
 /// queries return one `jsonb` value and are not subject to the cap.
 pub const MCP_MAX_REQUEST_ROWS: usize = 5_000;
 
-/// The `PGRST_DB_MAX_ROWS` to recommend: above every single request this client makes,
-/// `db validate`'s included, which reads all of `institutions` at once.
+/// The `PGRST_DB_MAX_ROWS` to recommend: above every request this client makes, `db validate`'s
+/// of all `institutions` included. `db prune` reads every run, and says so when that is more.
 const RECOMMENDED_MAX_ROWS: usize = 10_000;
 
 /// Tables the row-limit check will probe, widest first, as `(table, narrow column)`.

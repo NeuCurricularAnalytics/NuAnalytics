@@ -90,7 +90,7 @@ impl Wording<'_> {
     pub(super) fn stated_by(&self, course: &str) -> Vec<String> {
         let mut stated = Vec::new();
         for expression in self.0.expressions(course) {
-            add_named_in(&expression, &mut stated);
+            stated.extend(expression.courses().into_iter().map(str::to_string));
         }
         let mut seen = HashSet::new();
         stated.retain(|course| seen.insert(course.clone()));
@@ -172,18 +172,6 @@ impl Wording<'_> {
             PrereqExpr::Course(course) => can(course) || self.0.equivalents_of(course).any(can),
             PrereqExpr::All(parts) => parts.iter().all(|part| self.can_be_met(part, can)),
             PrereqExpr::Any(parts) => parts.iter().any(|part| self.can_be_met(part, can)),
-        }
-    }
-}
-
-/// Add the courses that `expression` names to `named`.
-fn add_named_in(expression: &PrereqExpr, named: &mut Vec<String>) {
-    match expression {
-        PrereqExpr::Course(course) => named.push(course.clone()),
-        PrereqExpr::All(parts) | PrereqExpr::Any(parts) => {
-            for part in parts {
-                add_named_in(part, named);
-            }
         }
     }
 }

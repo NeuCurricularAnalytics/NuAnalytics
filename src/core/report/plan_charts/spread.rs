@@ -1,9 +1,10 @@
 //! Which figure of a degree changes most with a student's choices.
 
+use super::RunOrigin;
 use crate::core::report::charts::{
     amount, percent, Body, Chart, Spread, SpreadRow, Spreads, Table,
 };
-use crate::core::statistics::aggregator::{AggregatedDegreeStats, MetricStats};
+use crate::core::statistics::aggregator::{AggregatedDegreeStats, MetricStats, Typical};
 
 /// A difference from the mean, a part of it, as text.
 fn difference(share: f64) -> String {
@@ -18,13 +19,16 @@ fn difference(share: f64) -> String {
 /// Complexity, longest delay and credits on one axis: how far the plans are from the mean of
 /// each.
 #[must_use]
-pub fn chart(stats: &AggregatedDegreeStats) -> Chart {
+pub fn chart(stats: &AggregatedDegreeStats, origin: RunOrigin<'_>) -> Chart {
     let plans = stats.plan_count;
-    // Of credits only the range, the mean and the deviation are kept while plans are analyzed.
+    // Of credits, a run stored before 0.9 has only the range, the mean and the deviation.
+    let credits = &stats.total_credits;
+    let has_quartiles = matches!(origin, RunOrigin::Fresh)
+        || Typical::Median.known_for([credits, &stats.avg_chain_length]) == Typical::Median;
     let metrics = [
         ("Complexity", &stats.total_complexity, true),
         ("Longest delay", &stats.longest_delay, true),
-        ("Credits", &stats.total_credits, false),
+        ("Credits", credits, has_quartiles),
     ];
     if plans < 2 {
         let title = "How much a student's choices change";
@@ -46,12 +50,16 @@ pub fn chart(stats: &AggregatedDegreeStats) -> Chart {
     let mut chart = Chart::new(title, drawing.draw());
     #[allow(clippy::cast_precision_loss)] // No run has so many plans.
     let plans = amount(plans as f64);
+    let credits_known = if has_quartiles {
+        ""
+    } else {
+        "For credits the thick line is the mean, as only that and the range are known. "
+    };
     chart.notes = vec![format!(
         "Each row shows the {plans} plans that were analyzed, a sample where the degree has more, \
          by their difference from the mean. Plans do not vary every choice there is. The box is the middle \
          half of them, the thick line the median, and the thin line runs from the least to the \
-         most. For credits the thick line is the mean, as only that and the range are known. CV is \
-         the standard deviation as a part of the mean."
+         most. {credits_known}CV is the standard deviation as a part of the mean."
     )];
     chart.numbers = Table::new(&[
         "",
@@ -188,7 +196,7 @@ mod tests {
 
     #[test]
     fn each_metric_is_drawn_by_its_difference_from_its_own_mean() {
-        let chart = chart(&stats(1_200, fixed(120.0)));
+        let chart = chart(&stats(1_200, fixed(120.0)), RunOrigin::Fresh);
         assert_eq!(
             chart.title,
             "A student's choices change complexity most (coefficient of variation 25.0%)"
@@ -221,10 +229,18 @@ mod tests {
     }
 
     #[test]
-    fn credits_have_no_quartiles_and_say_so() {
-        // What is stored as their quartiles is the mean less and plus the deviation.
+    fn credits_of_an_older_run_have_no_quartiles_and_say_so() {
+        // What 0.8 stored as their quartiles is the mean less and plus the deviation.
         let credits = metric((118.0, 126.0), (119.0, 120.0, 121.0), 120.0, 1.0);
-        let chart = chart(&stats(50, credits));
+        let stats = stats(50, credits);
+        let fresh = chart(&stats, RunOrigin::Fresh);
+        assert_eq!(
+            fresh.numbers.rows[2].join(" "),
+            "Credits 118 119 120 121 126 120 1 0.8%"
+        );
+        assert!(!fresh.notes[0].contains("For credits"));
+        let chart = chart(&stats, RunOrigin::Stored { version: None });
+        assert!(chart.notes[0].contains("For credits the thick line is the mean"));
         assert_eq!(
             chart.numbers.rows[2].join(" "),
             "Credits 118 not known not known not known 126 120 1 0.8%"
@@ -239,7 +255,7 @@ mod tests {
         let mut same = stats(3, fixed(120.0));
         same.total_complexity = fixed(90.0);
         same.longest_delay = fixed(5.0);
-        let chart = chart(&same);
+        let chart = chart(&same, RunOrigin::Fresh);
         assert_eq!(
             chart.title,
             "Every plan has the same complexity, longest delay and credits"
@@ -257,31 +273,31 @@ mod tests {
         close.longest_delay = fixed(5.0);
         close.total_complexity = metric((140.0, 141.0), (140.0, 140.0, 140.0), 140.002, 0.04);
         assert_eq!(
-            chart(&close).title,
+            chart(&close, RunOrigin::Fresh).title,
             "A student's choices change complexity most (coefficient of variation under 0.1%)"
         );
         close.total_complexity = metric((80.0, 120.0), (90.0, 100.0, 110.0), 100.0, 10.0);
         close.longest_delay = metric((4.0, 6.0), (5.0, 5.0, 5.0), 5.0, 0.5001);
         assert_eq!(
-            chart(&close).title,
+            chart(&close, RunOrigin::Fresh).title,
             "A student's choices change complexity and longest delay most (coefficient of \
              variation 10.0%)"
         );
         // Nothing is more than 100% below its mean, so there the axis ends.
         close.total_complexity = metric((0.0, 390.0), (90.0, 100.0, 110.0), 100.0, 10.0);
-        let page = chart(&close).render();
+        let page = chart(&close, RunOrigin::Fresh).render();
         assert!(page.contains(">-100%<") && page.contains(">+300%<") && !page.contains(">-200%<"));
     }
 
     #[test]
     fn what_cannot_be_compared_says_why() {
-        let page = chart(&stats(40, fixed(0.0))).render();
+        let page = chart(&stats(40, fixed(0.0)), RunOrigin::Fresh).render();
         assert!(page.contains("not available: its mean is 0"));
         for (plans, why) in [
             (1, "only one plan was analyzed"),
             (0, "no plan was analyzed"),
         ] {
-            let chart = chart(&stats(plans, fixed(120.0)));
+            let chart = chart(&stats(plans, fixed(120.0)), RunOrigin::Fresh);
             assert!(matches!(&chart.body, Body::Sentence(said) if said.contains(why)));
         }
     }

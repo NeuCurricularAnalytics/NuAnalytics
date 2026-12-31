@@ -31,6 +31,6 @@ pub mod sql;
 pub use cip_codes::SearchCipCodesRequest;
 pub use completions::{CompletionDemographicsRequest, DemographicsGroupBy};
 pub use degrees::{GetDegreeRequest, SearchDegreesRequest};
-pub use institutions::{GetInstitutionRequest, SearchInstitutionsRequest};
+pub use institutions::SearchInstitutionsRequest;
 pub use lookup::GetLookupCodesRequest;
 pub use metrics::GetDegreeMetricsRequest;

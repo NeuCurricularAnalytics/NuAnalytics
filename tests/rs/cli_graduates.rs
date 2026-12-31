@@ -1,9 +1,8 @@
 //! `--include-demographics` on the command line, against a stand-in for the database.
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
-use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
+use super::stand_in::{self, errors};
+use std::path::PathBuf;
+use std::process::Output;
 
 /// What the stand-in answers to a request: one school, one IPEDS year, nobody who graduated,
 /// and one stored program.
@@ -32,35 +31,6 @@ fn answer(request: &str) -> String {
     "[]".to_string()
 }
 
-fn respond(mut stream: TcpStream) {
-    let mut request = Vec::new();
-    let mut part = [0; 4096];
-    loop {
-        let read = stream.read(&mut part).unwrap_or(0);
-        request.extend_from_slice(&part[..read]);
-        let text = String::from_utf8_lossy(&request);
-        let body = text.split_once("\r\n\r\n").map(|(head, body)| {
-            let lengths = head.lines().filter_map(|line| line.split_once(':'));
-            let mut lengths =
-                lengths.filter(|(name, _)| name.eq_ignore_ascii_case("content-length"));
-            let length = lengths
-                .next()
-                .and_then(|(_, value)| value.trim().parse().ok());
-            body.len() >= length.unwrap_or(0)
-        });
-        if read == 0 || body == Some(true) {
-            break;
-        }
-    }
-    let body = answer(&String::from_utf8_lossy(&request));
-    let _ = write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\
-         Connection: close\r\n\r\n{body}",
-        body.len()
-    );
-}
-
 /// A degree of one course, as JSON.
 fn degree(name: &str, cip: &str, unitid: Option<i32>) -> String {
     serde_json::json!({
@@ -74,29 +44,16 @@ fn degree(name: &str, cip: &str, unitid: Option<i32>) -> String {
     .to_string()
 }
 
-/// A folder with a configuration that points at a stand-in, and where reports go.
-struct Place(tempfile::TempDir);
+/// A stand-in's folder, with degrees to analyze and where their reports go.
+struct Place(stand_in::Place);
 
 impl Place {
     fn new() -> Self {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("a port");
-        let endpoint = format!("http://{}", listener.local_addr().expect("an address"));
-        std::thread::spawn(move || listener.incoming().flatten().for_each(respond));
-        let place = Self(tempfile::tempdir().expect("a folder"));
-        let settings = format!(
-            "[database]\nendpoint = \"{endpoint}\"\nanon_key = \"anon\"\nauth_file = \"session.json\"\n"
-        );
-        std::fs::write(place.path("nuanalytics.toml"), settings).expect("writes");
-        let signed_in = serde_json::json!({
-            "endpoint": endpoint, "access_token": "jwt", "refresh_token": "r",
-            "expires_at": 9_999_999_999_i64, "user_email": null,
-        });
-        std::fs::write(place.path("session.json"), signed_in.to_string()).expect("writes");
-        place
+        Self(stand_in::Place::new(answer))
     }
 
     fn path(&self, name: &str) -> PathBuf {
-        self.0.path().join(name)
+        self.0.path(name)
     }
 
     /// Writes a degree and gives its name.
@@ -107,26 +64,14 @@ impl Place {
     }
 
     fn analyze(&self, args: &[&str]) -> Output {
-        let folder: &Path = self.0.path();
-        Command::new(env!("CARGO_BIN_EXE_nuanalytics"))
-            .current_dir(folder)
-            .env("XDG_CONFIG_HOME", self.path("config"))
-            .env("HOME", folder)
-            .args(["degree", "analyze", "--no-metrics", "--report-dir", "out"])
-            .args(args)
-            .stdin(Stdio::null())
-            .output()
-            .expect("runs")
+        let analyze = ["degree", "analyze", "--no-metrics", "--report-dir", "out"];
+        self.0.run(&[&analyze[..], args].concat())
     }
 
     fn report(&self, name: &str) -> String {
         std::fs::read_to_string(self.path(&format!("out/{name}-analysis.html")))
             .expect("the report")
     }
-}
-
-fn errors(output: &Output) -> String {
-    String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
 /// Each has the reason for its own code, so the pool gave each worker its own answer.

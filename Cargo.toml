@@ -82,10 +82,9 @@ harness = false
 # No WASM target dependencies; CLI-only
 
 [features]
-default = ["log-info", "log-debug", "verbose", "file-logging", "database", "mcp"]
+default = ["log-info", "log-debug", "file-logging", "database", "mcp"]
 log-info = []
 log-debug = []
-verbose = []
 file-logging = []
 database = ["dep:schemars", "dep:supabase-client-sdk", "dep:reqwest", "dep:csv", "dep:zip", "dep:tokio", "dep:form_urlencoded", "dep:sha2", "dep:encoding_rs", "dep:rpassword"]
 mcp = ["dep:rmcp", "dep:tokio", "database"]

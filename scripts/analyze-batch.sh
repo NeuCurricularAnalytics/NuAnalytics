@@ -25,10 +25,11 @@ set -uo pipefail
 
 INPUT="${1:?usage: analyze-batch.sh <input-dir|glob> <metrics-dir> [jobs] [-- extra flags]}"
 NA_METRICS="${2:?metrics-dir required}"
-JOBS="${3:-4}"
+shift 2
+JOBS=4
+if [ $# -gt 0 ] && [ "$1" != "--" ]; then JOBS="$1"; shift; fi
 
 # Everything after a literal `--` is passed through to `degree analyze`.
-shift 3 2>/dev/null || shift "$#"
 NA_EXTRA_STR=""
 if [ "${1:-}" = "--" ]; then shift; NA_EXTRA_STR="$*"; fi
 

@@ -22,7 +22,7 @@
 
 ### Longest Delay Path (Critical Path)
 
-CS150B → CS164 → CS165 → CS253 → CS314 → CS414
+CS150B → CS164 → CS165 → CS253 → CS314 → CS415
 
 ---
 
@@ -165,30 +165,30 @@ flowchart LR
     term6 ~~~ term7
     term7 ~~~ term8
 
-    CS165 --> CS370
-    CS270 --> CS370
-    CS253 --> CS462
-    DSCI369 --> CS462
-    CS314 --> CS414
-    MATH156 --> DSCI369
-    CS253 --> CS314
-    CS370 --> CS455
-    CO150 --> CO300
     CS165 --> CIS413
-    CS165 --> CS253
-    CS314 --> CS415
-    CS164 --> CS270
+    CO150 --> CO300
     CS150B --> CS164
+    CS164 --> CS165
     CS150B --> CS220
     MATH156 --> CS220
-    CS220 --> CS345
-    MATH156 --> CS345
-    CS164 --> CS165
-    MATH156 --> STAT301
-    CS253 --> CS356
+    CS165 --> CS253
+    CS164 --> CS270
+    CS253 --> CS314
     CS165 --> CS320
     CS220 --> CS320
+    CS220 --> CS345
+    MATH156 --> CS345
+    CS253 --> CS356
+    CS165 --> CS370
+    CS270 --> CS370
+    CS314 --> CS414
+    CS314 --> CS415
+    CS370 --> CS455
+    CS253 --> CS462
+    DSCI369 --> CS462
+    MATH156 --> DSCI369
     CS165 --> JTC372
+    MATH156 --> STAT301
     CHEM107 -.-> CHEM108
 ```
 

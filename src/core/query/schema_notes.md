@@ -14,3 +14,4 @@ How the tables fit together — there are no foreign keys, so join explicitly (L
 - `analysis_runs` append — re-importing adds a run — so the metrics for a program are its newest run per `variant` (`full` or `trimmed`): `SELECT DISTINCT ON (program_key, variant) … ORDER BY program_key, variant, created_at DESC`. `complexity_mean`, `delay_mean`, `credits_mean` are promoted from `degree_metrics` (jsonb).
 - `analysis_plans` and `analysis_course_metrics` belong to a run by `run_key`. `analysis_plans.category` is one of `Shortest Path`, `Longest Path`, `Random Sample`, `Calculus-Ready Shortest`; `schedule` is jsonb, one element per term.
 - Lookup tables (`carnegie_class`, `award_levels`, `institution_control`, `institution_level`, `institution_sector`, `institution_locale`, `institution_size`) map codes to labels: `code`, `label`.
+- `degrees` is not used: stored programs are in `programs`.

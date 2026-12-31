@@ -58,7 +58,7 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetLookupCodesRequest) ->
 
     let result = match client.select(table, "*", &QueryFilters::new(), None).await {
         Ok(v) => v,
-        Err(e) => return e.to_json(&format!("reading lookup table {table}")),
+        Err(e) => return e.to_json(&format!("reading lookup table {table}"), client.endpoint()),
     };
 
     to_json_pretty(&serde_json::json!({

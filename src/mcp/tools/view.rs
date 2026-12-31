@@ -15,6 +15,7 @@ use crate::core::degree::{PlanGenerator, PlanGeneratorConfig, SelectedPlans};
 use crate::core::models::{CourseGraph, School};
 use crate::core::query::report_source::{StoredReport, StoredRun};
 use crate::core::report::inputs::{build_report_inputs, Equivalences};
+use crate::core::report::plan_export::PlanGraphSource;
 use crate::core::report::ReportStats;
 use crate::core::DegreeProgram;
 
@@ -70,6 +71,18 @@ impl<'a> AnalysisView<'a> {
         match self.run {
             Run::Fresh(analysis) => Some(analysis),
             Run::Stored { .. } => None,
+        }
+    }
+
+    /// What says which prerequisites each plan's courses have in it. A stored run does not keep
+    /// the courses it took into every plan.
+    pub fn plan_graphs(&self) -> PlanGraphSource<'a> {
+        PlanGraphSource {
+            graph: self.graph,
+            equivalences: self.equivalences,
+            include_courses: self
+                .fresh_run()
+                .map_or(&[], |run| &run.gen_config.include_courses),
         }
     }
 
@@ -211,6 +224,7 @@ fn cap_covers_every_plan(report: &StoredReport) -> bool {
 mod tests {
     use super::*;
     use crate::core::degree::document_metrics::DEFAULT_ELECTIVE_MIN_OPTIONS;
+    use crate::core::degree::ScoredPlan;
     use crate::mcp::tools::{analyze, course_detail, plan_graph, report};
     use std::fmt::Write;
 
@@ -221,18 +235,24 @@ mod tests {
 
     const CAP: usize = 40;
 
-    /// A stored run holding what the database keeps of `fresh`: not what the complexity of
-    /// each plan is made of.
-    fn stored_copy(fresh: &DegreeAnalysis) -> StoredReport {
-        let mut selected = fresh.selected.clone();
+    /// Every selected plan.
+    fn plans_of(selected: &mut SelectedPlans) -> impl Iterator<Item = &mut ScoredPlan> {
         let named = [
             selected.shortest.as_mut(),
             selected.longest.as_mut(),
             selected.calc_ready_shortest.as_mut(),
         ];
         let named = named.into_iter().flatten();
-        for plan in named.chain(&mut selected.random_samples) {
+        named.chain(&mut selected.random_samples)
+    }
+
+    /// A stored run holding what the database keeps of `fresh`: not the metrics of each plan's
+    /// courses, nor what the complexity of a plan is made of.
+    fn stored_copy(fresh: &DegreeAnalysis) -> StoredReport {
+        let mut selected = fresh.selected.clone();
+        for plan in plans_of(&mut selected) {
             plan.score.parts = None;
+            plan.course_metrics.clear();
         }
         StoredReport {
             program: fresh.program.clone(),
@@ -291,9 +311,13 @@ mod tests {
     fn a_stored_run_is_presented_as_the_fresh_run_it_came_from() {
         let csu = crate::mcp::tools::samples::yaml_for_key("csu").expect("csu sample");
         for (name, text) in [("sampled", csu), ("fully enumerated", TINY)] {
-            let fresh = analyze::build_artifacts(text, Some(CAP), None, None, None, None)
+            let mut fresh = analyze::build_artifacts(text, Some(CAP), None, None, None, None)
                 .expect("analyzes");
             let stored = StoredAnalysis::new(stored_copy(&fresh));
+
+            for plan in plans_of(&mut fresh.selected) {
+                plan.course_metrics.clear();
+            }
             let (f, s) = (AnalysisView::fresh(&fresh), stored.view());
 
             let inline = report::ReportOutput {
@@ -387,6 +411,24 @@ mod tests {
             assert_eq!(absent["success"], false, "{name}: {absent}");
             assert_eq!(absent["code"], "source_not_found", "{name}: {absent}");
         }
+    }
+
+    /// It drew every course with a complexity of 0.
+    #[test]
+    fn the_graph_of_a_stored_plan_does_not_state_what_is_not_stored() {
+        let fresh = analyze::build_artifacts(TINY, Some(CAP), None, None, None, None);
+        let fresh = fresh.expect("analyzes");
+        let stored = StoredAnalysis::new(stored_copy(&fresh));
+        let badges = |view: &AnalysisView<'_>| {
+            let shortest = plan_graph::PlanGraphOptions {
+                plan_category: Some("shortest"),
+                ..Default::default()
+            };
+            let page = plan_graph::present(view, &shortest).html.expect("a graph");
+            page.matches("class=\"complexity-badge").count()
+        };
+        assert_eq!(badges(&AnalysisView::fresh(&fresh)), 2);
+        assert_eq!(badges(&stored.view()), 0);
     }
 
     /// Completeness is judged on the plans the degree has, so a stored sample that dropped

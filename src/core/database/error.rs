@@ -17,6 +17,8 @@ pub enum DatabaseError {
     ConnectionError(String),
     /// Query execution failed
     QueryError(String),
+    /// The backend sent fewer rows than there are
+    Truncated(String),
     /// Failed to parse response data
     ParseError(String),
     /// Ingest operation failed
@@ -37,6 +39,7 @@ impl fmt::Display for DatabaseError {
             Self::NotAuthenticated(detail) => write!(f, "Not signed in ({detail})."),
             Self::ConnectionError(msg) => write!(f, "Database connection error: {msg}"),
             Self::QueryError(msg) => write!(f, "Database query error: {msg}"),
+            Self::Truncated(msg) => write!(f, "The answer was cut short: {msg}"),
             Self::ParseError(msg) => write!(f, "Data parse error: {msg}"),
             Self::IngestError(msg) => write!(f, "Data ingest error: {msg}"),
         }
@@ -52,7 +55,7 @@ impl DatabaseError {
     /// is talking about — with cloud and self-hosted both supported, that is the first
     /// question in any support exchange.
     ///
-    /// Shared by the CLI (`db status`) and the MCP server so the two cannot drift.
+    /// Shared by every command and the MCP server so that they cannot drift.
     #[must_use]
     pub fn next_steps(&self, endpoint: &str) -> Vec<String> {
         let backend = crate::core::config::endpoint_label(endpoint);
@@ -66,8 +69,8 @@ impl DatabaseError {
             ],
             Self::Disabled => vec![
                 "the database is disabled in configuration. Enable it:".to_string(),
-                "  set `enabled = true` under [database] in the configuration file"
-                    .to_string(),
+                "  nuanalytics config set database.enabled true".to_string(),
+                "A project-local nuanalytics.toml takes precedence over it.".to_string(),
             ],
             // The detail is not echoed: callers print the error itself before these
             // steps, so repeating it made one failure state the same path twice.
@@ -82,6 +85,10 @@ impl DatabaseError {
             ],
             Self::QueryError(_) => vec![format!(
                 "{backend} answered, but the request failed. The message above is the backend's own."
+            )],
+            Self::Truncated(_) => vec![format!(
+                "{backend} limits the rows of an answer (PGRST_DB_MAX_ROWS). Raise the limit above \
+                 that number and run the command again."
             )],
             // Not folded in with QueryError: a parse failure is *this client's* error, and
             // for a serialisation failure the backend was never contacted at all. Saying
@@ -105,6 +112,7 @@ impl DatabaseError {
             Self::NotAuthenticated(_) => "not_authenticated",
             Self::ConnectionError(_) => "unreachable",
             Self::QueryError(_) => "query_failed",
+            Self::Truncated(_) => "truncated",
             Self::ParseError(_) => "parse_failed",
             Self::IngestError(_) => "ingest_failed",
         }
@@ -112,12 +120,17 @@ impl DatabaseError {
 
     /// This error as a failure payload naming the operation that failed.
     ///
-    /// `{"error": "<op>: <error>", "kind": "<kind>"}`: the CLI prints `error`, and the MCP
-    /// envelope takes `kind` as the code, so a client can tell an unreachable backend from
-    /// a refused query without reading the text.
+    /// `{"error": "<op>: <error>", "kind": "<kind>", "next_steps": […]}`: the CLI prints it,
+    /// and the MCP envelope takes `kind` as the code, so a client can tell an unreachable
+    /// backend from a refused query without reading the text.
     #[must_use]
-    pub fn to_json(&self, op: &str) -> String {
-        serde_json::json!({ "error": format!("{op}: {self}"), "kind": self.kind() }).to_string()
+    pub fn to_json(&self, op: &str, endpoint: &str) -> String {
+        serde_json::json!({
+            "error": format!("{op}: {self}"),
+            "kind": self.kind(),
+            "next_steps": self.next_steps(endpoint),
+        })
+        .to_string()
     }
 }
 
@@ -225,6 +238,7 @@ mod tests {
             | DatabaseError::NotAuthenticated(_)
             | DatabaseError::ConnectionError(_)
             | DatabaseError::QueryError(_)
+            | DatabaseError::Truncated(_)
             | DatabaseError::ParseError(_)
             | DatabaseError::IngestError(_) => {}
         }
@@ -235,7 +249,7 @@ mod tests {
         // `next_steps` is the single source of remediation for both the CLI and the MCP
         // server, so every variant's wording is user-facing. Four were previously
         // asserted nowhere.
-        let cases: [(DatabaseError, &str, &str); 7] = [
+        let cases: [(DatabaseError, &str, &str); 8] = [
             (
                 DatabaseError::NotConfigured,
                 "not_configured",
@@ -244,7 +258,7 @@ mod tests {
             (
                 DatabaseError::Disabled,
                 "disabled",
-                "set `enabled = true` under [database]",
+                "config set database.enabled true",
             ),
             (
                 DatabaseError::NotAuthenticated("auth file missing".to_string()),
@@ -260,6 +274,11 @@ mod tests {
                 DatabaseError::QueryError("42501".to_string()),
                 "query_failed",
                 "answered, but the request failed",
+            ),
+            (
+                DatabaseError::Truncated("read 5 of 7".to_string()),
+                "truncated",
+                "PGRST_DB_MAX_ROWS",
             ),
             (
                 DatabaseError::ParseError("eof".to_string()),

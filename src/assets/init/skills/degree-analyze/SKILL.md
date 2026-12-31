@@ -33,6 +33,9 @@ allowed-tools: mcp__nuanalytics__analyze_degree mcp__nuanalytics__get_course_det
   prerequisite chain through it) plus its *blocking* (how many courses depend on it),
   summed over the plan. Each figure is a five-number summary across the plans
   enumerated.
+- **Every metric has a median and a mean.** Say which one you quote. In a run stored before 0.9
+  (`analyzer_version`), credits, chain length, and the delay, blocking and centrality of a single
+  course have the mean as `median`: call those a mean, and do not quote their `q1` and `q3`.
 - **`cv`**, the coefficient of variation, is the standard deviation over the mean: how much a
   student's choices change the figure. Unlike `std_dev` it compares between degrees. For
   complexity, near 0 means every path is about as hard, and higher that the choice of courses

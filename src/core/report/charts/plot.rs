@@ -55,10 +55,16 @@ pub fn amount(value: f64) -> String {
 /// A share of 1 as text: `36.7%`. One too small for that is said to be there.
 #[must_use]
 pub fn percent(share: f64) -> String {
-    if share > 0.0 && share < 0.0005 {
+    of_hundred(share * 100.0)
+}
+
+/// [`percent`] of a share that is given in percent.
+#[must_use]
+pub fn of_hundred(percent: f64) -> String {
+    if percent > 0.0 && percent < 0.05 {
         return "under 0.1%".to_string();
     }
-    format!("{:.1}%", share * 100.0)
+    format!("{percent:.1}%")
 }
 
 /// About how wide `text` is: a little more than a sans-serif font takes.

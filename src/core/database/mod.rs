@@ -27,10 +27,10 @@ pub mod cips;
 pub mod client;
 pub mod doctor;
 pub mod error;
-#[cfg(feature = "database")]
 pub mod filters;
 pub mod import;
 pub mod ipeds;
+pub mod management;
 pub mod models;
 pub mod prune;
 #[cfg(test)]
@@ -158,7 +158,7 @@ pub mod tables {
     /// IPEDS degree completions — every row of the `C_A` file: all CIP codes, both major
     /// numbers, ~313,000 rows per survey year. Not filtered.
     pub const COMPLETIONS: &str = "completions";
-    /// Stored degree program YAML definitions
+    /// Not used: stored programs are in [`PROGRAMS`]. Kept because the schema still makes it.
     pub const DEGREES: &str = "degrees";
     /// Pre-aggregated completion totals per institution/award-level/year (denomination cache)
     pub const INSTITUTION_COMPLETION_TOTALS: &str = "institution_completion_totals";
@@ -237,7 +237,4 @@ pub use auth::{
 pub use client::DbClient;
 pub use error::{BackendError, DatabaseError, DatabaseResult};
 pub use filters::QueryFilters;
-pub use models::{
-    CipCode, Completion, DemographicRepresentation, Institution, InstitutionCompletionTotal,
-    StoredDegree,
-};
+pub use models::{Completion, DemographicRepresentation, Institution, InstitutionCompletionTotal};

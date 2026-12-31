@@ -120,45 +120,41 @@ credits,course_count,is_calc_ready,critical_path,schedule";
 const COURSE_COLS: &str = "course_code,plan_count,complexity_mean,centrality_mean,delay_mean,\
 blocking_mean,chain_length_mean";
 
-/// The rows a run owns in one of its child tables, capped as the report reads them.
-struct Children {
-    table: &'static str,
-    cols: &'static str,
-    order_desc: &'static str,
-    max_rows: usize,
-}
-
-/// A run's selected plans.
-const PLANS: Children = Children {
-    table: tables::ANALYSIS_PLANS,
-    cols: PLAN_COLS,
-    order_desc: "plan_index",
-    max_rows: super::report_source::MAX_PLAN_ROWS,
-};
-
-/// A run's per-course metrics, most complex first.
-const COURSE_METRICS: Children = Children {
-    table: tables::ANALYSIS_COURSE_METRICS,
-    cols: COURSE_COLS,
-    order_desc: "complexity_mean",
-    max_rows: super::report_source::MAX_COURSE_ROWS,
-};
-
-/// Rows a run owns in `children.table`.
-async fn run_children(
+/// The plans that were selected in a run, as they were numbered when it was stored.
+///
+/// The one place they are read: without the order, "sample 2" of the report and of
+/// `render_plan_graph` could be another plan than the second one listed here.
+///
+/// # Errors
+/// When the backend fails.
+pub(super) async fn plans_of(
     client: &DbClient,
-    children: &Children,
     run_key: &str,
 ) -> Result<serde_json::Value, crate::core::database::DatabaseError> {
     let filters = QueryFilters::new()
         .eq("run_key", Some(run_key))
-        .order_desc(children.order_desc);
+        .order_asc("plan_index");
+    let limit = Some(super::report_source::MAX_PLAN_ROWS);
+    client
+        .select(tables::ANALYSIS_PLANS, PLAN_COLS, &filters, limit)
+        .await
+}
+
+/// A run's metrics of each course, the most complex first.
+async fn course_metrics_of(
+    client: &DbClient,
+    run_key: &str,
+) -> Result<serde_json::Value, crate::core::database::DatabaseError> {
+    let filters = QueryFilters::new()
+        .eq("run_key", Some(run_key))
+        .order_desc("complexity_mean");
+    let limit = Some(super::report_source::MAX_COURSE_ROWS);
     client
         .select(
-            children.table,
-            children.cols,
+            tables::ANALYSIS_COURSE_METRICS,
+            COURSE_COLS,
             &filters,
-            Some(children.max_rows),
+            limit,
         )
         .await
 }
@@ -173,31 +169,24 @@ async fn attach_children(
     req: &GetDegreeMetricsRequest,
 ) -> Result<(), String> {
     if req.include_plans.unwrap_or(false) {
-        let mut plans = run_children(client, &PLANS, &run.run_key)
-            .await
-            .map_err(|e| e.to_json(&format!("reading the plans of run {}", run.run_key)))?;
-        sort_by_key_field(&mut plans, "plan_index");
+        let plans = plans_of(client, &run.run_key).await.map_err(|e| {
+            e.to_json(
+                &format!("reading the plans of run {}", run.run_key),
+                client.endpoint(),
+            )
+        })?;
         run.plans = Some(plans);
     }
     if req.include_course_metrics.unwrap_or(false) {
-        let metrics = run_children(client, &COURSE_METRICS, &run.run_key)
-            .await
-            .map_err(|e| {
-                e.to_json(&format!(
-                    "reading the course metrics of run {}",
-                    run.run_key
-                ))
-            })?;
+        let metrics = course_metrics_of(client, &run.run_key).await.map_err(|e| {
+            e.to_json(
+                &format!("reading the course metrics of run {}", run.run_key),
+                client.endpoint(),
+            )
+        })?;
         run.course_metrics = Some(metrics);
     }
     Ok(())
-}
-
-/// Sort an array of JSON objects by an integer field, ascending.
-fn sort_by_key_field(rows: &mut serde_json::Value, field: &str) {
-    if let Some(rows) = rows.as_array_mut() {
-        rows.sort_by_key(|r| r.get(field).and_then(serde_json::Value::as_i64));
-    }
 }
 
 /// The newest run of each variant for `program_key`, in brief.
@@ -346,7 +335,12 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetDegreeMetricsRequest) 
         .await
     {
         Ok(v) => v,
-        Err(e) => return e.to_json(&format!("reading the analysis runs of {program_key}")),
+        Err(e) => {
+            return e.to_json(
+                &format!("reading the analysis runs of {program_key}"),
+                client.endpoint(),
+            )
+        }
     };
 
     let mut runs: Vec<RunRow> = parse_json_array(&value);
@@ -379,29 +373,6 @@ pub async fn execute_json(client: &Arc<DbClient>, req: GetDegreeMetricsRequest) 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_sort_by_key_field_orders_by_the_field_and_leaves_non_arrays_alone() {
-        let mut rows = serde_json::json!([
-            {"plan_index": 2}, {"plan_index": 0}, {"other": 1}, {"plan_index": 1}
-        ]);
-        sort_by_key_field(&mut rows, "plan_index");
-        let order: Vec<Option<i64>> = rows
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|r| r["plan_index"].as_i64())
-            .collect();
-        assert_eq!(
-            order,
-            [None, Some(0), Some(1), Some(2)],
-            "a missing field sorts first"
-        );
-
-        let mut object = serde_json::json!({"plan_index": 3});
-        sort_by_key_field(&mut object, "plan_index");
-        assert_eq!(object, serde_json::json!({"plan_index": 3}));
-    }
 
     /// A run from before the coefficient was written has it all the same.
     #[test]

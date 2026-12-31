@@ -8,21 +8,19 @@
 //! The main entry point is [`generate_report_file`], which orchestrates
 //! the full report generation pipeline from an input CSV file.
 
-use super::planner::{load_curriculum, Curriculum};
+use super::one_line;
+use super::planner::{load_curriculum, output_path_for, Curriculum};
 use crate::args::ReportFormatArg;
 use nu_analytics::core::{
     metrics, metrics_export,
-    models::{Degree, Plan, School, DAG},
+    models::{Plan, School, DAG},
     report::{
-        formats::ReportFormat, HtmlReporter, MarkdownReporter, PdfReporter, ReportContext,
-        ReportGenerator, SchedulerConfig, TermPlan, TermScheduler,
+        term_scheduler::DEFAULT_TERM_CREDITS, HtmlReporter, MarkdownReporter, PdfReporter,
+        ReportContext, ReportGenerator, SchedulerConfig, TermPlan, TermScheduler,
     },
 };
 use nu_analytics::info;
 use std::path::{Path, PathBuf};
-
-/// Default target credits per term
-const DEFAULT_TERM_CREDITS: f32 = 15.0;
 
 /// Prepared report data ready for rendering
 struct ReportData {
@@ -47,17 +45,15 @@ fn prepare_report_data(input_file: &Path, term_credits: Option<f32>) -> Result<R
     let degree = school.degrees.first();
 
     // Compute summary
-    let summary = metrics_export::CurriculumSummary::from_metrics(&plan, &school, &metrics)
+    let summary = metrics_export::CurriculumSummary::from_metrics(&plan, &metrics)
         .with_delay_path(&dag, &metrics);
 
     // Configure term scheduler
-    let is_quarter = degree.is_some_and(Degree::is_quarter_system);
     let credits = term_credits.unwrap_or(DEFAULT_TERM_CREDITS);
-    let scheduler_config = if is_quarter {
-        SchedulerConfig::quarter(credits)
-    } else {
-        SchedulerConfig::semester(credits)
-    };
+    let scheduler_config = degree.map_or_else(
+        || SchedulerConfig::semester(credits),
+        |degree| SchedulerConfig::of_degree(degree, credits),
+    );
 
     // Schedule courses into terms
     let scheduler = TermScheduler::new(&school, &dag, scheduler_config);
@@ -76,7 +72,7 @@ fn prepare_report_data(input_file: &Path, term_credits: Option<f32>) -> Result<R
 /// Write the report to a file in the specified format
 fn write_report(
     data: &ReportData,
-    format: ReportFormat,
+    format: ReportFormatArg,
     output_path: &Path,
     pdf_converter: Option<&str>,
 ) -> Result<(), String> {
@@ -92,19 +88,19 @@ fn write_report(
     );
 
     match format {
-        ReportFormat::Markdown => {
+        ReportFormatArg::Md => {
             let reporter = MarkdownReporter::new();
             reporter
                 .generate(&ctx, output_path)
                 .map_err(|e| format!("✗ Failed to generate Markdown report: {e}"))?;
         }
-        ReportFormat::Html => {
+        ReportFormatArg::Html => {
             let reporter = HtmlReporter::new();
             reporter
                 .generate(&ctx, output_path)
                 .map_err(|e| format!("✗ Failed to generate HTML report: {e}"))?;
         }
-        ReportFormat::Pdf => {
+        ReportFormatArg::Pdf => {
             let reporter = pdf_converter.map_or_else(PdfReporter::new, PdfReporter::with_converter);
             reporter
                 .generate(&ctx, output_path)
@@ -118,38 +114,24 @@ fn write_report(
 /// Print a summary of the report to stdout
 fn print_summary(data: &ReportData) {
     println!("\n=== Summary ===");
-    println!("Plan: {}", data.plan.name);
+    println!("Plan: {}", one_line(&data.plan.name));
     println!(
         "Institution: {}",
-        data.plan
-            .institution
-            .as_deref()
-            .unwrap_or(&data.school.name)
+        one_line(
+            data.plan
+                .institution
+                .as_deref()
+                .unwrap_or(&data.school.name)
+        )
     );
     println!("Total Courses: {}", data.plan.courses.len());
     println!("Total Complexity: {}", data.summary.total_complexity);
     println!(
         "Longest Delay: {} ({})",
-        data.summary.longest_delay, data.summary.longest_delay_course
+        data.summary.longest_delay,
+        one_line(&data.summary.longest_delay_course)
     );
     println!("Terms Used: {}", data.term_plan.terms_used());
-
-    if !data.term_plan.unscheduled.is_empty() {
-        println!(
-            "⚠️  {} courses couldn't be scheduled in {} terms",
-            data.term_plan.unscheduled.len(),
-            data.term_plan.terms.len()
-        );
-    }
-}
-
-/// Convert CLI format arg to internal `ReportFormat`
-const fn to_report_format(fmt: ReportFormatArg) -> ReportFormat {
-    match fmt {
-        ReportFormatArg::Html => ReportFormat::Html,
-        ReportFormatArg::Md => ReportFormat::Markdown,
-        ReportFormatArg::Pdf => ReportFormat::Pdf,
-    }
 }
 
 /// Generate a report file from an input curriculum CSV
@@ -172,45 +154,14 @@ pub fn generate_report_file(
     term_credits: Option<f32>,
     pdf_converter: Option<&str>,
 ) -> Result<PathBuf, String> {
-    // Convert to internal format type
-    let report_format = to_report_format(format);
-
     // Prepare report data
     let data = prepare_report_data(input_file, term_credits)?;
 
-    // Determine output path
-    let output_path: PathBuf = if let Some(explicit_path) = output_file {
-        // Ensure parent directory exists
-        if let Some(parent) = explicit_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| {
-                format!(
-                    "✗ Failed to create output directory {}: {e}",
-                    parent.display()
-                )
-            })?;
-        }
-        explicit_path.to_path_buf()
-    } else {
-        // Use reports_dir with generated filename
-        let reports_path = PathBuf::from(reports_dir);
-        std::fs::create_dir_all(&reports_path).map_err(|e| {
-            format!(
-                "✗ Failed to create reports directory {}: {e}",
-                reports_path.display()
-            )
-        })?;
-
-        let filename = input_file
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .unwrap_or("curriculum")
-            .to_string();
-        let output_filename = format!("{filename}_report.{}", format.extension());
-        reports_path.join(output_filename)
-    };
+    let ending = format!("_report.{}", format.extension());
+    let output_path = output_path_for(input_file, output_file, reports_dir, &ending)?;
 
     // Write the report
-    write_report(&data, report_format, &output_path, pdf_converter)?;
+    write_report(&data, format, &output_path, pdf_converter)?;
 
     info!("Report exported to: {}", output_path.display());
     print_summary(&data);

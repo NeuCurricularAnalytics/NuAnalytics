@@ -155,18 +155,18 @@ pub async fn execute_json(client: &Arc<DbClient>, req: ImportDegreeRequest) -> S
 
     match execute_import(client, &text, &opts).await {
         Ok(outcome) => outcome_to_json(&outcome).to_string(),
-        Err(e) => failure_json(e),
+        Err(e) => failure_json(e, client.endpoint()),
     }
 }
 
 /// An import that failed, under its own kind (`unreachable`, `parse_failed`, …).
-fn failure_json(error: DatabaseError) -> String {
+fn failure_json(error: DatabaseError, endpoint: &str) -> String {
     let error = match error {
         // The parser quotes the report it could not read.
         DatabaseError::ParseError(message) => DatabaseError::ParseError(shorten_quotes(&message)),
         other => other,
     };
-    error.to_json("importing the degree")
+    error.to_json("importing the degree", endpoint)
 }
 
 /// Resolve the report text from exactly one of `json_content` / `json_path`.
@@ -197,7 +197,7 @@ fn resolve_report_text(
 /// their extra payload (`reason` / `institution_candidates` / `errors`).
 fn outcome_to_json(outcome: &ImportOutcome) -> serde_json::Value {
     let mut value = serde_json::json!({
-        "result": result_tag(&outcome.result),
+        "result": outcome.result.tag(),
         "program_key": outcome.program_key,
         "resolved_unitid": outcome.resolved_unitid,
         "institution_ref": outcome.institution_ref,
@@ -238,18 +238,6 @@ fn outcome_to_json(outcome: &ImportOutcome) -> serde_json::Value {
     }
 
     value
-}
-
-/// Stable lowercase tag for an [`ImportResult`] variant.
-const fn result_tag(result: &ImportResult) -> &'static str {
-    match result {
-        ImportResult::Created => "created",
-        ImportResult::Updated => "updated",
-        ImportResult::Skipped => "skipped",
-        ImportResult::NeedsConfirmation(_) => "needs_confirmation",
-        ImportResult::InstitutionAmbiguous(_) => "institution_ambiguous",
-        ImportResult::Rejected(_) => "rejected",
-    }
 }
 
 #[cfg(test)]
@@ -461,15 +449,15 @@ mod tests {
     #[test]
     fn a_failed_import_keeps_its_kind_and_a_bad_source_its_code() {
         let json = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
-        let down = json(&failure_json(DatabaseError::ConnectionError(
-            "refused".into(),
-        )));
+        let failure = |error| json(&failure_json(error, "https://db.example.org"));
+        let down = failure(DatabaseError::ConnectionError("refused".into()));
         assert_eq!(down["kind"], "unreachable");
+        assert!(down["next_steps"].to_string().contains("db.example.org"));
         // The report's own text is not repeated whole.
         let long = "x".repeat(500);
-        let unparsed = json(&failure_json(DatabaseError::ParseError(format!(
+        let unparsed = failure(DatabaseError::ParseError(format!(
             "failed to parse degree: string \"{long}\", expected a map"
-        ))));
+        )));
         assert_eq!(unparsed["kind"], "parse_failed");
         let error = unparsed["error"].as_str().unwrap();
         assert!(

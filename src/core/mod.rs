@@ -23,7 +23,7 @@ pub use degree::{
 };
 
 // Re-export statistics types for convenience
-pub use statistics::{CalculationStrategy, DescriptiveStats, MeanStrategy, MedianStrategy};
+pub use statistics::DescriptiveStats;
 
 // Database integration (feature-gated)
 #[cfg(feature = "database")]
@@ -38,5 +38,3 @@ pub mod query;
 pub const fn get_version() -> &'static str {
     env!("CARGO_PKG_VERSION")
 }
-
-// The `logger` module moved to standalone crate; use `logger` directly.

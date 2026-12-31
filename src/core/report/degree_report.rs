@@ -7,19 +7,21 @@ use crate::core::degree::document_metrics::DocumentMetrics;
 use crate::core::degree::plan_selector::{PlanCategory, ScoredPlan, SelectedPlans};
 use crate::core::metrics::ComplexityParts;
 use crate::core::models::{Degree, DegreeProgram, School};
+use crate::core::report::box_plot::box_plot;
 use crate::core::report::charts;
 use crate::core::report::choice_section;
 use crate::core::report::graduates_section::{self, GraduatesAnswer};
-use crate::core::report::inputs::Equivalences;
 use crate::core::report::markup::{escape_html, fill_template};
 use crate::core::report::plan_charts::{self, RunOrigin};
-use crate::core::report::plan_export::sanitize_filename;
+use crate::core::report::plan_export::{sanitize_filename, PlanGraphSource};
 use crate::core::report::report_stats::ReportStats;
-use crate::core::statistics::aggregator::AggregatedDegreeStats;
-use crate::core::statistics::box_plot::{BoxPlotData, BoxPlotGenerator};
+use crate::core::report::term_scheduler::course_credits_with_fallback;
+use crate::core::statistics::aggregator::{
+    AggregatedCourseStats, AggregatedDegreeStats, MetricStats,
+};
+use crate::core::untrusted::write_result;
 use std::error::Error;
 use std::fmt::Write as FmtWrite;
-use std::fs;
 use std::path::Path;
 
 /// Degree report template embedded at compile time
@@ -41,8 +43,8 @@ pub struct DegreeReportContext<'a> {
     pub stats: &'a ReportStats,
     /// Selected special plans
     pub selected_plans: &'a SelectedPlans,
-    /// Map from course key to equivalent courses
-    pub equivalences: &'a Equivalences,
+    /// What says which prerequisites each plan's courses have in it.
+    pub graph: PlanGraphSource<'a>,
     /// Where the plans and the statistics come from.
     pub origin: RunOrigin<'a>,
     /// Who completes the program, for a report that was asked to say.
@@ -59,7 +61,7 @@ impl<'a> DegreeReportContext<'a> {
         document: &'a DocumentMetrics,
         stats: &'a ReportStats,
         selected_plans: &'a SelectedPlans,
-        equivalences: &'a Equivalences,
+        graph: PlanGraphSource<'a>,
     ) -> Self {
         Self {
             school,
@@ -68,7 +70,7 @@ impl<'a> DegreeReportContext<'a> {
             document,
             stats,
             selected_plans,
-            equivalences,
+            graph,
             origin: RunOrigin::Fresh,
             graduates: None,
         }
@@ -148,10 +150,7 @@ impl DegreeReportGenerator {
         ctx: &DegreeReportContext,
         output_path: &Path,
     ) -> Result<(), Box<dyn Error>> {
-        let html = self.render(ctx)?;
-        crate::core::untrusted::refuse_link(output_path)?;
-        fs::write(output_path, html)?;
-        Ok(())
+        Ok(write_result(output_path, self.render(ctx)?)?)
     }
 
     /// Render HTML report as a string
@@ -185,7 +184,7 @@ impl DegreeReportGenerator {
                 ),
                 (
                     "stats_section",
-                    Self::render_degree_stats(degree_stats) + &choice_section::cards(ctx.document),
+                    Self::render_degree_stats(ctx.stats) + &choice_section::cards(ctx.document),
                 ),
                 (
                     "choice_section",
@@ -213,62 +212,25 @@ impl DegreeReportGenerator {
     }
 
     /// Render degree-level statistics cards
-    fn render_degree_stats(stats: &AggregatedDegreeStats) -> String {
-        let mut html = String::new();
-
-        // Plan count
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Plans Analyzed</div>\n\
-    <div class=\"value\">{}</div>\n\
-</div>",
-            stats.plan_count
-        );
-
-        // Complexity stats
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Complexity (Median)</div>\n\
-    <div class=\"value\">{:.1}</div>\n\
-    <div class=\"detail\">Range: {:.1} - {:.1}</div>\n{}\
-</div>",
-            stats.total_complexity.median,
-            stats.total_complexity.min,
-            stats.total_complexity.max,
-            stats
-                .total_complexity
-                .cv(stats.plan_count)
-                .map_or_else(String::new, |cv| format!(
-                    "    <div class=\"detail\">Coefficient of variation: {}</div>\n",
-                    charts::percent(cv)
-                ))
-        );
-
-        // Delay stats
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Longest Delay (Median)</div>\n\
-    <div class=\"value\">{:.1}</div>\n\
-    <div class=\"detail\">Range: {:.1} - {:.1}</div>\n\
-</div>",
-            stats.longest_delay.median, stats.longest_delay.min, stats.longest_delay.max
-        );
-
-        // Credits stats
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Credits (Mean)</div>\n\
-    <div class=\"value\">{:.1}</div>\n\
-    <div class=\"detail\">Range: {:.1} - {:.1}</div>\n\
-</div>",
-            stats.total_credits.mean, stats.total_credits.min, stats.total_credits.max
-        );
-
-        html
+    fn render_degree_stats(stats: &ReportStats) -> String {
+        let card = |name: &str, metric: &MetricStats, more: Option<String>| {
+            let typical = stats.typical(metric);
+            let range = format!("Range: {:.1} - {:.1}", metric.min, metric.max);
+            let details: Vec<String> = std::iter::once(range).chain(more).collect();
+            let name = format!("{name} ({})", typical.heading());
+            charts::stat_card(&name, &format!("{:.1}", typical.of(metric)), &details)
+        };
+        let degree = stats.degree_stats();
+        let complexity = &degree.total_complexity;
+        let varies = complexity.cv(degree.plan_count);
+        let varies = varies.map(|cv| format!("Coefficient of variation: {}", charts::percent(cv)));
+        [
+            charts::stat_card("Plans Analyzed", &degree.plan_count.to_string(), &[]),
+            card("Complexity", complexity, varies),
+            card("Longest Delay", &degree.longest_delay, None),
+            card("Credits", &degree.total_credits, None),
+        ]
+        .concat()
     }
 
     /// The charts about the plans, below the box plots.
@@ -277,81 +239,79 @@ impl DegreeReportGenerator {
         let plans = plans.iter().map(|tab| (tab.tab_label.as_str(), tab.plan));
         let plans: Vec<_> = plans.collect();
         charts::group(&[
-            plan_charts::spread(stats),
+            plan_charts::spread(stats, ctx.origin),
             plan_charts::blocking(&plans, stats, ctx.origin),
         ])
     }
 
     /// Render SVG box plots for degree metrics
     fn render_box_plots(stats: &AggregatedDegreeStats) -> String {
-        let mut html = String::new();
-        let generator = BoxPlotGenerator::new();
-
-        // Complexity box plot
-        let complexity_data =
-            BoxPlotData::from_metric_stats("Degree Complexity", &stats.total_complexity);
-        let complexity_svg =
-            generator.generate_single("Degree Complexity Distribution", &complexity_data);
-        let _ = writeln!(
-            html,
-            "<div class=\"box-plot-container\">\n\
-    <h3>Degree Complexity</h3>\n\
-    {complexity_svg}\n\
+        let plot = |heading: &str, title: &str, label: &str, stats: &MetricStats| {
+            format!(
+                "<div class=\"box-plot-container\">\n\
+    <h3>{heading}</h3>\n\
+    {}\n\
     <div class=\"box-plot-legend\">\n\
         <span><span class=\"legend-box\"></span> Q1-Q3</span>\n\
         <span><span class=\"legend-median\"></span> Median</span>\n\
         <span><span class=\"legend-mean\"></span> Mean</span>\n\
     </div>\n\
-</div>"
-        );
-
-        // Delay box plot
-        let delay_data = BoxPlotData::from_metric_stats("Longest Delay", &stats.longest_delay);
-        let delay_svg = generator.generate_single("Longest Delay Factor Distribution", &delay_data);
-        let _ = writeln!(
-            html,
-            "<div class=\"box-plot-container\">\n\
-    <h3>Longest Delay Factor</h3>\n\
-    {delay_svg}\n\
-    <div class=\"box-plot-legend\">\n\
-        <span><span class=\"legend-box\"></span> Q1-Q3</span>\n\
-        <span><span class=\"legend-median\"></span> Median</span>\n\
-        <span><span class=\"legend-mean\"></span> Mean</span>\n\
-    </div>\n\
-</div>"
-        );
-
-        html
+</div>\n",
+                box_plot(title, label, stats)
+            )
+        };
+        plot(
+            "Degree Complexity",
+            "Degree Complexity Distribution",
+            "Degree Complexity",
+            &stats.total_complexity,
+        ) + &plot(
+            "Longest Delay Factor",
+            "Longest Delay Factor Distribution",
+            "Longest Delay",
+            &stats.longest_delay,
+        )
     }
 
     /// Render per-course statistics table with sortable headers
     fn render_course_stats_table(ctx: &DegreeReportContext) -> String {
-        let mut html = String::new();
-
-        // Table header with sortable columns
-        let _ = writeln!(
-            html,
+        type Column = (&'static str, fn(&AggregatedCourseStats) -> &MetricStats);
+        const COLUMNS: [Column; 4] = [
+            ("Complexity", |course| &course.complexity),
+            ("Centrality", |course| &course.centrality),
+            ("Delay", |course| &course.delay),
+            ("Blocking", |course| &course.blocking),
+        ];
+        let columns =
+            COLUMNS.map(|(name, metric)| (name, metric, ctx.stats.course_typical(metric)));
+        let names = columns.map(|(name, ..)| format!("<th class=\"sortable\">{name}</th>"));
+        let figures = columns.map(|(.., typical)| {
+            let heading = typical.heading();
+            format!("<th>{heading} / Min / Max</th>")
+        });
+        let mut html = format!(
             "<table class=\"metrics-table\" id=\"course-stats-table\">\n\
 <thead>\n\
     <tr>\n\
         <th class=\"sortable\">Course</th>\n\
         <th class=\"sortable\">Plans</th>\n\
-        <th class=\"sortable\">Complexity</th>\n\
-        <th class=\"sortable\">Centrality</th>\n\
-        <th class=\"sortable\">Delay</th>\n\
-        <th class=\"sortable\">Blocking</th>\n\
+        {}\n\
     </tr>\n\
     <tr class=\"sub-header\">\n\
         <th></th>\n\
         <th></th>\n\
-        <th>Med / Min / Max</th>\n\
-        <th>Med / Min / Max</th>\n\
-        <th>Med / Min / Max</th>\n\
-        <th>Med / Min / Max</th>\n\
+        {}\n\
     </tr>\n\
 </thead>\n\
-<tbody>"
+<tbody>\n",
+            names.join("\n        "),
+            figures.join("\n        "),
         );
+        let complexity_of = |id: &str| {
+            let (_, metric, typical) = columns[0];
+            let course = ctx.stats.course_stats(id);
+            course.map_or(0.0, |course| typical.of(metric(course)))
+        };
 
         // Get course IDs and sort: major courses first by complexity (descending)
         let mut course_ids = ctx.stats.course_ids();
@@ -369,14 +329,7 @@ impl DegreeReportGenerator {
             }
 
             // Within same category, sort by complexity (descending)
-            let a_complexity = ctx
-                .stats
-                .course_stats(a)
-                .map_or(0.0, |s| s.complexity.median);
-            let b_complexity = ctx
-                .stats
-                .course_stats(b)
-                .map_or(0.0, |s| s.complexity.median);
+            let (a_complexity, b_complexity) = (complexity_of(a), complexity_of(b));
 
             // Course id breaks the remaining ties. Without a total order the stable
             // sort falls back to input order, and two runs of the same binary on the
@@ -400,31 +353,22 @@ impl DegreeReportGenerator {
                     ""
                 };
 
+                let cells = columns.map(|(_, metric, typical)| {
+                    let metric = metric(stats);
+                    let (typical, min, max) = (typical.of(metric), metric.min, metric.max);
+                    format!("<td>{typical:.1} / {min:.1} / {max:.1}</td>")
+                });
                 let _ = writeln!(
                     html,
                     "<tr{row_class}>\n\
     <td><strong>{}</strong><br><small>{}</small></td>\n\
     <td>{}</td>\n\
-    <td>{:.1} / {:.1} / {:.1}</td>\n\
-    <td>{:.1} / {:.1} / {:.1}</td>\n\
-    <td>{:.1} / {:.1} / {:.1}</td>\n\
-    <td>{:.1} / {:.1} / {:.1}</td>\n\
+    {}\n\
 </tr>",
                     escape_html(&course_id),
                     escape_html(course_name),
                     stats.plan_count,
-                    stats.complexity.median,
-                    stats.complexity.min,
-                    stats.complexity.max,
-                    stats.centrality.median,
-                    stats.centrality.min,
-                    stats.centrality.max,
-                    stats.delay.median,
-                    stats.delay.min,
-                    stats.delay.max,
-                    stats.blocking.median,
-                    stats.blocking.min,
-                    stats.blocking.max,
+                    cells.join("\n    "),
                 );
             }
         }
@@ -501,48 +445,18 @@ impl DegreeReportGenerator {
 
         // Overview stats
         let _ = writeln!(html, "<div class=\"plan-overview\">");
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Terms</div>\n\
-    <div class=\"value\">{}</div>\n\
-</div>",
-            plan.score.terms_required
-        );
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Complexity</div>\n\
-    <div class=\"value\">{}</div>\n\
-</div>",
-            plan.score.total_complexity
-        );
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Longest Delay</div>\n\
-    <div class=\"value\">{}</div>\n\
-</div>",
-            plan.score.longest_delay
-        );
-
-        let total_credits: f32 = plan.schedule.terms.iter().map(|t| t.total_credits).sum();
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Total Credits</div>\n\
-    <div class=\"value\">{total_credits:.0}</div>\n\
-</div>"
-        );
-
-        let course_count: usize = plan.schedule.terms.iter().map(|t| t.courses.len()).sum();
-        let _ = writeln!(
-            html,
-            "<div class=\"stat-card\">\n\
-    <div class=\"label\">Courses</div>\n\
-    <div class=\"value\">{course_count}</div>\n\
-</div>"
-        );
+        let terms = &plan.schedule.terms;
+        let credits: f32 = terms.iter().map(|t| t.total_credits).sum();
+        let courses: usize = terms.iter().map(|t| t.courses.len()).sum();
+        for (name, value) in [
+            ("Terms", plan.score.terms_required.to_string()),
+            ("Complexity", plan.score.total_complexity.to_string()),
+            ("Longest Delay", plan.score.longest_delay.to_string()),
+            ("Total Credits", charts::amount(f64::from(credits))),
+            ("Courses", courses.to_string()),
+        ] {
+            html += &charts::stat_card(name, &value, &[]);
+        }
         let share = plan.score.parts.as_ref();
         if let Some(share) = share.and_then(ComplexityParts::blocking_share) {
             html += &charts::stat_card("Blocking Share", &charts::percent(share), &[]);
@@ -614,7 +528,7 @@ impl DegreeReportGenerator {
             let _ = writeln!(html, "<ul class=\"term-courses\">");
             for key in &term.courses {
                 let name = ctx.school.get_course(key).map_or(key.as_str(), |c| &c.name);
-                let credits = ctx.school.get_course(key).map_or(0.0, |c| c.credit_hours);
+                let credits = course_credits_with_fallback(ctx.school, key);
                 let extra_class = if has_major_subjects && ctx.is_major_course(key) {
                     " term-course--major"
                 } else {
@@ -658,11 +572,8 @@ impl DegreeReportGenerator {
         plan_id: &str,
         include_library: bool,
     ) -> String {
-        use crate::core::report::visualization::{
-            spec_from_scored_plan, CurriculumGraphRenderer, VanillaJsRenderer,
-        };
-        let spec =
-            spec_from_scored_plan(ctx.school, ctx.equivalences, plan, Some(ctx.stats), plan_id);
+        use crate::core::report::visualization::{spec_from_scored_plan, VanillaJsRenderer};
+        let spec = spec_from_scored_plan(ctx.school, ctx.graph, plan, Some(ctx.stats), plan_id);
         if include_library {
             VanillaJsRenderer.render(&spec)
         } else {
@@ -732,8 +643,8 @@ mod tests {
     use super::*;
     use crate::core::degree::plan_selector::{PlanScore, ScoredPlan};
     use crate::core::degree::plan_variant::PlanVariant;
+    use crate::core::models::CourseGraph;
     use crate::core::report::term_scheduler::TermPlan;
-    use crate::core::statistics::aggregator::AggregatorConfig;
     use std::collections::HashMap;
 
     /// The context of a report on `degree`, in a document with nothing else.
@@ -742,7 +653,6 @@ mod tests {
         degree: &Degree,
         stats: &'a ReportStats,
         selected: &'a SelectedPlans,
-        equivalences: &'a Equivalences,
     ) -> DegreeReportContext<'a> {
         let program = DegreeProgram {
             degree: degree.clone(),
@@ -754,7 +664,12 @@ mod tests {
         // Each lives as long as the test.
         let document = Box::leak(Box::new(DocumentMetrics::of(&program, 5)));
         let program = Box::leak(Box::new(program));
-        DegreeReportContext::new(school, program, document, stats, selected, equivalences)
+        let graph = PlanGraphSource {
+            graph: Box::leak(Box::new(CourseGraph::from_nodes(Vec::new()))),
+            equivalences: Box::leak(Box::default()),
+            include_courses: &[],
+        };
+        DegreeReportContext::new(school, program, document, stats, selected, graph)
     }
 
     fn create_test_school() -> School {
@@ -771,9 +686,7 @@ mod tests {
     }
 
     fn create_test_aggregator() -> ReportStats {
-        let mut agg = crate::core::statistics::aggregator::MetricsAggregator::new(
-            AggregatorConfig::default(),
-        );
+        let mut agg = crate::core::statistics::aggregator::MetricsAggregator::default();
         let mut metrics = HashMap::new();
         metrics.insert(
             "CS1000".to_string(),
@@ -802,7 +715,7 @@ mod tests {
                     avg_chain_length: 0.0,
                     parts: None,
                 },
-                schedule: TermPlan::new(8, false, 15.0),
+                schedule: TermPlan::new(8, false),
                 course_metrics: HashMap::new(),
             }),
             longest: None,
@@ -814,27 +727,13 @@ mod tests {
     }
 
     #[test]
-    fn test_generator_new() {
-        let gen = DegreeReportGenerator::new();
-        // Just verify construction
-        let _ = gen;
-    }
-
-    #[test]
-    fn test_generator_default() {
-        let gen = DegreeReportGenerator;
-        let _ = gen;
-    }
-
-    #[test]
     fn test_render_produces_html() {
         let school = create_test_school();
         let degree = create_test_degree();
         let aggregator = create_test_aggregator();
         let selected = create_test_selected_plans();
-        let equivalences = Equivalences::default();
 
-        let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
+        let ctx = context(&school, &degree, &aggregator, &selected);
         let gen = DegreeReportGenerator::new();
 
         let result = gen.render(&ctx);
@@ -860,7 +759,7 @@ mod tests {
                 avg_chain_length: 0.0,
                 parts: None,
             },
-            schedule: TermPlan::new(terms, false, 15.0),
+            schedule: TermPlan::new(terms, false),
             course_metrics: HashMap::new(),
         }
     }
@@ -911,7 +810,6 @@ mod tests {
         let school = create_test_school();
         let degree = create_test_degree();
         let aggregator = create_test_aggregator();
-        let equivalences = Equivalences::default();
         let selected = SelectedPlans {
             shortest: Some(make_test_scored_plan("CS1000", 8, 50)),
             longest: Some(make_test_scored_plan("CS1000", 12, 80)),
@@ -924,7 +822,7 @@ mod tests {
             total_plans_seen: 200,
             calc_ready_suppressed: false,
         };
-        let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
+        let ctx = context(&school, &degree, &aggregator, &selected);
         let html = DegreeReportGenerator::new().render(&ctx).unwrap();
 
         assert_eq!(
@@ -958,6 +856,28 @@ mod tests {
         );
     }
 
+    /// The credits of a placeholder are in its name. Without them the courses of a term did not
+    /// come to the credits above them.
+    #[test]
+    fn a_term_shows_the_credits_of_its_placeholders() {
+        let mut plan = make_test_scored_plan("FE01", 1, 5);
+        plan.schedule.terms[0].add_course("FE01".to_string(), 3.0);
+        plan.schedule.terms[0].add_course("FE02S".to_string(), 2.5);
+        let mut selected = create_test_selected_plans();
+        selected.shortest = Some(plan);
+        let (school, degree) = (create_test_school(), create_test_degree());
+        let stats = create_test_aggregator();
+        let ctx = context(&school, &degree, &stats, &selected);
+        let html = DegreeReportGenerator::new().render(&ctx).unwrap();
+        for credits in ["3.0", "2.0"] {
+            let cell = format!("<span class=\"course-credits\">{credits}</span>");
+            assert!(html.contains(&cell), "{credits}");
+        }
+        // Half a credit is not rounded away.
+        let card = charts::stat_card("Total Credits", "5.5", &[]);
+        assert!(html.contains(&card));
+    }
+
     /// Every value here can come from a degree another member stored.
     #[test]
     fn test_no_value_of_a_degree_is_read_as_markup() {
@@ -980,9 +900,7 @@ mod tests {
         degree.system_type = HOSTILE.to_string();
         degree.major_subjects = Some(vec![HOSTILE.to_string()]);
 
-        let mut aggregator = crate::core::statistics::aggregator::MetricsAggregator::new(
-            AggregatorConfig::default(),
-        );
+        let mut aggregator = crate::core::statistics::aggregator::MetricsAggregator::default();
         let metrics = crate::core::metrics::CourseMetrics {
             complexity: 10,
             centrality: 5,
@@ -999,8 +917,7 @@ mod tests {
         selected.shortest = Some(plan);
 
         let stats = ReportStats::from_aggregator(&aggregator);
-        let equivalences = Equivalences::default();
-        let ctx = context(&school, &degree, &stats, &selected, &equivalences);
+        let ctx = context(&school, &degree, &stats, &selected);
         let html = DegreeReportGenerator::new().render(&ctx).unwrap();
         assert_hostile_is_escaped(&html);
     }
@@ -1022,8 +939,7 @@ mod tests {
         degree.major_subjects = Some(["CS", "MATH-UA", "CSCI"].map(str::to_string).to_vec());
         let stats = create_test_aggregator();
         let selected = create_test_selected_plans();
-        let equivalences = Equivalences::default();
-        let ctx = context(&school, &degree, &stats, &selected, &equivalences);
+        let ctx = context(&school, &degree, &stats, &selected);
         for (course, major) in [
             ("CS1000", true),
             ("CS_HONORS", true),
@@ -1049,7 +965,6 @@ mod tests {
         let school = create_test_school();
         let degree = create_test_degree();
         let aggregator = create_test_aggregator();
-        let equivalences = Equivalences::default();
         let selected = SelectedPlans {
             shortest: None,
             longest: None,
@@ -1058,7 +973,7 @@ mod tests {
             total_plans_seen: 0,
             calc_ready_suppressed: false,
         };
-        let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
+        let ctx = context(&school, &degree, &aggregator, &selected);
         let html = DegreeReportGenerator::new().render(&ctx).unwrap();
         assert!(html.contains("plan-tabs-empty"));
         assert!(!html.contains("class=\"tab-btn"));
@@ -1070,9 +985,8 @@ mod tests {
         let degree = create_test_degree();
         let aggregator = create_test_aggregator();
         let selected = create_test_selected_plans();
-        let equivalences = Equivalences::default();
 
-        let ctx = context(&school, &degree, &aggregator, &selected, &equivalences);
+        let ctx = context(&school, &degree, &aggregator, &selected);
         assert_eq!(ctx.degree.name, "Computer Science");
         assert_eq!(ctx.school.name, "Test University");
     }

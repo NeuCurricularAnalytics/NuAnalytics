@@ -10,7 +10,7 @@ mod uptake;
 mod women;
 
 use crate::core::models::degree::is_certificate_level;
-use crate::core::report::charts::{self, Chart};
+use crate::core::report::charts::{self, of_hundred as percent, Chart};
 pub use numbers::{
     CipChange, GraduateGroup, GraduateYear, Graduates, GraduatesAnswer, SchoolFound,
 };
@@ -40,11 +40,6 @@ fn charts_of(graduates: &Graduates) -> Vec<Chart> {
 /// The names of the two groups that every graduate is in one of.
 const WOMEN: &str = "Women";
 const MEN: &str = "Men";
-
-/// A percentage, as text.
-fn percent(share: f64) -> String {
-    format!("{share:.1}%")
-}
 
 /// A number of people.
 #[allow(clippy::cast_precision_loss)] // No school has so many graduates.

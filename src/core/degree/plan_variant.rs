@@ -97,12 +97,6 @@ impl PlanVariant {
         self.fingerprint
     }
 
-    /// Check if this plan has the same courses as another (for deduplication)
-    #[must_use]
-    pub fn is_equivalent_to(&self, other: &Self) -> bool {
-        self.fingerprint == other.fingerprint && self.courses == other.courses
-    }
-
     /// Get the number of courses in this plan
     #[must_use]
     #[allow(clippy::missing_const_for_fn)] // Vec::len() is not const
@@ -170,39 +164,16 @@ mod tests {
     }
 
     #[test]
-    fn test_plan_variant_deduplication() {
-        let credits = sample_credits();
-
-        // Same courses, different order in choices
-        let mut choices1 = HashMap::new();
-        choices1.insert("req1".to_string(), vec!["CS1000".to_string()]);
-        choices1.insert("req2".to_string(), vec!["CS2000".to_string()]);
-
-        let mut choices2 = HashMap::new();
-        choices2.insert("req2".to_string(), vec!["CS2000".to_string()]);
-        choices2.insert("req1".to_string(), vec!["CS1000".to_string()]);
-
-        let plan1 = PlanVariant::new(choices1, &credits);
-        let plan2 = PlanVariant::new(choices2, &credits);
-
-        assert!(plan1.is_equivalent_to(&plan2));
-        assert_eq!(plan1.fingerprint(), plan2.fingerprint());
-    }
-
-    #[test]
-    fn test_plan_variant_different_courses() {
-        let credits = sample_credits();
-
-        let mut choices1 = HashMap::new();
-        choices1.insert("req".to_string(), vec!["CS1000".to_string()]);
-
-        let mut choices2 = HashMap::new();
-        choices2.insert("req".to_string(), vec!["CS2000".to_string()]);
-
-        let plan1 = PlanVariant::new(choices1, &credits);
-        let plan2 = PlanVariant::new(choices2, &credits);
-
-        assert!(!plan1.is_equivalent_to(&plan2));
+    fn test_a_fingerprint_is_of_the_courses_and_not_of_the_choices() {
+        let plan = |choices: &[(&str, &str)]| {
+            let choices = choices
+                .iter()
+                .map(|(id, c)| ((*id).to_string(), vec![(*c).to_string()]));
+            PlanVariant::new(choices.collect(), &sample_credits()).fingerprint()
+        };
+        let one = plan(&[("req1", "CS1000"), ("req2", "CS2000")]);
+        assert_eq!(one, plan(&[("req2", "CS1000"), ("req1", "CS2000")]));
+        assert_ne!(one, plan(&[("req1", "CS1000")]));
     }
 
     #[test]

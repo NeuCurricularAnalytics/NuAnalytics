@@ -5,11 +5,12 @@
 //!
 //! This approach provides:
 //! - High-quality PDFs with proper graph rendering
-//! - Same visualization as HTML reports (Mermaid diagrams)
+//! - Same visualization as HTML reports
 //! - No dependency on complex PDF generation libraries
 
 use super::html::HtmlReporter;
 use crate::core::report::{ReportContext, ReportGenerator};
+use crate::core::untrusted::refuse_link;
 use std::error::Error;
 use std::path::Path;
 use std::process::Command;
@@ -34,6 +35,26 @@ impl PdfReporter {
         Self {
             converter: Some(converter.to_owned()),
         }
+    }
+
+    /// Write the report as a PDF: as an HTML page first, which a headless Chrome or Chromium, or
+    /// the converter that was given, then prints.
+    ///
+    /// # Errors
+    /// Returns an error if the page cannot be written or printed
+    pub fn generate(&self, ctx: &ReportContext, output_path: &Path) -> Result<(), Box<dyn Error>> {
+        // The browser would write through a link.
+        refuse_link(output_path)?;
+        // A new file only this account can read, under a random name. In a shared temporary
+        // directory a name that can be guessed can be put there first, as a link to a file
+        // of ours or with another page in it. Dropping it deletes it, on failure too.
+        let html = tempfile::Builder::new()
+            .prefix("nuanalytics-report-")
+            .suffix(".html")
+            .tempfile()?;
+
+        HtmlReporter::new().generate(ctx, html.path())?;
+        self.convert_html_to_pdf(html.path(), output_path)
     }
 
     /// Detect available Chrome/Chromium browser
@@ -134,32 +155,6 @@ impl Default for PdfReporter {
     }
 }
 
-impl ReportGenerator for PdfReporter {
-    /// Generate PDF report via HTML-to-PDF conversion
-    ///
-    /// First generates an HTML report, then converts it to PDF using
-    /// headless Chrome/Chromium or a specified converter.
-    fn generate(&self, ctx: &ReportContext, output_path: &Path) -> Result<(), Box<dyn Error>> {
-        // A new file only this account can read, under a random name. In a shared temporary
-        // directory a name that can be guessed can be put there first, as a link to a file
-        // of ours or with another page in it. Dropping it deletes it, on failure too.
-        let html = tempfile::Builder::new()
-            .prefix("nuanalytics-report-")
-            .suffix(".html")
-            .tempfile()?;
-
-        HtmlReporter::new().generate(ctx, html.path())?;
-        self.convert_html_to_pdf(html.path(), output_path)
-    }
-
-    /// Render method for consistency with other reporters
-    fn render(&self, _ctx: &ReportContext) -> Result<String, Box<dyn Error>> {
-        Ok(String::from(
-            "PDF reports are generated via HTML-to-PDF conversion.",
-        ))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,9 +191,9 @@ mod tests {
         let school = School::new("Test University".to_string());
         let plan = Plan::new("CS Plan".to_string(), "BS".to_string());
         let metrics = HashMap::new();
-        let summary = CurriculumSummary::from_metrics(&plan, &school, &metrics);
+        let summary = CurriculumSummary::from_metrics(&plan, &metrics);
         let dag = DAG::new();
-        let term_plan = TermPlan::new(8, false, 15.0);
+        let term_plan = TermPlan::new(8, false);
         let ctx = ReportContext::new(&school, &plan, None, &metrics, &summary, &dag, &term_plan);
 
         let converter = recording_converter(dir.path());

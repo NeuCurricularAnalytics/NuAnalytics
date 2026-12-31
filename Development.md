@@ -40,7 +40,7 @@ check.
 
 ### Features
 
-The default features are `log-info`, `log-debug`, `verbose`, `file-logging`, `database`
+The default features are `log-info`, `log-debug`, `file-logging`, `database`
 and `mcp`. `database` adds the Supabase client and the `db` commands; `mcp` adds the
 server. **CI tests three feature sets, and the middle one matters most:**
 

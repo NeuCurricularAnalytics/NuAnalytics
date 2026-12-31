@@ -1,10 +1,11 @@
 # Claude Project Reference
 
 Reference files for a Claude project (claude.ai) that authors degree files: project
-instructions, a generation guide, a quick reference, an example degree and a copy of the
-degree schema.
+instructions, a generation guide, a quick reference and an example degree.
 
-`schema-v5.2.yaml` is a snapshot and has drifted from the authoritative schema,
-`src/assets/Degree-schema.yaml`. Refresh it from there before uploading it to a project.
+Upload these, and the degree format itself,
+[`src/assets/Degree-schema.yaml`](../../src/assets/Degree-schema.yaml). It is not copied here, so
+that it cannot go out of date.
+
 For Claude Code, `nuanalytics init` sets up skills and the MCP server instead, and the
-server serves the current schema.
+server serves the current format.

@@ -203,8 +203,6 @@ mod tests {
             schedule: TermPlan {
                 terms: Vec::new(),
                 is_quarter_system: false,
-                target_credits: 0.0,
-                unscheduled: Vec::new(),
             },
             course_metrics: HashMap::new(),
         }

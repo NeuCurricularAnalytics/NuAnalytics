@@ -13,6 +13,8 @@ degree:
   id: csu-cs-bscs-general
   institution: Colorado State University
   program: Bachelor of Science in Computer Science - Computer Science Concentration
+  cip_code: "11.0101"
+  unitid: 126818
   catalog_year: "2025-2026"
   source_url: https://catalog.colostate.edu/general-catalog/colleges/natural-sciences/computer-science/computer-science-major/computer-science-concentration/
   total_credits: 120

@@ -116,6 +116,7 @@ nuanalytics config set database.endpoint https://abcdefgh.supabase.co
 nuanalytics config set database.anon_key eyJhbGc...
 ```
 
+[config.md](../config.md) says where the settings file is and what else goes in it.
 `nuanalytics db status` shows the endpoint in use and the file it came from. Its `ping` line
 fails until you sign in, in Step 8.
 
@@ -217,7 +218,7 @@ docker exec supabase-db psql -U postgres -d postgres -c "NOTIFY pgrst, 'reload s
 
 > **Do not change these functions to `VOLATILE`.** They are declared `STABLE`, which makes
 > the API run them in a read-only transaction. That is what stops `db query --sql` from
-> writing. [CLI.md](../design/CLI.md#db-query---sql--the-read-only-sql-path) has the details.
+> writing. [The design notes](../design/CLI.md#db-query---sql) have the details.
 
 ---
 
@@ -512,10 +513,11 @@ nuanalytics db import report.json --unitid 167358 --replace
 blocked are listed in `import_failures.log`, in the current directory, with the reason. The
 command then exits 1.
 
-`--dry-run` reports the row counts without writing:
+`--dry-run` reports what would be written, without writing it. A program that is stored already and
+unchanged shows 0 courses and requirements, and a new one all of its own:
 
 ```
-ℹ <report>.json: skipped (dry-run)
+✓ <report>.json: created (dry-run)
   institution:    Colorado State University (unitid 126818)
   program_key:    prog:126818|2025-2026|BS|colorado-state-university-bs-computer-science
   variant:        full
@@ -565,7 +567,7 @@ school to `institutions_intl` so queries can name it; the import does not requir
 [MCP `import_degree` tool](../mcp.md#tools-that-write) takes the same ones. To analyze a
 stored program again, use
 [`degree analyze --from-db`](../degree.md#analyze-a-stored-program---from-db). To read stored
-programs and their reports, see [`db query` and `db report`](../design/CLI.md#db-query).
+programs and their reports, see [Reading the database](reading.md).
 
 ### Confirmed CIP codes
 
@@ -601,20 +603,8 @@ It is matched when a degree with the same `degree_id` is imported (`db import --
 If the degree arrives under another id, `db cip relink` moves the record.
 `db cip list --unbuilt` shows the ones still waiting.
 
-**Demographics for one program.** `db query demographics --school <UNITID> --degree
-<DEGREE_ID>` (over MCP, `degree_id` on `get_completion_demographics`) shows who graduated from
-a program, for each IPEDS year. It looks up the CIP the program had that year, so it takes no
-CIP filter, and no school filter but `--school`. Add `--major-num 1` to count each graduate
-once and compare first majors with first majors. [The fields are explained
-here](../design/CLI.md#db-query-demographics--who-earns-the-degrees). The answer says:
-
-- whether each year's CIP was confirmed or guessed, and where it changed;
-- which of the school's other programs are in the same numbers. IPEDS counts by CIP and award
-  level, so it cannot tell a BS from a BA with the same CIP;
-- that a minor is not counted by IPEDS, and that a concentration is counted with its major.
-
-The award level comes from `--award-level`, or from `db cip set`, or from the degree type (BS
-and BA are 5, MS is 7). For a certificate, give it yourself.
+**Who graduated from the program**, year by year under the CIP it had then:
+[demographics for one stored program](reading.md#one-stored-program).
 
 **Many at once.** `db cip import <file.csv>` reads the columns
 `school,degree_id,cip_code,from,source,name,degree_type,award_level,note`. It only checks the
@@ -623,19 +613,6 @@ file unless you pass `--apply`.
 A program that was imported with no `unitid` and no non-US reference cannot be named by
 `db cip set`. Import it again with `--unitid` first. The `program_cips` table needs Postgres
 15 or later, which Supabase provides.
-
----
-
-## Configuration reference
-
-| Config key | Description | Example |
-|-----------|-------------|---------|
-| `database.endpoint` | Supabase project URL | `https://abcdefgh.supabase.co` |
-| `database.anon_key` | Anon (public) API key | `eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...` |
-| `database.enabled` | Turn every database feature off (`false`); set in the file, not with `config set` | `true` |
-
-[config.md](../config.md) has the rest, and says where the configuration file is on each
-system. The session is saved beside it, as `auth.json`; do not edit it.
 
 ---
 

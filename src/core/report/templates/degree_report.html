@@ -790,10 +790,10 @@
             return row.classList.contains('major-course');
         }
 
-        // Parse the metric value from "Med / Min / Max" format
+        // The first of the three numbers of a cell, its median or mean
         function parseMetricValue(text) {
             const parts = text.split('/').map(s => parseFloat(s.trim()));
-            return parts[0] || 0; // Return median (first value)
+            return parts[0] || 0;
         }
 
         // Sort table functionality
@@ -842,7 +842,7 @@
                             aVal = parseInt(aCell.textContent) || 0;
                             bVal = parseInt(bCell.textContent) || 0;
                         } else {
-                            // Columns 2-5 are "Med / Min / Max" format, sort by median
+                            // Columns 2-5 are "Median / Min / Max" or "Mean / Min / Max"
                             aVal = parseMetricValue(aCell.textContent);
                             bVal = parseMetricValue(bCell.textContent);
                         }

@@ -4,6 +4,7 @@
 //! (Markdown, HTML, PDF) with visualizations of the curriculum graph and term scheduling.
 //! Also includes degree analysis reports with aggregated statistics.
 
+mod box_plot;
 pub mod charts;
 pub mod choice_section;
 pub mod degree_report;
@@ -18,23 +19,24 @@ pub mod term_scheduler;
 pub mod unified_report;
 pub mod visualization;
 
-use crate::core::metrics::CurriculumMetrics;
+use crate::core::metrics::{CourseMetrics, CurriculumMetrics};
 use crate::core::metrics_export::CurriculumSummary;
 use crate::core::models::{Degree, Plan, School, DAG};
+use crate::core::untrusted::write_result;
 use std::error::Error;
 use std::path::Path;
 
 pub use degree_report::{report_file_name, DegreeReportContext, DegreeReportGenerator};
-pub use formats::{HtmlReporter, MarkdownReporter, PdfReporter, ReportFormat};
+pub use formats::{HtmlReporter, MarkdownReporter, PdfReporter};
 pub use plan_export::{
-    append_degree_summary_jsonl, export_degree_summary_jsonl, export_index_csv, export_plan_csv,
-    export_selected_plans, export_summary_csv, DegreeSummary, PlanExportConfig, PlanSummary,
+    export_degree_summary_jsonl, export_index_csv, export_plan_csv, export_selected_plans,
+    DegreeSummary, PlanSummary,
 };
 pub use report_stats::ReportStats;
 pub use term_scheduler::{SchedulerConfig, TermPlan, TermScheduler};
 pub use visualization::{
-    spec_from_components, spec_from_report_context, spec_from_scored_plan, CurriculumGraphRenderer,
-    CurriculumGraphSpec, MermaidGenerator, VanillaJsRenderer,
+    spec_from_report_context, spec_from_scored_plan, CurriculumGraphSpec, MermaidGenerator,
+    VanillaJsRenderer,
 };
 
 /// Data context for report generation
@@ -113,6 +115,16 @@ impl<'a> ReportContext<'a> {
             .unwrap_or("")
     }
 
+    /// The courses of the longest delay, as text
+    #[must_use]
+    pub fn delay_path(&self) -> String {
+        if self.summary.longest_delay_path.is_empty() {
+            "N/A".to_string()
+        } else {
+            self.summary.longest_delay_path.join(" → ")
+        }
+    }
+
     /// Calculate total credit hours
     #[must_use]
     pub fn total_credits(&self) -> f32 {
@@ -122,6 +134,34 @@ impl<'a> ReportContext<'a> {
             .filter_map(|key| self.school.get_course(key))
             .map(|c| c.credit_hours)
             .sum()
+    }
+
+    /// The plan's courses with their metrics, the most complex first. A course without metrics
+    /// has zeros, and one the school does not have has no name.
+    pub(crate) fn course_rows(&self) -> Vec<CourseRow<'a>> {
+        let mut rows: Vec<CourseRow<'a>> = self
+            .plan
+            .courses
+            .iter()
+            .map(|key| {
+                let course = self.school.get_course(key);
+                let (complexity, blocking, delay, centrality) = self
+                    .metrics
+                    .get(key)
+                    .map_or((0, 0, 0, 0), CourseMetrics::as_export_tuple);
+                CourseRow {
+                    key,
+                    name: course.map_or("-", |c| &c.name),
+                    credits: course.map_or(0.0, |c| c.credit_hours),
+                    complexity,
+                    blocking,
+                    delay,
+                    centrality,
+                }
+            })
+            .collect();
+        rows.sort_by_key(|row| std::cmp::Reverse(row.complexity));
+        rows
     }
 
     /// Get course count
@@ -144,17 +184,30 @@ impl<'a> ReportContext<'a> {
     }
 }
 
-/// Trait for report generators
-pub trait ReportGenerator {
-    /// Generate a report to a file
-    ///
-    /// # Errors
-    /// Returns an error if report generation or file writing fails
-    fn generate(&self, ctx: &ReportContext, output_path: &Path) -> Result<(), Box<dyn Error>>;
+/// One line of a report's table of course metrics.
+pub(crate) struct CourseRow<'a> {
+    pub key: &'a str,
+    pub name: &'a str,
+    pub credits: f32,
+    pub complexity: usize,
+    pub blocking: usize,
+    pub delay: usize,
+    pub centrality: usize,
+}
 
+/// A report that is text. A PDF is not: see [`PdfReporter::generate`].
+pub trait ReportGenerator {
     /// Generate report content as a string
     ///
     /// # Errors
     /// Returns an error if report generation fails
     fn render(&self, ctx: &ReportContext) -> Result<String, Box<dyn Error>>;
+
+    /// Generate a report to a file, never through a link
+    ///
+    /// # Errors
+    /// Returns an error if report generation or file writing fails
+    fn generate(&self, ctx: &ReportContext, output_path: &Path) -> Result<(), Box<dyn Error>> {
+        Ok(write_result(output_path, self.render(ctx)?)?)
+    }
 }

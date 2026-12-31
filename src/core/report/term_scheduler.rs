@@ -8,7 +8,7 @@
 //! 5. Fills in low-complexity courses to balance underloaded terms
 
 use crate::core::metrics::compute_delay;
-use crate::core::models::{School, DAG};
+use crate::core::models::{Degree, School, DAG};
 use std::collections::{BinaryHeap, HashMap, HashSet};
 
 /// Priority queue item for topological group ordering
@@ -41,11 +41,8 @@ impl PartialOrd for GroupPQItem {
     }
 }
 
-/// Default target credits per semester
-pub const DEFAULT_SEMESTER_CREDITS: f32 = 15.0;
-
-/// Default target credits per quarter
-pub const DEFAULT_QUARTER_CREDITS: f32 = 15.0;
+/// Default target credits per term, semester or quarter
+pub const DEFAULT_TERM_CREDITS: f32 = 15.0;
 
 /// Number of terms in a standard 4-year semester plan
 pub const SEMESTER_TERMS: usize = 8;
@@ -89,22 +86,16 @@ pub struct TermPlan {
     pub terms: Vec<Term>,
     /// Whether this uses quarter system
     pub is_quarter_system: bool,
-    /// Target credits per term
-    pub target_credits: f32,
-    /// Courses that couldn't be scheduled (if any)
-    pub unscheduled: Vec<String>,
 }
 
 impl TermPlan {
     /// Create a new empty term plan
     #[must_use]
-    pub fn new(num_terms: usize, is_quarter_system: bool, target_credits: f32) -> Self {
+    pub fn new(num_terms: usize, is_quarter_system: bool) -> Self {
         let terms = (1..=num_terms).map(Term::new).collect();
         Self {
             terms,
             is_quarter_system,
-            target_credits,
-            unscheduled: Vec::new(),
         }
     }
 
@@ -138,6 +129,8 @@ pub struct SchedulerConfig {
     pub target_credits: f32,
     /// Maximum credits per term (hard limit)
     pub max_credits: f32,
+    /// How far from the target a term may be before courses are moved: a course
+    pub slack: f32,
     /// Number of terms to schedule
     pub num_terms: usize,
     /// Whether using quarter system
@@ -151,6 +144,7 @@ impl SchedulerConfig {
         Self {
             target_credits,
             max_credits: target_credits + 6.0, // Allow some overflow
+            slack: 3.0,
             num_terms: SEMESTER_TERMS,
             is_quarter_system: false,
         }
@@ -162,15 +156,38 @@ impl SchedulerConfig {
         Self {
             target_credits,
             max_credits: target_credits + 4.0,
+            slack: 3.0,
             num_terms: QUARTER_TERMS,
             is_quarter_system: true,
+        }
+    }
+
+    /// The terms of a degree: eight semesters, or twelve quarters.
+    #[must_use]
+    pub fn of_degree(degree: &Degree, target_credits: f32) -> Self {
+        if degree.is_quarter_system() {
+            Self::quarter(target_credits)
+        } else {
+            Self::semester(target_credits)
+        }
+    }
+
+    /// The same number of courses a term where a course carries `scale` times the usual 3
+    /// credits: 15 credits a term are 500 units where a course is 100.
+    #[must_use]
+    pub fn scaled(self, scale: f32) -> Self {
+        Self {
+            target_credits: self.target_credits * scale,
+            max_credits: self.max_credits * scale,
+            slack: self.slack * scale,
+            ..self
         }
     }
 }
 
 impl Default for SchedulerConfig {
     fn default() -> Self {
-        Self::semester(DEFAULT_SEMESTER_CREDITS)
+        Self::semester(DEFAULT_TERM_CREDITS)
     }
 }
 
@@ -225,11 +242,7 @@ impl<'a> TermScheduler<'a> {
     /// 5. Rebalance by moving low-complexity filler courses to underloaded terms
     #[must_use]
     pub fn schedule(&self, course_keys: &[String]) -> TermPlan {
-        let mut plan = TermPlan::new(
-            self.config.num_terms,
-            self.config.is_quarter_system,
-            self.config.target_credits,
-        );
+        let mut plan = TermPlan::new(self.config.num_terms, self.config.is_quarter_system);
 
         let course_set: HashSet<_> = course_keys.iter().collect();
         let delay_factors = compute_delay(self.dag).unwrap_or_default();
@@ -597,7 +610,7 @@ impl<'a> TermScheduler<'a> {
 
     /// Rebalance terms by moving low-complexity courses from overloaded to underloaded terms
     fn rebalance_terms(&self, plan: &mut TermPlan, delay_factors: &HashMap<String, usize>) {
-        let target = self.config.target_credits;
+        let (target, slack) = (self.config.target_credits, self.config.slack);
 
         // Build a set of courses that have corequisite partners in the plan
         let coreq_locked = self.build_corequisite_locked_set(plan);
@@ -609,9 +622,9 @@ impl<'a> TermScheduler<'a> {
             let mut underloaded: Vec<usize> = Vec::new();
 
             for (idx, term) in plan.terms.iter().enumerate() {
-                if term.total_credits > target + 3.0 {
+                if term.total_credits > target + slack {
                     overloaded.push(idx);
-                } else if term.total_credits < target - 3.0 && !term.courses.is_empty() {
+                } else if term.total_credits < target - slack && !term.courses.is_empty() {
                     underloaded.push(idx);
                 }
             }
@@ -652,7 +665,7 @@ impl<'a> TermScheduler<'a> {
                         let over_projected = plan.terms[over_idx].total_credits - credits;
 
                         // Only move if it improves balance
-                        if projected <= target + 1.0 && over_projected >= target - 3.0 {
+                        if projected <= target + slack / 3.0 && over_projected >= target - slack {
                             // Move the course
                             plan.terms[over_idx].courses.retain(|k| k != &course_key);
                             plan.terms[over_idx].total_credits -= credits;
@@ -870,7 +883,7 @@ mod tests {
             (&[0.0], 0, 30.0, (1, 2)),            // over the max on its own
         ];
         for (loads, min_term, credits, want) in cases {
-            let mut plan = TermPlan::new(loads.len(), false, 15.0);
+            let mut plan = TermPlan::new(loads.len(), false);
             for (term, &load) in plan.terms.iter_mut().zip(loads) {
                 term.total_credits = load;
             }
@@ -1020,7 +1033,7 @@ mod tests {
 
     #[test]
     fn test_term_plan_creation() {
-        let plan = TermPlan::new(8, false, 15.0);
+        let plan = TermPlan::new(8, false);
         assert_eq!(plan.terms.len(), 8);
         assert_eq!(plan.term_label(), "Semester");
         assert_eq!(plan.terms_used(), 0);
@@ -1028,7 +1041,7 @@ mod tests {
 
     #[test]
     fn test_term_plan_quarter_system() {
-        let plan = TermPlan::new(12, true, 15.0);
+        let plan = TermPlan::new(12, true);
         assert_eq!(plan.terms.len(), 12);
         assert_eq!(plan.term_label(), "Quarter");
         assert!(plan.is_quarter_system);
@@ -1051,7 +1064,7 @@ mod tests {
 
     #[test]
     fn test_term_plan_add_term() {
-        let mut plan = TermPlan::new(2, false, 15.0);
+        let mut plan = TermPlan::new(2, false);
         assert_eq!(plan.terms.len(), 2);
 
         plan.add_term();
@@ -1061,7 +1074,7 @@ mod tests {
 
     #[test]
     fn test_terms_used_counts_nonempty() {
-        let mut plan = TermPlan::new(4, false, 15.0);
+        let mut plan = TermPlan::new(4, false);
         assert_eq!(plan.terms_used(), 0);
 
         plan.terms[0].add_course("CS101".to_string(), 3.0);

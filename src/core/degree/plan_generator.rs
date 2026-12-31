@@ -26,14 +26,13 @@ use super::choice_space::{Choice, ChoiceSpace, Selection};
 use super::course_reference::{courses_named, expand_course_list, reference_credits};
 use super::credit_choices::CreditPool;
 use super::gen_ed_tracker::GenEdTracker;
-use super::placeholder::resized_for;
+use super::placeholder::{is_placeholder_course, placeholder_credits, PlaceholderSize};
 use super::plan_order::PlanOrder;
 use super::plan_variant::PlanVariant;
 use super::requirement_resolver::{stated_credits, RequirementResolver, ResolvedRequirement};
 use crate::core::models::course::Course;
-use crate::core::models::degree::{Requirement, RequirementType};
+use crate::core::models::degree::{is_category, Requirement, RequirementType};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::marker::PhantomData;
 
 /// Categories whose requirements are enumerated as plan-variation choice points.
 ///
@@ -44,55 +43,6 @@ use std::marker::PhantomData;
 /// `gen_ed`/`supporting` are deliberately excluded — they keep their flat,
 /// credit-reducing treatment.
 const ENUMERABLE_CATEGORIES: [&str; 2] = ["major", "elective"];
-
-/// Check if a course key represents a placeholder course
-///
-/// Placeholder courses are generated for requirements that use wildcard patterns
-/// or when specific courses aren't enumerated. They follow naming conventions like:
-/// - `ELEC001`, `ELEC002S` — free electives, from `PlanGenerator::add_elective_placeholders`
-/// - `GE01`, `AC01`, `FE01`, `WRTC01` — gen-ed placeholders, from
-///   `requirement_resolver`'s `sanitize_placeholder_prefix`
-///
-/// The discriminator for the second family is the *number*: placeholders are numbered
-/// below 100, real catalogue courses are not (`CS101`, `PSY100`, `CT301` are courses).
-///
-/// This is the single definition of a placeholder's *name* for the crate — plan validation
-/// and the per-course metrics filter both depend on it agreeing with the generators above.
-/// A real course can be named like one (`ELEC2200`, `CS70`), so a caller with a catalog
-/// asks it first.
-/// Two earlier private copies disagreed with it in opposite directions: one required an
-/// `ELEC_` prefix nothing emits (so every placeholder leaked into `per_course_metrics`),
-/// the other accepted any 2-4 letter prefix with up to 3 digits (so `CS101` was treated
-/// as a placeholder).
-#[must_use]
-pub fn is_placeholder_course(course_key: &str) -> bool {
-    if course_key.starts_with(crate::core::degree::placeholder::ELECTIVE_PREFIX) {
-        return true;
-    }
-
-    // Check for 2-4 letter prefix followed by digits
-    let prefix_len = course_key
-        .chars()
-        .take_while(char::is_ascii_alphabetic)
-        .count();
-    if (2..=4).contains(&prefix_len) {
-        let suffix = &course_key[prefix_len..];
-        // Placeholder if suffix is just digits, optionally followed by the partial-credit
-        // marker: `S` or `S<n>` (see `core::degree::placeholder`).
-        if suffix.chars().all(|c| c.is_ascii_digit() || c == 'S') && !suffix.is_empty() {
-            // The number is the part before any `S`. Reading every digit instead made
-            // `FE99S1` look like course number 991 and escape recognition.
-            let digits: String = suffix.chars().take_while(char::is_ascii_digit).collect();
-            if let Ok(num) = digits.parse::<u32>() {
-                // Real course numbers are typically 3-4 digits (100-9999)
-                // Placeholders are typically 1-2 digits (01-99)
-                return num < 100;
-            }
-        }
-    }
-
-    false
-}
 
 /// Extract gen-ed attribute code from a requirement name
 ///
@@ -288,36 +238,14 @@ pub struct PlanGenerationStats {
     /// makes `total_possible` an undercount
     pub pools_sampled: bool,
 
-    /// Number of plans actually generated
-    pub plans_generated: usize,
-
-    /// Number of plans skipped due to duplicates
-    pub duplicates_skipped: usize,
-
     /// Number of variable requirements contributing to plan explosion
     pub variable_requirements: usize,
 
     /// Breakdown of choices per variable requirement
     pub requirement_choices: Vec<(String, usize)>,
-
-    /// Total credits from major requirements
-    pub major_credits: f32,
-
-    /// Total credits from non-major requirements (`gen_ed`, supporting, etc.)
-    pub non_major_credits: f32,
-
-    /// Credits added from placeholder electives
-    pub elective_placeholder_credits: f32,
 }
 
 impl PlanGenerationStats {
-    /// Whether plan generation left plans out: it stopped short of `total_possible`, or a
-    /// sampled pool kept some out of that count.
-    #[must_use]
-    pub const fn was_truncated(&self) -> bool {
-        self.plans_generated < self.total_possible || self.pools_sampled
-    }
-
     /// Whether a run capped at `max_plans` visits every plan there is.
     #[must_use]
     pub const fn fits_within(&self, max_plans: usize) -> bool {
@@ -334,31 +262,27 @@ impl PlanGenerationStats {
 /// - Placeholder electives are added to reach target credits if specified
 /// - If `include_courses` is specified, those courses are always included and
 ///   requirements they satisfy are locked to those specific courses
-pub struct PlanGenerator<'a> {
+pub struct PlanGenerator {
     /// Major requirements to enumerate (category = "major")
     major_requirements: Vec<ResolvedRequirement>,
 
     /// Non-major requirements with fixed (first) choice
     non_major_courses: Vec<String>,
 
-    /// Credits from non-major requirements
-    non_major_credits: f32,
-
     /// Course credit information
     course_credits: HashMap<String, f32>,
+
+    /// The credits of a full placeholder in this degree
+    placeholder_size: PlaceholderSize,
 
     /// Configuration
     config: PlanGeneratorConfig,
 
     /// Courses that must be included in all plans
     include_courses: HashSet<String>,
-
-    /// Nothing is borrowed from the catalog once the generator is built; this keeps the
-    /// lifetime in the type's public signature.
-    catalog: PhantomData<&'a HashMap<String, Course>>,
 }
 
-impl<'a> PlanGenerator<'a> {
+impl PlanGenerator {
     /// Create a new plan generator
     ///
     /// Separates requirements into major (enumerated) and non-major (simplified).
@@ -372,7 +296,7 @@ impl<'a> PlanGenerator<'a> {
     #[must_use]
     pub fn new(
         requirements: &HashMap<String, Requirement>,
-        courses: &'a HashMap<String, Course>,
+        courses: &HashMap<String, Course>,
         config: PlanGeneratorConfig,
     ) -> Self {
         // Build the set of included courses
@@ -399,23 +323,25 @@ impl<'a> PlanGenerator<'a> {
             .map(|(k, c)| (k.clone(), c.credit_hours))
             .collect();
 
+        let placeholder_size = PlaceholderSize::of(courses);
+
         // Partition into major, supporting, gen_ed, and other requirements
-        let (major_requirements, other_requirements): (Vec<_>, Vec<_>) =
-            resolved.into_iter().partition(|r| {
-                r.category
-                    .as_ref()
-                    .is_some_and(|cat| ENUMERABLE_CATEGORIES.contains(&cat.as_str()))
-            });
+        let is_in = |r: &ResolvedRequirement, categories: &[&str]| {
+            is_category(r.category.as_deref(), categories)
+        };
+        let (major_requirements, other_requirements): (Vec<_>, Vec<_>) = resolved
+            .into_iter()
+            .partition(|r| is_in(r, &ENUMERABLE_CATEGORIES));
 
         // Further partition non-major requirements
         let (supporting_requirements, remaining_requirements): (Vec<_>, Vec<_>) =
             other_requirements
                 .into_iter()
-                .partition(|r| r.category.as_ref().is_some_and(|cat| cat == "supporting"));
+                .partition(|r| is_in(r, &["supporting"]));
 
         let (gen_ed_requirements, elective_requirements): (Vec<_>, Vec<_>) = remaining_requirements
             .into_iter()
-            .partition(|r| r.category.as_ref().is_some_and(|cat| cat == "gen_ed"));
+            .partition(|r| is_in(r, &["gen_ed"]));
 
         let supporting_courses =
             Self::collect_courses_from_requirements(&supporting_requirements, &course_credits);
@@ -433,13 +359,16 @@ impl<'a> PlanGenerator<'a> {
             .collect();
         let mut carried = GenEdTracker::new();
         for course_key in &elsewhere {
-            carried.record_course_by_key(course_key, courses);
+            if let Some(course) = courses.get(course_key) {
+                carried.record_course(course_key, course);
+            }
         }
 
         let gen_ed_courses = Self::process_gen_ed_requirements(
             &gen_ed_requirements,
             &carried,
             &course_credits,
+            placeholder_size,
             requirements,
         );
 
@@ -458,24 +387,13 @@ impl<'a> PlanGenerator<'a> {
         non_major_courses.dedup();
 
         // Calculate non-major credits after deduplication
-        let non_major_credits: f32 = non_major_courses
-            .iter()
-            .map(|c| {
-                course_credits
-                    .get(c)
-                    .copied()
-                    .unwrap_or_else(|| placeholder_credits(c))
-            })
-            .sum();
-
         Self {
             major_requirements,
             non_major_courses,
-            non_major_credits,
             course_credits,
+            placeholder_size,
             config,
             include_courses: include_set,
-            catalog: PhantomData,
         }
     }
 
@@ -574,6 +492,7 @@ impl<'a> PlanGenerator<'a> {
         gen_ed_requirements: &[ResolvedRequirement],
         carried: &GenEdTracker,
         course_credits: &HashMap<String, f32>,
+        size: PlaceholderSize,
         requirements: &HashMap<String, Requirement>,
     ) -> Vec<String> {
         gen_ed_requirements
@@ -582,11 +501,11 @@ impl<'a> PlanGenerator<'a> {
                 let choice = expand_course_list(&resolved.choices.first()?);
                 let code = requirements.get(&resolved.id).and_then(|req| {
                     let code = extract_gen_ed_code(req.name.as_ref()?)?;
-                    carried.has_any_credits(&code).then_some((req, code))
+                    (carried.satisfied_credits(&code) > 0.0).then_some((req, code))
                 });
                 Some(match code {
                     Some((req, code)) => {
-                        Self::still_needed(req, &code, choice, carried, course_credits)
+                        Self::still_needed(req, &code, choice, carried, course_credits, size)
                     }
                     None => choice,
                 })
@@ -603,12 +522,13 @@ impl<'a> PlanGenerator<'a> {
         choice: Vec<String>,
         carried: &GenEdTracker,
         course_credits: &HashMap<String, f32>,
+        size: PlaceholderSize,
     ) -> Vec<String> {
         // It names the courses themselves, not a kind of course another could stand in for.
         if req.req_type == RequirementType::All {
             return choice;
         }
-        let covering: HashSet<String> = carried.courses_satisfying(code).into_iter().collect();
+        let covering: HashSet<String> = carried.courses_satisfying(code).iter().cloned().collect();
         if let Some(count) = req.count {
             let needed = (count as usize).saturating_sub(covering.len());
             let others = choice.into_iter().filter(|c| !covering.contains(c));
@@ -624,7 +544,7 @@ impl<'a> PlanGenerator<'a> {
         }
         if choice.iter().all(|c| !course_credits.contains_key(c)) {
             let names: Vec<&str> = choice.iter().map(String::as_str).collect();
-            return resized_for(&names, needed);
+            return size.resized(&names, needed);
         }
         let mut found = 0.0;
         choice
@@ -667,16 +587,11 @@ impl<'a> PlanGenerator<'a> {
         PlanGenerationStats {
             total_possible: self.estimate_plan_count(),
             pools_sampled: self.major_requirements.iter().any(|r| r.pool_sampled),
-            plans_generated: 0,
-            duplicates_skipped: 0,
             variable_requirements: variable_reqs.len(),
             requirement_choices: variable_reqs
                 .iter()
                 .map(|r| (r.id.clone(), r.choice_count))
                 .collect(),
-            major_credits: 0.0, // Will be computed during generation
-            non_major_credits: self.non_major_credits,
-            elective_placeholder_credits: 0.0, // Will be computed during generation
         }
     }
 
@@ -700,42 +615,16 @@ impl<'a> PlanGenerator<'a> {
         PlanIterator::new(self)
     }
 
-    /// Generate all plans and collect into a vector
+    /// The plans up to the configured limit, those with the same courses once if it says so.
     ///
     /// Warning: May use significant memory for large plan spaces.
     #[must_use]
-    pub fn generate_all(&self) -> (Vec<PlanVariant>, PlanGenerationStats) {
-        let mut stats = self.get_stats();
-        let mut plans = Vec::new();
-        let mut seen_fingerprints = std::collections::HashSet::new();
-
-        for plan in self.generate() {
-            if plans.len() >= self.config.max_plans {
-                break;
-            }
-
-            if self.config.ignore_duplicates {
-                let fp = plan.fingerprint();
-                if seen_fingerprints.contains(&fp) {
-                    stats.duplicates_skipped += 1;
-                    continue;
-                }
-                seen_fingerprints.insert(fp);
-            }
-
-            // Track credits for first plan to populate stats
-            if plans.is_empty() {
-                let major_credits = plan.total_credits - self.non_major_credits;
-                stats.major_credits = major_credits;
-                stats.elective_placeholder_credits =
-                    self.calculate_elective_placeholders(plan.total_credits);
-            }
-
-            plans.push(plan);
-        }
-
-        stats.plans_generated = plans.len();
-        (plans, stats)
+    pub fn generate_all(&self) -> Vec<PlanVariant> {
+        let mut seen = HashSet::new();
+        self.generate()
+            .filter(|plan| !self.config.ignore_duplicates || seen.insert(plan.fingerprint()))
+            .take(self.config.max_plans)
+            .collect()
     }
 }
 
@@ -750,7 +639,7 @@ impl<'a> PlanGenerator<'a> {
 /// - Stratified: (future) Ensures coverage across complexity strata
 pub struct PlanIterator<'a> {
     /// Reference to the generator
-    generator: &'a PlanGenerator<'a>,
+    generator: &'a PlanGenerator,
 
     /// Current indices into each major requirement's choices (for sequential)
     indices: Vec<usize>,
@@ -770,7 +659,7 @@ pub struct PlanIterator<'a> {
 
 impl<'a> PlanIterator<'a> {
     /// Create a new plan iterator
-    fn new(generator: &'a PlanGenerator<'a>) -> Self {
+    fn new(generator: &'a PlanGenerator) -> Self {
         let indices = vec![0; generator.major_requirements.len()];
         // Not done when there are no major requirements: one plan (non-major courses
         // only) is still emitted. Done immediately when a requirement exists but has
@@ -888,46 +777,26 @@ impl<'a> PlanIterator<'a> {
             .generator
             .calculate_elective_placeholders(plan.total_credits);
         if elective_credits > 0.0 {
-            plan = Self::add_elective_placeholders(plan, elective_credits);
+            plan = self.add_elective_placeholders(plan, elective_credits);
         }
 
         plan
     }
 
-    /// Add placeholder elective courses to reach target credits
-    ///
-    /// Creates generic 3-credit elective placeholders plus a smaller one
-    /// if there's a remainder.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn add_elective_placeholders(mut plan: PlanVariant, credits_needed: f32) -> PlanVariant {
-        let elective_courses =
-            crate::core::degree::placeholder::elective_placeholders(credits_needed);
-
-        // Add electives to plan
-        if !elective_courses.is_empty() {
-            let mut new_courses = plan.courses.clone();
-            new_courses.extend(elective_courses.clone());
-            new_courses.sort();
-
-            // What the placeholders actually carry, not `credits_needed`: the two differed
-            // whenever a remainder was rounded, which made this total look exact while the
-            // plan recounted from its course names came out a credit higher.
-            let total_credits = plan.total_credits
-                + elective_courses
-                    .iter()
-                    .map(|c| crate::core::degree::placeholder::placeholder_credits(c))
-                    .sum::<f32>();
-
-            let mut new_choices = plan.requirement_choices.clone();
-            new_choices.insert(
-                super::plan_variant::ELECTIVE_PLACEHOLDERS_KEY.to_string(),
-                elective_courses,
-            );
-
-            plan = PlanVariant::from_parts(new_courses, new_choices, total_credits);
+    /// The plan with filler, [`PlaceholderSize::electives`], for the credits it still needs.
+    fn add_elective_placeholders(&self, plan: PlanVariant, credits_needed: f32) -> PlanVariant {
+        let electives = self.generator.placeholder_size.electives(credits_needed);
+        if electives.is_empty() {
+            return plan;
         }
-
-        plan
+        let mut courses = plan.courses;
+        courses.extend(electives.iter().cloned());
+        courses.sort();
+        let added: f32 = electives.iter().map(|name| placeholder_credits(name)).sum();
+        let mut choices = plan.requirement_choices;
+        let key = super::plan_variant::ELECTIVE_PLACEHOLDERS_KEY;
+        choices.insert(key.to_string(), electives);
+        PlanVariant::from_parts(courses, choices, plan.total_credits + added)
     }
 
     /// Select courses for an `exclude_used` requirement
@@ -941,6 +810,9 @@ impl<'a> PlanIterator<'a> {
         used_courses: &HashSet<String>,
     ) -> Vec<String> {
         if let (Some(credits), Some(pool)) = (req.credits_needed, &req.available_pool) {
+            if req.groups.is_some() && base_choice.iter().all(|c| !used_courses.contains(c)) {
+                return base_choice;
+            }
             // The unused part of the choice first, then the rest of the pool in order.
             let chosen: HashSet<&String> = base_choice.iter().collect();
             let rest = pool.iter().filter(|c| !chosen.contains(c));
@@ -951,8 +823,11 @@ impl<'a> PlanIterator<'a> {
                 .cloned()
                 .collect();
             let known = |key: &str| self.generator.course_credits.get(key).copied();
-            return CreditPool::new(&candidates, credits, |c| reference_credits(c, known))
-                .first_choice();
+            let kept = candidates.iter().filter(|c| chosen.contains(c)).count();
+            let candidates = CreditPool::new(&candidates, credits, |c| reference_credits(c, known));
+            let groups = req.groups.as_ref();
+            let covering = groups.and_then(|groups| candidates.first_covering(groups, kept));
+            return covering.unwrap_or_else(|| candidates.first_choice());
         }
 
         let needed = req.courses_needed.unwrap_or(base_choice.len());
@@ -970,6 +845,10 @@ impl<'a> PlanIterator<'a> {
         }
 
         // Need more courses - get them from the pool
+        if let (Some(groups), Some(pool)) = (&req.groups, &req.available_pool) {
+            let unused: Vec<&String> = pool.iter().filter(|c| !used_courses.contains(*c)).collect();
+            return groups.complete(&available, &unused, needed);
+        }
         if let Some(pool) = &req.available_pool {
             // Find courses in pool that aren't used and aren't already selected
             let available_set: HashSet<&str> = available.iter().map(String::as_str).collect();
@@ -1056,20 +935,6 @@ impl Iterator for PlanIterator<'_> {
         let capped = total.min(self.generator.config.max_plans - self.count);
         (capped, Some(capped))
     }
-}
-
-/// Calculate credits for a placeholder course based on its key pattern
-///
-/// Placeholder courses (generated for wildcard requirements) follow naming conventions:
-/// - Courses ending in 'S' are "small" courses with 2 credits (remainder courses)
-/// - All other placeholder courses default to 3 credits
-///
-/// This function recognizes placeholder patterns like:
-/// - `FE01`, `FE02S` (free electives)
-/// - `AC01`, `AW01` (gen ed placeholders)
-/// - `ELEC001`, `ELEC002S` (target credit placeholders)
-fn placeholder_credits(course_key: &str) -> f32 {
-    crate::core::degree::placeholder::placeholder_credits(course_key)
 }
 
 #[cfg(test)]
@@ -1226,6 +1091,13 @@ mod tests {
             9,
             "an elective-category select(1 of 3) must multiply the plan space 3 -> 9"
         );
+        // However it is written.
+        for category in ["Elective", "MAJOR"] {
+            let free = reqs.get_mut("free_choice").expect("just added");
+            free.category = Some(category.to_string());
+            let generator = PlanGenerator::new(&reqs, &courses, PlanGeneratorConfig::default());
+            assert_eq!(generator.estimate_plan_count(), 9, "{category}");
+        }
     }
 
     #[test]
@@ -1235,12 +1107,10 @@ mod tests {
         let config = PlanGeneratorConfig::default();
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, stats) = generator.generate_all();
-
-        assert_eq!(plans.len(), 3);
-        assert_eq!(stats.plans_generated, 3);
+        assert_eq!(generator.generate_all().len(), 3);
+        let stats = generator.get_stats();
         assert_eq!(stats.total_possible, 3);
-        assert!(!stats.was_truncated());
+        assert!(stats.fits_within(3));
     }
 
     #[test]
@@ -1253,11 +1123,8 @@ mod tests {
         };
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, stats) = generator.generate_all();
-
-        assert_eq!(plans.len(), 2);
-        assert_eq!(stats.plans_generated, 2);
-        assert!(stats.was_truncated());
+        assert_eq!(generator.generate_all().len(), 2);
+        assert!(!generator.get_stats().fits_within(2));
     }
 
     #[test]
@@ -1302,7 +1169,7 @@ mod tests {
         };
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, _) = generator.generate_all();
+        let plans = generator.generate_all();
 
         // Each plan should have different elective choice
         let electives: Vec<bool> = plans.iter().map(|p| p.contains_course("CS3000")).collect();
@@ -1352,19 +1219,35 @@ mod tests {
         };
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, stats) = generator.generate_all();
+        let plans = generator.generate_all();
 
         // Should still only have 3 plans (gen_ed doesn't contribute to combinations)
         assert_eq!(plans.len(), 3);
-        assert_eq!(stats.total_possible, 3);
+        assert_eq!(generator.get_stats().total_possible, 3);
 
         // All plans should have the first gen_ed option (MATH1000)
         for plan in &plans {
             assert!(plan.contains_course("MATH1000"));
         }
+    }
 
-        // Non-major credits should be tracked
-        assert!((stats.non_major_credits - 3.0).abs() < f32::EPSILON);
+    /// Before prerequisites are added too, filler is of the size of the school's courses.
+    #[test]
+    fn filler_is_of_the_size_of_the_schools_courses() {
+        let mut courses = sample_courses();
+        for course in courses.values_mut() {
+            course.credit_hours = 100.0;
+        }
+        let config = PlanGeneratorConfig {
+            target_credits: Some(650),
+            ..Default::default()
+        };
+        let generator = PlanGenerator::new(&sample_requirements(), &courses, config);
+        for plan in generator.generate_all() {
+            assert!((plan.total_credits - 650.0).abs() < f32::EPSILON);
+            assert!(plan.contains_course("ELEC001S100"), "{:?}", plan.courses);
+            assert!(plan.courses.len() < 8, "{:?}", plan.courses);
+        }
     }
 
     #[test]
@@ -1378,7 +1261,7 @@ mod tests {
         };
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, _) = generator.generate_all();
+        let plans = generator.generate_all();
 
         // All plans should reach target credits
         for plan in &plans {
@@ -1432,7 +1315,7 @@ mod tests {
         };
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, _) = generator.generate_all();
+        let plans = generator.generate_all();
 
         // Should still generate all 3 plans
         assert_eq!(plans.len(), 3);
@@ -1515,7 +1398,7 @@ mod tests {
         };
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, _) = generator.generate_all();
+        let plans = generator.generate_all();
 
         // All plans should have the included course
         for plan in &plans {
@@ -1537,7 +1420,7 @@ mod tests {
             ..Default::default()
         };
         let generator_without = PlanGenerator::new(&reqs, &courses, config_without);
-        let (plans_without, _) = generator_without.generate_all();
+        let plans_without = generator_without.generate_all();
         assert_eq!(plans_without.len(), 3);
 
         // With include CS3500, only choices containing CS3500 should remain (just 1)
@@ -1547,7 +1430,7 @@ mod tests {
             ..Default::default()
         };
         let generator_with = PlanGenerator::new(&reqs, &courses, config_with);
-        let (plans_with, _) = generator_with.generate_all();
+        let plans_with = generator_with.generate_all();
 
         // Should only have 1 plan now (the one with CS3500)
         assert_eq!(plans_with.len(), 1);
@@ -1594,7 +1477,7 @@ mod tests {
         };
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, _) = generator.generate_all();
+        let plans = generator.generate_all();
 
         // All plans should have both included courses
         for plan in &plans {
@@ -1852,18 +1735,16 @@ mod tests {
     }
 
     /// A sampled pool leaves combinations out of `total_possible`, so visiting that many
-    /// plans is not visiting them all. `fits_within` has always said so.
+    /// plans is not visiting them all.
     #[test]
     fn test_a_run_over_a_sampled_pool_is_truncated() {
         for pools_sampled in [false, true] {
             let stats = PlanGenerationStats {
                 total_possible: 3,
-                plans_generated: 3,
                 pools_sampled,
                 ..Default::default()
             };
-            assert_eq!(stats.was_truncated(), pools_sampled);
-            assert_eq!(stats.was_truncated(), !stats.fits_within(3));
+            assert_eq!(stats.fits_within(3), !pools_sampled);
         }
     }
 
@@ -2002,7 +1883,7 @@ mod tests {
         };
 
         let generator = PlanGenerator::new(&reqs, &courses, config);
-        let (plans, _) = generator.generate_all();
+        let plans = generator.generate_all();
 
         // All plans should still have the included course
         for plan in &plans {

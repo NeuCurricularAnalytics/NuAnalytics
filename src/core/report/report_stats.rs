@@ -6,16 +6,15 @@
 //! reduced, so taking the *outputs* here rather than the aggregator itself is what lets a
 //! report be built from stored rows as well as from a live analysis run.
 //!
-//! That matters because the aggregator cannot be reconstructed: its
-//! `WelfordAccumulator`s and quantile reservoirs hold every per-plan observation, and the
-//! database stores only the reduced five-number summaries. Those summaries are, however,
+//! That matters because the aggregator cannot be reconstructed: it counts the values of every
+//! plan, and the database stores only the reduced five-number summaries. Those summaries are, however,
 //! precisely what the report renders — including the box plots, which need nothing beyond
 //! min/Q1/median/Q3/max and the mean.
 
 use std::collections::HashMap;
 
 use crate::core::statistics::aggregator::{
-    AggregatedCourseStats, AggregatedDegreeStats, MetricsAggregator,
+    AggregatedCourseStats, AggregatedDegreeStats, MetricStats, MetricsAggregator, Typical,
 };
 
 /// Degree- and course-level statistics for one analysis run.
@@ -23,6 +22,7 @@ use crate::core::statistics::aggregator::{
 pub struct ReportStats {
     degree: AggregatedDegreeStats,
     courses: HashMap<String, AggregatedCourseStats>,
+    typical: Typical,
 }
 
 impl ReportStats {
@@ -32,7 +32,31 @@ impl ReportStats {
         degree: AggregatedDegreeStats,
         courses: HashMap<String, AggregatedCourseStats>,
     ) -> Self {
-        Self { degree, courses }
+        Self {
+            degree,
+            courses,
+            typical: Typical::Median,
+        }
+    }
+
+    /// The same, with this figure for a metric where a report has room for one. The median
+    /// without it.
+    #[must_use]
+    pub const fn showing(mut self, typical: Typical) -> Self {
+        self.typical = typical;
+        self
+    }
+
+    /// The figure to show for a metric of the degree.
+    #[must_use]
+    pub fn typical(&self, metric: &MetricStats) -> Typical {
+        self.typical.known_for([metric])
+    }
+
+    /// The figure to show for one metric of every course.
+    #[must_use]
+    pub fn course_typical(&self, metric: fn(&AggregatedCourseStats) -> &MetricStats) -> Typical {
+        self.typical.known_for(self.courses.values().map(metric))
     }
 
     /// Reduce a live aggregator to just what a report reads.
@@ -43,10 +67,7 @@ impl ReportStats {
             .into_iter()
             .filter_map(|id| aggregator.course_stats(&id).map(|stats| (id, stats)))
             .collect();
-        Self {
-            degree: aggregator.degree_stats(),
-            courses,
-        }
+        Self::new(aggregator.degree_stats(), courses)
     }
 
     /// Degree-level summary: complexity, delay, credits, chain length.
@@ -79,7 +100,6 @@ impl ReportStats {
 mod tests {
     use super::*;
     use crate::core::metrics::CourseMetrics;
-    use crate::core::statistics::aggregator::AggregatorConfig;
 
     fn metrics(complexity: usize) -> CourseMetrics {
         CourseMetrics {
@@ -93,7 +113,7 @@ mod tests {
 
     #[test]
     fn from_aggregator_carries_every_course_the_aggregator_knows() {
-        let mut agg = MetricsAggregator::new(AggregatorConfig::default());
+        let mut agg = MetricsAggregator::default();
         let mut plan = HashMap::new();
         plan.insert("CS101".to_string(), metrics(10));
         plan.insert("CS102".to_string(), metrics(20));
@@ -114,7 +134,7 @@ mod tests {
     fn from_aggregator_preserves_the_degree_summary_the_box_plots_render() {
         // The five-number summary is the whole input to BoxPlotData::from_metric_stats,
         // so a reduction that lost a quartile would silently flatten every box plot.
-        let mut agg = MetricsAggregator::new(AggregatorConfig::default());
+        let mut agg = MetricsAggregator::default();
         for c in [10_usize, 20, 30] {
             let mut plan = HashMap::new();
             plan.insert("CS101".to_string(), metrics(c));
@@ -135,10 +155,7 @@ mod tests {
 
     #[test]
     fn an_unknown_course_has_no_stats_rather_than_zeroes() {
-        let stats = ReportStats::new(
-            MetricsAggregator::new(AggregatorConfig::default()).degree_stats(),
-            HashMap::new(),
-        );
+        let stats = ReportStats::new(MetricsAggregator::default().degree_stats(), HashMap::new());
         assert!(stats.course_stats("NOPE").is_none());
         crate::test_util::assert_empty(&stats.course_ids());
     }

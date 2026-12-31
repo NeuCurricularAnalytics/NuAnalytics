@@ -9,6 +9,7 @@ use crate::core::prerequisite_parser::with_bundles_written_out;
 use crate::core::untrusted::is_steering;
 use std::path::Path;
 
+use super::placeholder::PlaceholderSize;
 use super::prerequisite_depth::check_prerequisite_depth;
 
 /// Error type for degree YAML parsing.
@@ -193,7 +194,8 @@ fn check_course_credits(program: &DegreeProgram) -> Result<(), String> {
 /// Every three credits that no course is named for are a placeholder course in every plan, so
 /// a short file that states four billion of them fills the machine's memory, and one that states
 /// 50,000 takes a second for each plan. A real degree states some hundreds, or up to 7,000 where
-/// one course counts as 100.
+/// one course counts as 100. Where a placeholder is smaller than three credits, less may be stated:
+/// see [`PlaceholderSize`].
 const MAX_STATED_CREDITS: u64 = 20_000;
 
 fn check_stated_credits(program: &DegreeProgram) -> Result<(), String> {
@@ -204,10 +206,17 @@ fn check_stated_credits(program: &DegreeProgram) -> Result<(), String> {
     }
     let total = u64::from(program.degree.total_credits.unwrap_or(0));
     let stated = program.requirements.values().map(of).sum::<u64>() + total;
-    if stated > MAX_STATED_CREDITS {
+    let size = f64::from(PlaceholderSize::of(&program.courses).scale().min(1.0));
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )] // a part of the limit
+    let most = (MAX_STATED_CREDITS as f64 * size) as u64;
+    if stated > most {
         return Err(format!(
             "the degree states {stated} credits, its total and all its requirements added up with \
-             every option of each, and {MAX_STATED_CREDITS} is the most that can be read. Check \
+             every option of each, and {most} is the most that can be read. Check \
              `total_credits` and the `credits` of each requirement"
         ));
     }
@@ -306,7 +315,7 @@ pub fn save_degree_to_yaml<P: AsRef<Path>>(
 ) -> Result<(), DegreeParseError> {
     let path = path.as_ref();
     let yaml = serialize_degree_yaml(program)?;
-    std::fs::write(path, yaml)
+    crate::core::untrusted::write_result(path, yaml)
         .map_err(|e| DegreeParseError::IoError(format!("Failed to write {}: {e}", path.display())))
 }
 
@@ -490,6 +499,23 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[test]
+    fn a_degree_of_one_credit_courses_may_state_a_third_of_the_credits() {
+        // Each credit is a placeholder of its own there, as three are elsewhere.
+        let degree = |total: u32, credits: u32| {
+            parse_degree_yaml(&format!(
+                "degree: {{id: t, institution: T, name: T, total_credits: {total}}}\n\
+                 requirements: {{core: {{type: all, courses: [CS1]}}}}\n\
+                 courses: {{CS1: {{title: One, prefix: CS, number: '1', credits: {credits}}}}}\n"
+            ))
+        };
+        for (total, credits) in [(6_666, 1), (20_000, 3), (20_000, 100)] {
+            degree(total, credits).unwrap_or_else(|e| panic!("{e}"));
+        }
+        let refused = degree(6_667, 1).expect_err("too many").to_string();
+        assert!(refused.contains("6666 is the most"), "{refused}");
     }
 
     #[test]

@@ -5,6 +5,7 @@
 //! - Course bundle (must take all): `"[CS314, CS315]"` - both required together
 //! - Equivalent courses (pick one): `"{CS201, PHIL201}"` - interchangeable courses
 
+use super::placeholder::placeholder_credits;
 use crate::core::models::degree::Requirement;
 
 /// Represents different types of course references in degree requirements
@@ -130,12 +131,6 @@ impl CourseReference {
         matches!(self, Self::Equivalent(_))
     }
 
-    /// Returns true if this is a single course
-    #[must_use]
-    pub const fn is_single(&self) -> bool {
-        matches!(self, Self::Single(_))
-    }
-
     /// The courses a plan takes for this reference when nothing says otherwise: the
     /// course, a whole bundle, or the first of a set of equivalents.
     fn default_courses(&self) -> &[String] {
@@ -166,7 +161,7 @@ pub(crate) fn expand_course_list(entries: &[String]) -> Vec<String> {
 /// Visit every entry of every course list in `req`: its own, its `from` pool's and groups',
 /// and those of the requirements inside its options. An entry is as written, so it may be a
 /// bundle or a set of equivalents; [`for_each_course`] visits the courses instead.
-fn for_each_entry(req: &Requirement, visit: &mut dyn FnMut(&str)) {
+pub(crate) fn for_each_entry(req: &Requirement, visit: &mut dyn FnMut(&str)) {
     let from = req.from.as_ref();
     let own = req.courses.iter().flatten();
     let pool = from.and_then(|f| f.courses.as_ref()).into_iter().flatten();
@@ -182,20 +177,18 @@ fn for_each_entry(req: &Requirement, visit: &mut dyn FnMut(&str)) {
     }
 }
 
-/// Credits a course is taken to carry when the catalog does not list it.
-const UNKNOWN_CREDITS: f32 = 4.0;
-
 /// The credits of a pool entry: a bundle's courses together, an equivalence group's first,
-/// or the course's own. `credits_of` is what the catalog says, `None` for a course not in it.
+/// or the course's own. `credits_of` is what the catalog says, `None` for a course not in it,
+/// which then carries what a placeholder of its name does, as in the plans.
 pub(crate) fn reference_credits(entry: &str, credits_of: impl Fn(&str) -> Option<f32>) -> f32 {
+    let known = |course: &str| credits_of(course).unwrap_or_else(|| placeholder_credits(course));
     match CourseReference::parse(entry) {
         Ok(CourseReference::Bundle(courses)) => courses.iter().filter_map(|c| credits_of(c)).sum(),
-        Ok(CourseReference::Equivalent(courses)) => courses
-            .first()
-            .and_then(|c| credits_of(c))
-            .unwrap_or(UNKNOWN_CREDITS),
-        Ok(CourseReference::Single(course)) => credits_of(&course).unwrap_or(UNKNOWN_CREDITS),
-        Err(_) => UNKNOWN_CREDITS,
+        Ok(CourseReference::Equivalent(courses)) => {
+            courses.first().map_or(0.0, |course| known(course))
+        }
+        Ok(CourseReference::Single(course)) => known(&course),
+        Err(_) => known(entry),
     }
 }
 
@@ -228,13 +221,6 @@ pub(crate) fn for_each_pattern(req: &Requirement, visit: &mut dyn FnMut(&str)) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn test_parse_single_course() {
-        let parsed = CourseReference::parse("CS314").unwrap();
-        assert!(parsed.is_single());
-        assert_eq!(parsed.courses(), vec!["CS314"]);
-    }
 
     #[test]
     fn test_parse_bundle() {
@@ -279,8 +265,10 @@ mod tests {
             ("CS101", 3.5),
             ("[CS101, CS101L]", 4.5),
             ("{CS101L, CS101}", 1.0),
-            ("CS999", 4.0),
-            ("{CS999, CS101}", 4.0),
+            // Not in the catalog: what a placeholder of the name carries, as in the plans.
+            ("CS999", 3.0),
+            ("FE05S1", 1.0),
+            ("{CS999, CS101}", 3.0),
             ("[CS101, CS999]", 3.5),
         ] {
             assert!(

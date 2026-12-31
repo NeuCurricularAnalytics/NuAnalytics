@@ -171,6 +171,9 @@ fn create_school_from_metadata(metadata: &CurriculumMetadata) -> School {
 
 /// Finds the courses section and extracts headers
 ///
+/// It starts at the row whose first cell is `Courses`, or `Courses:`. A curriculum can have the word in its
+/// name, and the file then read from its second line on.
+///
 /// The header is the first non-blank line after the `Courses` row: a blank line between
 /// them is common — empty in hand-written files, `,,,,` in spreadsheet exports — and
 /// reading it as the header made every course line fail.
@@ -183,7 +186,11 @@ fn create_school_from_metadata(metadata: &CurriculumMetadata) -> School {
 fn find_courses_section(lines: &[&str]) -> Result<(usize, Vec<String>), Box<dyn Error>> {
     let courses_row = lines
         .iter()
-        .position(|line| line.to_lowercase().contains("courses"))
+        .position(|line| {
+            let first = &parse_csv_line(line)[0];
+            let name = first.trim_end_matches(':').trim();
+            name.eq_ignore_ascii_case("courses")
+        })
         .ok_or("No 'Courses' section found in CSV")?;
 
     let header_row = (courses_row + 1..lines.len())
@@ -648,6 +655,22 @@ mod tests {
                 (got, _) => panic!("{name}: {:?}", got.map(|s| s.courses().len())),
             }
         }
+    }
+
+    /// `degree analyze` writes the plans of a degree under its name, and that can have the word.
+    #[test]
+    fn a_curriculum_can_have_the_word_courses_in_its_name() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("plan.csv");
+        fs::write(
+            &path,
+            "Curriculum,Fine Arts Courses\nInstitution,T\nCourses:\n\
+             Course ID,Course Name,Prefix,Number,Credit Hours\n1,Drawing,ART,101,3\n",
+        )
+        .expect("write");
+        let school = parse_curriculum_csv(&path).expect("reads");
+        assert_eq!(school.plans[0].name, "Fine Arts Courses");
+        assert!(school.get_course("ART101").is_some());
     }
 
     #[test]

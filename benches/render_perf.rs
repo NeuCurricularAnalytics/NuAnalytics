@@ -11,8 +11,7 @@
 
 use criterion::{black_box, criterion_group, criterion_main, Criterion};
 use nu_analytics::core::report::visualization::{
-    CourseNode, CurriculumGraphRenderer, CurriculumGraphSpec, EdgeType, GraphEdge, TermGroup,
-    VanillaJsRenderer,
+    CourseNode, CurriculumGraphSpec, EdgeType, GraphEdge, Overall, TermGroup, VanillaJsRenderer,
 };
 
 /// Build a synthetic spec with `course_count` nodes spread across
@@ -24,6 +23,10 @@ fn synthetic_spec(course_count: usize, term_count: usize) -> CurriculumGraphSpec
     let mut nodes = Vec::with_capacity(course_count);
     let mut terms = Vec::with_capacity(term_count);
     let mut edges = Vec::new();
+    let overall = |value| {
+        let kind = "median";
+        Some(Overall { value, kind })
+    };
 
     for term_idx in 0..term_count {
         let start = term_idx * courses_per_term;
@@ -37,14 +40,14 @@ fn synthetic_spec(course_count: usize, term_count: usize) -> CurriculumGraphSpec
                 id: id.clone(),
                 name: format!("Synthetic Course {i}"),
                 credits: 4.0,
-                complexity: (i % 30) + 1,
-                delay: (i % 8) + 1,
-                blocking: i % 5,
+                complexity: Some((i % 30) + 1),
+                delay: Some((i % 8) + 1),
+                blocking: Some(i % 5),
                 on_critical_path: i % 17 == 0,
                 term: term_idx + 1,
-                median_complexity: Some(((i % 30) + 1) as f32),
-                median_delay: Some(((i % 8) + 1) as f32),
-                median_blocking: Some((i % 5) as f32),
+                overall_complexity: overall(((i % 30) + 1) as f32),
+                overall_delay: overall(((i % 8) + 1) as f32),
+                overall_blocking: overall((i % 5) as f32),
             });
 
             // Prereq edge from the previous term, when one exists.

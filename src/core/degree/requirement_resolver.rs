@@ -7,7 +7,8 @@ use super::choice_space::{ChoiceOption, ChoiceSpace};
 use super::course_pattern::{self, extract_subject, ExactNumber};
 use super::course_reference::{expand_course_list, reference_credits};
 use super::credit_choices::CreditPool;
-use super::placeholder::placeholder_names_from;
+use super::placeholder::PlaceholderSize;
+use super::pool_groups::{Budget, GroupRule};
 use crate::core::models::course::Course;
 use crate::core::models::degree::{FromClause, Requirement, RequirementType};
 use fastrand::Rng;
@@ -66,6 +67,9 @@ pub struct ResolvedRequirement {
     /// For `exclude_used` requirements whose choices take different numbers of courses: the
     /// credits needed, in place of `courses_needed`
     pub credits_needed: Option<f32>,
+
+    /// For `exclude_used` requirements: the groups of the pool that a choice has to cover
+    pub groups: Option<GroupRule>,
 }
 
 impl ResolvedRequirement {
@@ -84,6 +88,7 @@ impl ResolvedRequirement {
             available_pool: None,
             courses_needed: None,
             credits_needed: None,
+            groups: None,
         }
     }
 
@@ -109,6 +114,7 @@ impl ResolvedRequirement {
             available_pool: None,
             courses_needed: None,
             credits_needed: None,
+            groups: None,
         }
     }
 
@@ -119,11 +125,18 @@ impl ResolvedRequirement {
         self
     }
 
-    /// Set the available pool for dynamic selection when `exclude_used` is true
+    /// Set the available pool, and the groups of it to cover, for dynamic selection when
+    /// `exclude_used` is true
     #[must_use]
-    pub fn with_available_pool(mut self, pool: Vec<String>, count: usize) -> Self {
+    pub fn with_available_pool(
+        mut self,
+        pool: Vec<String>,
+        count: usize,
+        groups: Option<GroupRule>,
+    ) -> Self {
         self.available_pool = Some(pool);
         self.courses_needed = Some(count);
+        self.groups = groups;
         self
     }
 }
@@ -145,8 +158,14 @@ pub struct RequirementResolver<'a> {
     /// requirements that numbered from 1 lost the credits of the names they shared.
     next_placeholder: HashMap<String, u32>,
 
+    /// The credits of a full placeholder in this degree.
+    placeholder_size: PlaceholderSize,
+
     /// How many courses the combinations still to come may name: see [`MAX_LISTED_COURSES`].
     to_list: usize,
+
+    /// What the pools with groups may still cost.
+    group_budget: Budget,
 }
 
 impl<'a> RequirementResolver<'a> {
@@ -158,7 +177,9 @@ impl<'a> RequirementResolver<'a> {
             pattern_cache: HashMap::new(),
             fixed_courses: HashSet::new(),
             next_placeholder: HashMap::new(),
+            placeholder_size: PlaceholderSize::of(courses),
             to_list: MAX_LISTED_COURSES,
+            group_budget: Budget::default(),
         }
     }
 
@@ -208,24 +229,9 @@ impl<'a> RequirementResolver<'a> {
                 };
             }
 
-            // Then sort by exclude_used
-            let a_excludes = req_a
-                .constraints
-                .as_ref()
-                .and_then(|c| c.exclude_used)
-                .unwrap_or(false);
-            let b_excludes = req_b
-                .constraints
-                .as_ref()
-                .and_then(|c| c.exclude_used)
-                .unwrap_or(false);
-
-            // Sort by exclude_used (false < true), then by ID for stability
-            match (a_excludes, b_excludes) {
-                (false, true) => std::cmp::Ordering::Less,
-                (true, false) => std::cmp::Ordering::Greater,
-                _ => id_a.cmp(id_b),
-            }
+            // Then those that depend on the choices of the others (false < true), and by id
+            let excludes = (req_a.excludes_used(), req_b.excludes_used());
+            excludes.0.cmp(&excludes.1).then_with(|| id_a.cmp(id_b))
         });
 
         sorted_reqs
@@ -266,11 +272,7 @@ impl<'a> RequirementResolver<'a> {
             self.fixed_courses.insert(course.clone());
         }
 
-        let exclude_used = req
-            .constraints
-            .as_ref()
-            .and_then(|c| c.exclude_used)
-            .unwrap_or(false);
+        let exclude_used = req.excludes_used();
         ResolvedRequirement::fixed(id.to_string(), name.to_string(), category, expanded)
             .with_exclude_used(exclude_used)
     }
@@ -286,11 +288,7 @@ impl<'a> RequirementResolver<'a> {
         category: Option<String>,
         req: &Requirement,
     ) -> ResolvedRequirement {
-        let exclude_used = req
-            .constraints
-            .as_ref()
-            .and_then(|c| c.exclude_used)
-            .unwrap_or(false);
+        let exclude_used = req.excludes_used();
 
         // Check if this is a pure wildcard requirement that should use placeholders
         // Pure wildcards are patterns like "*:*" with no explicit course list
@@ -337,6 +335,7 @@ impl<'a> RequirementResolver<'a> {
             .with_exclude_used(exclude_used);
         }
 
+        let groups = req.from.as_ref().and_then(GroupRule::of);
         let wanted = if req.count.is_some() {
             None
         } else {
@@ -346,7 +345,8 @@ impl<'a> RequirementResolver<'a> {
             let credits = CreditPool::new(&pool, target, |item| self.item_credits(item));
             if credits.fixed_count().is_none() {
                 let most = self.most_combinations(credits.first_choice().len());
-                let (choices, sampled) = credits.choices(most);
+                let (choices, sampled) =
+                    credits.choices(most, groups.as_ref(), &mut self.group_budget);
                 self.count_listed(&choices);
                 let mut resolved = ResolvedRequirement::variable(
                     id.to_string(),
@@ -359,13 +359,14 @@ impl<'a> RequirementResolver<'a> {
                 if exclude_used {
                     resolved.credits_needed = Some(target);
                     resolved.available_pool = Some(pool);
+                    resolved.groups = groups;
                 }
                 return resolved;
             }
         }
 
         // Determine how many to select
-        let count = self.determine_selection_count(req, &pool);
+        let count = self.determine_selection_count(req, &pool, groups.as_ref());
 
         if count == 0 || count >= pool.len() {
             // Select all - single choice
@@ -373,12 +374,17 @@ impl<'a> RequirementResolver<'a> {
                 .with_exclude_used(exclude_used);
         }
 
-        let most = self.most_combinations(count);
-        let pool_sampled = Self::combinations_exceed(pool.len(), count, most);
-
         // Generate combinations of size `count`, bounding the materialized set so
         // an oversized pool can't exhaust memory (see MAX_MATERIALIZED_COMBINATIONS).
-        let combinations = self.bounded_combinations(&pool, count, most);
+        let most = self.most_combinations(count);
+        // A count too small for the groups contradicts them, and is the one that is kept.
+        let groups = groups.filter(|groups| groups.least() <= count);
+        let (combinations, pool_sampled) = if let Some(groups) = &groups {
+            groups.choices(&pool, count, most, &mut self.group_budget)
+        } else {
+            let sampled = Self::combinations_exceed(pool.len(), count, most);
+            (self.bounded_combinations(&pool, count, most), sampled)
+        };
         self.count_listed(&combinations);
 
         // For exclude_used requirements, also track the pool and count for dynamic selection
@@ -389,7 +395,7 @@ impl<'a> RequirementResolver<'a> {
 
         // If exclude_used is true, store the pool for dynamic selection during plan building
         if exclude_used {
-            resolved = resolved.with_available_pool(pool, count);
+            resolved = resolved.with_available_pool(pool, count, groups);
         }
 
         resolved
@@ -447,7 +453,10 @@ impl<'a> RequirementResolver<'a> {
         // 2-credit short form, so a block stating 10 credits counted as 11.
         let prefix = sanitize_placeholder_prefix(req_id);
         let next = self.next_placeholder.entry(prefix.clone()).or_insert(1);
-        let names = placeholder_names_from(&prefix, *next, credits, 2);
+        #[allow(clippy::cast_precision_loss)] // at most `MAX_STATED_CREDITS`
+        let names = self
+            .placeholder_size
+            .names(&prefix, *next, credits as f32, 2);
         *next += u32::try_from(names.len()).unwrap_or(0);
         names
     }
@@ -503,24 +512,13 @@ impl<'a> RequirementResolver<'a> {
             .collect()
     }
 
-    /// Get the pool of courses for a select requirement
-    ///
-    /// Returns courses sorted by preference for shortest path:
-    /// 1. Courses with no prerequisites
-    /// 2. Courses with same major subject (CS, etc.)
-    /// 3. Alphabetical order
-    ///
-    /// For credit-based requirements, bundles are kept as single units.
-    /// For count-based requirements, bundles are expanded into individual courses.
-    /// Resolve the courses that satisfy a [`FromClause`].
-    ///
-    /// Public wrapper around `Self::get_selection_pool` so validate-time
-    /// tooling can surface pool sizes without rebuilding pattern matching.
-    /// Mutates the internal pattern cache, which is why `&mut self` is needed.
+    /// The courses that satisfy a [`FromClause`], for tools that show how many there are.
     pub fn resolve_pool(&mut self, from: &FromClause) -> Vec<String> {
         self.get_selection_pool(Some(from))
     }
 
+    /// The pool of a `select`, the preferred courses first: those without prerequisites, then those
+    /// of a computing subject, then by key. A bundle or a choice is one item.
     fn get_selection_pool(&mut self, from: Option<&FromClause>) -> Vec<String> {
         let Some(from) = from else {
             return Vec::new();
@@ -619,8 +617,13 @@ impl<'a> RequirementResolver<'a> {
     ///
     /// For credit-based requirements, calculates based on actual course credits
     /// rather than assuming a fixed credit value. This handles bundles correctly.
-    fn determine_selection_count(&self, req: &Requirement, pool: &[String]) -> usize {
-        // Priority: count > credits-based > all
+    fn determine_selection_count(
+        &self,
+        req: &Requirement,
+        pool: &[String],
+        groups: Option<&GroupRule>,
+    ) -> usize {
+        // Priority: count > credits-based > what the groups ask for > all
         if let Some(count) = req.count {
             return count as usize;
         }
@@ -632,8 +635,7 @@ impl<'a> RequirementResolver<'a> {
                 .unwrap_or(1);
         }
 
-        // Default: select all
-        pool.len()
+        groups.map_or(pool.len(), GroupRule::least)
     }
 
     /// Credits of a pool item: see [`reference_credits`].

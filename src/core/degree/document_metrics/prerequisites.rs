@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::core::models::course::Course;
-use crate::core::prerequisite_parser::{parse_to_ast, PrereqExpr};
+use crate::core::prerequisite_parser::parse_to_ast;
 
 /// How many courses have a prerequisite recorded.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -23,7 +23,10 @@ impl RecordedPrerequisites {
         let has_one = |course: &&Course| {
             let prerequisites = course.prerequisites_raw.as_deref();
             let prerequisites = prerequisites.and_then(parse_to_ast);
-            prerequisites.is_some_and(|expression| has_a_course(&expression, courses))
+            prerequisites.is_some_and(|expression| {
+                let named = expression.courses();
+                named.iter().any(|text| names_a_course(text, courses))
+            })
         };
         Self {
             with: courses.values().filter(has_one).count(),
@@ -49,16 +52,4 @@ pub(in crate::core::degree) fn names_a_course<S: std::hash::BuildHasher>(
 ) -> bool {
     let has_number = text.contains(|c: char| c.is_ascii_digit());
     courses.contains_key(text) || has_number && !text.contains(char::is_lowercase)
-}
-
-fn has_a_course<S: std::hash::BuildHasher>(
-    expression: &PrereqExpr,
-    courses: &HashMap<String, Course, S>,
-) -> bool {
-    match expression {
-        PrereqExpr::Course(text) => names_a_course(text, courses),
-        PrereqExpr::All(parts) | PrereqExpr::Any(parts) => {
-            parts.iter().any(|part| has_a_course(part, courses))
-        }
-    }
 }

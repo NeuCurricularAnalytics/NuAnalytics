@@ -120,23 +120,10 @@ fn test_plan_generation_stats() {
     };
 
     let generator = PlanGenerator::new(&program.requirements, &program.courses, config);
-    let (plans, stats) = generator.generate_all();
-
-    // Stats should reflect actual generation
-    assert_eq!(
-        stats.plans_generated,
-        plans.len(),
-        "Stats should match actual plans"
-    );
-
-    // If we hit the limit, truncation should be detected
-    if plans.len() >= 1000 {
-        assert!(stats.was_truncated(), "Should detect truncation");
-    }
-
-    println!("Generated {} plans", stats.plans_generated);
-    println!("Total possible: {}", stats.total_possible);
-    println!("Variable requirements: {}", stats.variable_requirements);
+    let (plans, stats) = (generator.generate_all(), generator.get_stats());
+    assert!(!plans.is_empty() && plans.len() <= 1000);
+    assert!(stats.total_possible >= plans.len());
+    assert_eq!(stats.requirement_choices.len(), stats.variable_requirements);
 }
 
 /// Test plan variant deduplication
@@ -180,7 +167,7 @@ fn test_plan_deduplication() {
 
     // Plans should be equivalent
     assert!(
-        plan1.is_equivalent_to(&plan2),
+        plan1.fingerprint() == plan2.fingerprint(),
         "Plans with same courses should be equivalent"
     );
     assert_eq!(plan1.fingerprint(), plan2.fingerprint());
@@ -211,7 +198,7 @@ courses:
             ignore_duplicates,
             ..Default::default()
         };
-        let (plans, _) =
+        let plans =
             PlanGenerator::new(&program.requirements, &program.courses, config).generate_all();
         let mut courses: Vec<_> = plans.iter().map(PlanVariant::fingerprint).collect();
         courses.sort_unstable();
@@ -379,7 +366,7 @@ fn test_selected_plans_collection() {
             courses.len() as f32 * 3.0,
         ),
         score: PlanScore::default(),
-        schedule: TermPlan::new(8, false, 15.0),
+        schedule: TermPlan::new(8, false),
         course_metrics: HashMap::new(),
     };
 

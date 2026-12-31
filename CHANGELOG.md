@@ -9,7 +9,9 @@ project uses semantic versioning.
 What a degree asks for and leaves open can be read from its requirements, without its plans, and
 the HTML report shows it in charts. Completion demographics have three new measures, and a report
 can show who graduates. The complexity, delay and credits of plans are those of 0.8.0, except for
-degrees that write a prerequisite in one of the two ways under "Fixed".
+what is under "Fixed — plans and metrics": of 1,088 real degrees, those with a requirement that has
+`groups`, with a prerequisite written in one of two ways, or of a school that does not count in
+credits of about 3 to a course.
 
 ### Changed — representation ratios with `major_num`
 - `get_completion_demographics` now applies `major_num` to the baseline too. The baseline
@@ -20,179 +22,213 @@ degrees that write a prerequisite in one of the two ways under "Fixed".
 - An answer with results names the majors its baseline counts in `baseline_majors`: `first`,
   `second` or `both`, or null when no baseline was asked for.
 
-### Added
-- **Elective share**: the part of a degree's credits a student fills by choosing from a pool
-  of five or more courses or from an open slot, with the credits it is made of. It comes
-  from the degree's requirements, not its plans, so sampling does not change it. It is in
-  `document_metrics` in `analyze_degree` and `compare_degrees`, in the report JSON under
-  `analysis.metrics`, and in what `degree analyze` prints. `elective_min_options` changes
-  the five: an argument over MCP, and `--elective-min-options` or the setting
-  `degree_analysis.elective_min_options` for `degree analyze`.
-- **Either/or and fixed credits** beside it: `either_or_credits` come from a choice of fewer
-  than five options, such as "MATH 156 or MATH 160", or of one path among several, and
-  `fixed_credits` leave no choice. With `pool_credits` and `open_credits` they add up to
-  `laid_out_credits`.
-- **Major elective share** and credits: `major_elective_share` is the elective share within
-  the requirements tagged `major` or `supporting`. General education and free electives are
-  often the same across a school, so this is the figure that tells its programs apart.
-- **Free elective share** and credits: the part of a degree any course at all can fill, which
-  is the room for a minor or a second major. A block that fills the degree to its total
-  counts only what is needed, and `undecided_elective_blocks` lists the ones whose document
-  does not say whether they do.
-- **Credit composition**: `credit_composition` divides a degree into major required, major
-  elective, other elective, other required and `not_modeled`, which is what the degree states
-  and its requirements do not lay out. They are shares that add up to 1.
-- **Nominal choice**: the number of ways a student can fill the major, as
-  `nominal_choice_ways` and, for comparing degrees, `nominal_choice_bits`, its base-2
-  logarithm. `nominal_choice_by_requirement` says where the choice comes from,
-  `major_open_credits` what cannot be counted, and `short_pools` which requirements list fewer
-  courses than they ask for.
-- **Effective choice**: how many of those ways have every prerequisite in them, so that no
-  course has to be added, as `effective_choice_ways`, `effective_choice_bits` and
-  `usable_choice_share`. Where every way needs an extra course, it counts the ways that need
-  the fewest, and `courses_to_add` says how many. The count is exact for nearly every degree and
-  estimated for the largest. `usable_options` says for each option of a requirement whether it
-  works with every, some or no other choice, what it needs and why it does not always work.
-  `needs_set_aside` and `incomplete_requirements` name the required courses and requirements
-  that need a course no choice gives them. The lists by requirement are in `analyze_degree` and
-  the report JSON, and not in `compare_degrees`.
-- **Coefficient of variation** of complexity, delay and credits over a degree's plans: how
-  much a student's choices change each. As `cv` in `analyze_degree`, `get_stored_analysis`,
-  `db query metrics`, the report JSON and the school report, as `complexity_cv`, `delay_cv` and
-  `credits_cv` for stored runs in `compare_degrees` and `get_degree`, and in what `degree
-  analyze` prints. It is worked out from the mean and the standard deviation when a run is read,
-  so stored runs have it too. Null for fewer than two plans.
-- **Blocking share of complexity**, with `total_delay` and `total_blocking`, over all plans and
-  for each selected plan: how much of a degree's complexity comes from courses that hold up
-  others, and not from long sequences. `highest_blocking_course` names the course that holds up
-  the most in the most plans. In `analyze_degree`, `get_stored_analysis`, `db query metrics`,
-  the report JSON, the school report and what `degree analyze` prints; `compare_degrees` has the
-  share and the course. A run stored before 0.9 has none of them.
-- **Prerequisite share**: the part of a degree's courses that have a prerequisite recorded.
-  Where it is low, complexity is close to a count of courses, and the document probably leaves
-  prerequisites out. `degree audit` and `audit_degree` warn below 15% and add a note up to 25%
-  (`prerequisite_share_warning` and `prerequisite_share_note` in the configuration or as
-  arguments), `compare_degrees` repeats the warning, and it is in `document_metrics`.
+### Added — metrics of a degree
+- **Requirement metrics**, in `document_metrics` (`analyze_degree`, `compare_degrees`), in the
+  report JSON under `analysis.metrics`, and in what `degree analyze` prints. They need no plans, so
+  sampling does not change them and stored programs have them too.
+  [Requirement metrics](docs/requirement-metrics.md) explains each:
+  - **elective share** of the degree and of the major, with the credits by kind (fixed, either/or,
+    pool, open) and the **credit composition**;
+  - **free elective share**, the room for a minor, with the blocks that do not say whether they fill
+    the total;
+  - **nominal choice**, the number of ways to fill the major, and **effective choice**, how many of
+    them need no extra course; for each option, whether it can be used and what it needs;
+  - **prerequisite share**, how many courses have a prerequisite recorded.
+
+  `elective_min_options` (an argument over MCP, `--elective-min-options`, or a setting) changes how
+  many options make an elective, 5 by default.
+- **Coefficient of variation** (`cv`) of complexity, delay and credits: how much a student's choices
+  change each. Stored runs have it too.
+- **Blocking share of complexity**, with `total_delay`, `total_blocking` and
+  `highest_blocking_course`: how much of a degree's complexity comes from courses that hold up
+  others. A run stored before 0.9 has none of them.
 - **Audit score**: `audit_degree` and `degree audit` list signs of a mistake in the document as
-  `findings`, each with a severity from 3 (likely wrong) to 1 (a note), a `code` and a
-  `message`: courses that are not defined, requirements that their courses cannot fill, credits
-  that are not those stated, missing prerequisites, few prerequisites and very long chains.
-  `score` adds up the squared severities and `worst_severity` is the highest. An audit no longer
-  passes with a finding of severity 3. `degree audit` with several files ends with a list of
-  them, those to look at first at the top.
-- **Charts in the HTML report**, in a new section "Choice and Credits". Each states its result,
-  shows its figures when you point at it, and has them in a table. They are read from the degree
-  document, so the report of a stored program (`db report`, `render_stored_report`) has them too.
-  They show how the whole degree divides (what the major requires, what it leaves to choose, and
-  the same for the rest), the elective share of the degree and of the major, the credits of
-  every requirement by the kind of choice it leaves, the room for free electives, the number of
-  ways to fill each requirement of the major, and which of its options can be used, with what the
-  others need.
-  Another chart, under "Metric Distributions", has complexity, longest delay and credits on one
-  axis, to see which of them a student's choices change most. One more splits each selected
-  plan's complexity into delay and blocking, for a fresh run.
-- **Graduates in the HTML report**, with `--include-demographics` on `degree analyze` and
-  `db report`, and `include_demographics` on `render_degree_report` and `render_stored_report`: who
-  completes the program, compared with the whole school, from the IPEDS completions in the
-  database, how the representation of women changed over the years, how each racial and ethnic
-  group is represented, and how often women and men choose the field. It says what is left out,
-  such as second majors, and names other CIP codes when the program's has no graduates. It needs
-  the degree's `unitid`, or a school's code. Off by default, and a report without it needs no
-  database, as before.
-- **A script that downloads the yearly IPEDS files**, `scripts/ipeds_download.py`: the newest year
-  or the ones you name, checked before they are saved. It ends with the command that imports them.
-- **Normalized percentage of women** (and men) in completion demographics:
-  `normalized_pct` on those two rows, at every grouping. 50 means their share of the field
-  equals their share of all graduates and less means underrepresented, so schools with
-  different gender mixes can be compared. At a school where women earn 56% of all degrees
-  and 16% of those in computer science, it is 14.
-- **Pooled URM parity**: completion demographics end with a `URM` row that adds up the
-  underrepresented minority groups and compares them as one. Averaging the groups' ratios
-  gives a wrong figure. The row is marked `pooled: true`, because its graduates are in their
-  own rows too, and `small_n` says whether the field is too small for its ratio to mean much.
-  `urm_groups` and `small_n_cutoff` (`--urm-groups`, `--small-n-cutoff`) change the groups,
-  which definitions disagree on, and the cutoff. Code that adds up every row must skip this
-  one.
-- **Uptake** in completion demographics: `uptake_pct` on every row is the percentage of the
-  group's graduates who took the field, and `uptake_ratio_men_women` compares men's with
-  women's. Shares can hide growth: from 2022 to 2025, women's share of US computer science
-  bachelor's degrees rose from 21% to 23%, while the part of women graduates who took one
-  rose by 39%.
+  `findings`, each with a severity from 3 (likely wrong) to 1 (a note), and add them up. An audit no
+  longer passes with a finding of severity 3. With several files, `degree audit` ends with those to
+  look at first. A low prerequisite share is one of the findings; `prerequisite_share_warning` and
+  `prerequisite_share_note` set its limits.
+
+### Added — reports
+- **Charts** in the [HTML report](docs/degree-report.md): how the degree divides, the elective share,
+  credits by requirement, free electives, the choice in the major and how much of it is usable, which
+  figure the choices change most, and delay against blocking. Each states its result and has its
+  figures in a table. Reports of stored programs have those about the requirements.
+- **Graduates**, with `--include-demographics` on `degree analyze` and `db report`, and
+  `include_demographics` on `render_degree_report` and `render_stored_report`: who completes the
+  program, compared with the whole school, from the IPEDS completions in the database. Off by
+  default, and a report without it needs no database. The bundled samples state the codes it needs
+  (`unitid` and `cip_code`), so it can be tried on them.
+
+### Added — demographics and IPEDS
+- Completion demographics have a **normalized percentage** of women and men (`normalized_pct`), a
+  pooled **`URM`** row, and **uptake** (`uptake_pct`, `uptake_ratio_men_women`).
+  [Reading the database](docs/database/reading.md#who-earns-the-degrees) explains them. The `URM` row
+  is marked `pooled: true` and its graduates are in their own rows too, so code that adds up every
+  row must skip it. `--urm-groups` and `--small-n-cutoff` change it.
 - `group_by=cip` rows have `baseline_completions`, the count behind `baseline_pct`.
 - `db query demographics --major-num <1|2>` counts first or second majors only, as
   `major_num` does over MCP.
+- `scripts/ipeds_download.py` downloads the yearly IPEDS files, the newest year or the ones you name,
+  and checks them before they are saved.
 
 ### Security
 An audit of the whole version, with documents made to do harm. Any signed-in member of a shared
 database can store one. No figure of a real degree changes.
-- A prerequisite with some alternatives and thousands of other courses took minutes, a pool such as
-  "2,499 of 2,500" 38 seconds, and fifty pools of "300 of 600" 1.7 GB. All are bounded now.
-- A YAML file whose aliases (`*name`) stand for more than 50 MB of text is refused. 243 KB could end
-  the MCP server.
+- **Documents that filled the memory or took minutes are bounded or refused**: a prerequisite with
+  thousands of courses beside alternatives, pools such as "2,499 of 2,500", YAML aliases (`*name`)
+  that stand for more than 50 MB of text, more than 20,000 credits, a course of negative credits, and
+  prerequisites that ask for more than 500 courses in a row. Several could end the MCP server.
 - Plan CSVs, `index.csv` and the other files beside a report are not written through a link. A
   folder that someone else made could have one there.
 - A name that a spreadsheet would run as a formula (`=…`, `+…`, `-…`, `@…`) is marked as text in the
   CSV files, and `planner` reads it as it was.
-- Names from the database can no longer write control characters to the terminal, and marks that turn
-  the direction of text are replaced too, in file names as well.
+- Text of a degree or from the database can no longer write control characters to the terminal, and
+  marks that turn the direction of text are replaced too, in file names as well.
+
+### Fixed — plans and metrics
+- **A requirement with groups takes what the groups ask for.** "One course from each of two areas"
+  (`groups_required: 2`, `per_group: 1`), with no `count`, put every course of every group in every
+  plan: 90 units in the plans of a degree of 48, with nearly three times the complexity. Where there
+  was a `count`, a plan could take all of it from one group. A course that is in two groups counts for
+  the one that needs it, and a list to take credits from covers its groups too, unless the credits are
+  too few for that. 30 of the 1,088 corpus degrees change, half of them by much. Analyze and import
+  again any degree that has `groups`.
+- **Every metric has a true median, and its mean.** Of credits, chain length, and the delay, blocking
+  and centrality of a course, the mean was stored as the `median`, and a standard deviation from it as
+  the quartiles. With more than 1,000 plans the other medians could come from 1,000 of them. The report
+  JSON, the database and MCP now have both of all, and a report of an older run says "Mean" where it
+  has no median. `calc_strategy` and `--calc-strategy` were only recorded, and now choose
+  [which one is shown](docs/degree.md#median-and-mean).
+- **Filler courses are about the size of the school's courses.** They were 3 credits everywhere, so a
+  degree of 4,200 units, 100 to a course, had 837 filler courses in a plan and 137 terms, and now has
+  28 and 8. Terms are filled by the same measure. 47 of the 1,088 corpus degrees change: those whose
+  usual course carries less than 2 credits or more than 5. The last filler course still takes what is
+  left, now also half a credit, so filler never takes a plan past its total.
+- **A degree of quarters is planned over 12 terms**, as `planner` does. It was planned over 8, as
+  semesters are, so a degree of 180 quarter credits had plans of 9 terms with 20 credits in each. The
+  terms and schedules of 56 corpus degrees with `system_type: quarter` change, and with them which plan
+  of some is the shortest or longest. The metrics over all plans do not.
+- **The longest path names every course on it.** The course after next can have the same delay as the
+  next, and the path skipped to it: a plan of delay 10 listed 8 courses. This was in the HTML report,
+  the plan CSVs, `critical_path` over MCP and what `planner` prints, for one selected plan in four. In
+  `planner` the path could also differ from run to run. No metric changes.
+- `--include` and `include_courses` no longer hang on a degree with many ways back to its first
+  courses. The search took twice as long for every level. It no longer avoids a course for the sake
+  of a corequisite that one of several alternatives has.
+- A course that the document does not define counts 3 credits in a list to take credits from, as it does
+  in the plan. It was 4 there.
+- A `category` in capitals, `Major`, counts for the plans too. It was read as no category there, and
+  as `major` by the requirement metrics.
+- Interchangeable courses (`{MATH156, MATH160}`) written inside a group stand in for each other as
+  prerequisites, as anywhere else in the requirements.
+- `corequisites: CS102`, a text and not a list, is that course. It was dropped without a word.
+- `degree trim` keeps courses that carry credits where a list states credits, and the prerequisites
+  of a course whose key has a space in it.
+- **A bundle in a prerequisite is all of its courses.** `[CHEM111, CHEM111L]` was taken for a
+  minimum grade and removed, so the course had no prerequisite and `validate` said nothing.
+- **A prerequisite item that is an expression keeps its meaning.** `{"and": ["A", "B | C"]}` was read
+  as "A and B, or C", so a plan could take a course with only C. 0.6.0 had fixed the same for
+  `{"or": ["B", "C"]}` as an item.
+- **An exported plan CSV names the prerequisites its metrics used.** Where a course has
+  alternatives the file named the first one in the plan, and the metrics took the one more of
+  the plan refers to, so `planner` read another complexity from it. No metric changes. A plan with
+  corequisites still differs: `planner` counts them and `degree analyze` does not.
 - A pool with course keys in small letters beside a bundle had no fixed order: the same file could
   give other plans each time, or stop with an error.
-- A quotation mark in a course id no longer keeps the curriculum graphs from being drawn.
+- `degree audit` and `degree analyze` no longer hang on a degree where every course needs one of
+  two before it, term after term. Where a course's branches are too many to list, the audit shows its
+  shortest chain, and where a degree's are, it says how many courses it did not check
+  (`deep_chains_not_checked`).
+- Centrality is counted in one pass over the courses, with the same values, and a list of
+  interchangeable courses is kept once: 4,000 names took 1.3 GB.
 
-### Fixed
+### Fixed — reports and messages
+- **The report and graphs of a stored program no longer show complexity 0 for every course.** A stored
+  run keeps no metrics of single courses in a plan. The graph leaves them out now, and a plan CSV
+  written over MCP leaves the cells empty.
+- **The curriculum graph draws the prerequisites the metrics used**, those of the plan CSV beside it.
+  Where a course has alternatives it drew the first one written, so a step of the longest path could
+  have no line.
+- Printed and as a PDF, the graph fits the page. The last terms were cut off. A degree report takes
+  more pages, since the browser used to shrink all of it for the wide graph.
+- Graph columns say "Term", also for schools with quarters; term cards show the credits of
+  placeholders; "Total Credits" keeps its half credits; and the rows of the planner's table have a
+  colored edge where they were filled red, orange or green.
+- Placeholders in a plan CSV are named after no school's requirements: `AC01` is "AC Elective". It was
+  "Gen Ed Citizenship" in the plans of every school.
+- The total complexity in a quarter plan's CSV is the sum of its rows, as in the planner's.
+- `planner` reads a curriculum with the word "Courses" in its name.
+- `_summary.jsonl` stays valid when a name has a control character, and a Markdown report no longer
+  fills in a name written as `{{…}}`.
 - The programs that `get_completion_demographics` lists as inside the same numbers
   (`shared_cip`) no longer include certificates beside a bachelor's degree: they are counted at
   another award level. A program is a minor when its degree type is one, whatever its name says.
 - The IPEDS award level is known for more degree types, such as `BCS`, `ScB`, `BSBA`, `BTech` and
   `PhD`. Demographics for a program with one of them needed `award_level` before.
 - **`index.csv` stays whole when several processes write it.** Two rows could join into one
-  broken line, `scripts/analyze-batch.sh` could write the header more than once, and a
-  second batch started in the same folder could damage a row of the first.
-- Tables (`--format table`) name the parts of an answer they leave out, such as `cross_tab`,
-  and no longer pass control characters from the database on to the terminal.
+  broken line, and a second batch started in the same folder could damage a row of the first.
+- Tables (`--format table`) name the parts of an answer they leave out, such as `cross_tab`.
 - `get_course_detail` lists the courses that depend on a course in the same order every time.
-- **An exported plan CSV names the prerequisites its metrics used.** Where a course has
-  alternatives the file named the first one in the plan, and the metrics took the one more of
-  the plan refers to, so the file did not add up to its own complexity column, and
-  `planner` read another complexity from it. Interchangeable courses count now too. No
-  metric changes. A plan with corequisites still differs: `planner` counts them and
-  `degree analyze` does not.
-- **A bundle in a prerequisite is all of its courses.** `[CHEM111, CHEM111L]` was taken for a
-  minimum grade and removed, so the course had no prerequisite and `validate` said nothing.
-  Four courses of three corpus degrees are written so. Import a program with one again.
-- **A prerequisite item that is an expression keeps its meaning.** A document that writes
-  `{"and": ["A", "B | C"]}` was read as "A and B, or C", so a plan could take a course with
-  only C. 0.6.0 had fixed the same for `{"or": ["B", "C"]}` as an item. 44 courses of 10 of
-  the 1,088 corpus degrees are written so, and their figures move. A program imported before
-  has the wrong reading stored: import it again.
-- A degree that states more than 20,000 credits, or a course with negative credits, is refused
-  when it is read. Either could fill the machine's memory with placeholder courses.
-- `config set` refuses a number too large for the configuration file. It wrote one, and the
-  file could not be read again.
-- Centrality is counted in one pass over the courses. The values are the same; a degree with
-  very many prerequisite paths no longer takes minutes for it.
-- `degree audit` and `degree analyze` no longer hang on a degree where every course needs one of
-  two before it, term after term: the search for the shortest prerequisite chain walked every
-  way to a course, and now answers once for each. No result changes. Where a course's branches
-  are too many to list, the audit shows its shortest chain, and where a degree's are, it says
-  how many courses it did not check (`deep_chains_not_checked` in `audit_degree`).
-- An entry of interchangeable courses, `{A, B, C, …}`, is kept once in memory. A copy for each
-  of its courses took 1.3 GB for 4,000 names.
-- A degree whose prerequisites ask for more than 500 courses in a row is refused when it is
-  read. A chain of 2,000 ended the MCP server. No corpus degree asks for more than 13.
-- A degree's text can no longer write control characters to the terminal from any of the
-  `degree` commands.
-- `degree convert` and `degree trim` say how many minimum grades (`CS165[C]`) their copy leaves out,
-  as do `convert_degree` and `trim_degree`. They went without a word.
+- A quotation mark in a course id no longer keeps the curriculum graphs from being drawn.
+- `degree convert` and `degree trim` (and `convert_degree`, `trim_degree`) say how many minimum grades
+  (`CS165[C]`) their copy leaves out. They went without a word.
 - A course named with `--include` or `include_courses` that the document does not define is named in
   a warning. It was taken as a placeholder of 3 credits, a misspelled one too.
-- `validate` no longer calls a course optional that an `all` requirement has in a bundle, such as
-  `[CHEM111, CHEM112]`.
-- `config set level` refuses a level that does not exist.
+- `validate` no longer calls a course optional that an `all` requirement has in a bundle.
+- `config set` refuses a log level that does not exist, and a number too large for the configuration
+  file. It wrote one, and the file could not be read again.
 - Output cut off by another command, as with `| head`, ends quietly and not with a panic.
-- The documentation says what it left out or had wrong, among them: the `cip_code`, `unitid` and
-  `degree_type` of a degree, that a course both listed and excluded is left out of the plans, that the
-  MCP tools do not read the configuration, and how `planner` counts corequisites.
+
+### Fixed — database
+- Dated versions of one program count as one for `degree analyze --from-db` and `db report --degree`,
+  which take the newest, as the MCP tools do, for a `degree_id` and for a part of a name. They refused
+  the `degree_id` as ambiguous.
+- `db report` finds programs of schools outside the US: `--school` takes a reference such as
+  `ca:university-of-toronto`, and an exact `program_key` in `--degree` needs no school.
+- The plans of a stored run have one order everywhere, so "sample 2" of a report is the second one
+  that `get_stored_analysis` lists.
+- A search for programs or schools that stops at its limit says `truncated: true`: 20 of a school's 35
+  programs came with a `count` of 20. A list of schools `--with-programs` gives the total instead.
+- `db import --dry-run` and `import_degree` count the rows that would be written. They counted all rows
+  of a program that was skipped.
+- `db prune` and `db validate` refuse to go on when the backend cut an answer short.
+- A failed call says what to do next, as `db status` does (`next_steps` in JSON).
+
+### Fixed — degree files and settings
+- `convert_degree` marks free electives that fill the total, as `degree convert` does, and names them in
+  `fills_to_total_set_on`. The same file gave another document, and other plans, over MCP.
+- `degree trim`, `convert` and `normalize` refuse to replace their input however its path is written.
+  `-o ./a.yaml` replaced `a.yaml`, and so did a way through a folder that is not there yet. They do
+  not write through a link either.
+- `validate` no longer warns that the credits cannot add up when free electives fill the total.
+- `degree audit` and `audit_degree` have one rule for what passes, with the same default: a chain of 4
+  courses is deep. Over MCP it was 3. They also find the courses of a major whose
+  keys hold a school's code, such as `CSCIA125`. In 18 corpus degrees the audit looked at none.
+- `degree normalize` writes the courses in one order. It changed from run to run.
+- A setting that the user file leaves out has the default that
+  [the documentation](docs/config.md) gives: a file with only an endpoint turned the database off.
+  0.8 could also save `enabled = false` into such a file, which stays after the upgrade: if a command
+  says that the database is disabled, `config set database.enabled true` turns it on. The key is new.
+- `config` takes `-` for `_` in every key, and in the name of a section.
+
+### Removed from the library
+Public items of the crate that nothing in the program used: the statistics strategies and shared
+aggregator, `ReportFormat`, `CurriculumGraphRenderer`, `PlanExportConfig`, `MetricsExporter`,
+`PlanValidator` (now `check_plan`), `GenEdSummary`, the cross-listing helpers of `Course` and
+`DegreeProgram`, several accessors of `School`, `Plan` and `CourseGraph`, the logger's switches with the
+feature `verbose`, `CipCode`, `StoredDegree`, `GetInstitutionRequest`, `CsvExporter`,
+`Config::merge_defaults`, `DbClient::auth_path` and `persist_session`, `is_relevant_cip`, the types of
+the box plots, `AggregatorConfig`, `CourseAggregator` and the quantile reservoirs, and
+`ValidationWarning::IsolatedCourse`. `build_import_plan` and `DatabaseError::to_json` take one more
+argument, and `DatabaseError` has the variant `Truncated`.
+
+### Documentation
+- `docs/degree.md` is split: [requirement metrics](docs/requirement-metrics.md) and
+  [the degree report](docs/degree-report.md) have pages of their own.
+  [Reading the database](docs/database/reading.md) is the guide to `db query` and `db report`, which
+  was in the design notes.
+- The degree format says which fields the plans do not apply yet, such as `distinct_subjects`. It said
+  that `include` replaces `pattern`; a pool has what matches either.
 
 ## [0.8.0] — 2026-12-30
 

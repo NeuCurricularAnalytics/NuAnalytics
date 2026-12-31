@@ -3,16 +3,13 @@
 //! Generates curriculum reports in HTML format with grid-based visualization.
 //! The generated HTML is self-contained with embedded CSS and JavaScript.
 
-use crate::core::metrics::CourseMetrics;
 use crate::core::report::markup::{escape_html, fill_template};
 use crate::core::report::visualization::{
-    spec_from_report_context, CurriculumGraphRenderer, VanillaJsRenderer,
+    complexity_level, spec_from_report_context, VanillaJsRenderer,
 };
 use crate::core::report::{ReportContext, ReportGenerator};
 use std::error::Error;
 use std::fmt::Write;
-use std::fs;
-use std::path::Path;
 
 /// Embedded HTML report template
 const HTML_TEMPLATE: &str = include_str!("../templates/report.html");
@@ -31,11 +28,6 @@ impl HtmlReporter {
     #[allow(clippy::unused_self)]
     fn render_template(&self, ctx: &ReportContext) -> String {
         let summary = ctx.summary;
-        let delay_path = if summary.longest_delay_path.is_empty() {
-            "N/A".to_string()
-        } else {
-            summary.longest_delay_path.join(" → ")
-        };
         // Term columns + SVG edges + JS
         let graph = VanillaJsRenderer.render(&spec_from_report_context(ctx, "main"));
 
@@ -61,7 +53,7 @@ impl HtmlReporter {
                     "highest_centrality_course",
                     escape_html(&summary.highest_centrality_course),
                 ),
-                ("longest_delay_path", escape_html(&delay_path)),
+                ("longest_delay_path", escape_html(&ctx.delay_path())),
                 ("term_schedule", Self::generate_schedule_html(ctx)),
                 ("course_metrics", Self::generate_metrics_html(ctx)),
                 ("curriculum_graph", graph),
@@ -100,15 +92,6 @@ impl HtmlReporter {
             );
         }
 
-        // Add unscheduled courses if any
-        if !ctx.term_plan.unscheduled.is_empty() {
-            let _ = writeln!(
-                html,
-                "<tr class=\"unscheduled\"><td>⚠️</td><td>{}</td><td>-</td></tr>",
-                escape_html(&ctx.term_plan.unscheduled.join(", "))
-            );
-        }
-
         html
     }
 
@@ -116,34 +99,18 @@ impl HtmlReporter {
     fn generate_metrics_html(ctx: &ReportContext) -> String {
         let mut html = String::new();
 
-        // Sort courses by complexity (descending)
-        let mut courses: Vec<_> = ctx.plan.courses.iter().collect();
-        courses.sort_by(|a, b| {
-            let ma = ctx.metrics.get(*a).map_or(0, |m| m.complexity);
-            let mb = ctx.metrics.get(*b).map_or(0, |m| m.complexity);
-            mb.cmp(&ma)
-        });
-
-        for course_key in courses {
-            let course = ctx.school.get_course(course_key);
-            let metrics = ctx.metrics.get(course_key);
-
-            let course_key = escape_html(course_key);
-            let name = escape_html(course.map_or("-", |c| &c.name));
-            let credits = course.map_or(0.0, |c| c.credit_hours);
-            let (complexity, blocking, delay, centrality) =
-                metrics.map_or((0, 0, 0, 0), CourseMetrics::as_export_tuple);
-
-            // Add complexity class for color coding
-            let complexity_class = match complexity {
-                0..=5 => "low",
-                6..=15 => "medium",
-                _ => "high",
-            };
-
+        for row in ctx.course_rows() {
             let _ = writeln!(
                 html,
-                "<tr class=\"complexity-{complexity_class}\"><td>{course_key}</td><td>{name}</td><td>{credits:.1}</td><td>{complexity}</td><td>{blocking}</td><td>{delay}</td><td>{centrality}</td></tr>"
+                "<tr class=\"complexity-row-{}\"><td>{}</td><td>{}</td><td>{:.1}</td><td>{}</td><td>{}</td><td>{}</td><td>{}</td></tr>",
+                complexity_level(row.complexity),
+                escape_html(row.key),
+                escape_html(row.name),
+                row.credits,
+                row.complexity,
+                row.blocking,
+                row.delay,
+                row.centrality
             );
         }
 
@@ -158,12 +125,6 @@ impl Default for HtmlReporter {
 }
 
 impl ReportGenerator for HtmlReporter {
-    fn generate(&self, ctx: &ReportContext, output_path: &Path) -> Result<(), Box<dyn Error>> {
-        let report_content = self.render(ctx)?;
-        fs::write(output_path, report_content)?;
-        Ok(())
-    }
-
     fn render(&self, ctx: &ReportContext) -> Result<String, Box<dyn Error>> {
         Ok(self.render_template(ctx))
     }
@@ -253,7 +214,7 @@ mod tests {
         dag.add_course("CS201".to_string());
         dag.add_prerequisite("CS201".to_string(), "CS101");
 
-        let mut term_plan = TermPlan::new(8, false, 15.0);
+        let mut term_plan = TermPlan::new(8, false);
         term_plan.terms[0].add_course("CS101".to_string(), 3.0);
         term_plan.terms[1].add_course("CS201".to_string(), 4.0);
 
@@ -320,6 +281,68 @@ mod tests {
         assert!(html.contains("CS201"));
     }
 
+    /// The color of a row is a line at its side. As the class of the badges, which fills them, it
+    /// was behind all of the text.
+    #[test]
+    fn a_row_has_the_class_of_rows() {
+        let (school, plan, degree, metrics, summary, dag, term_plan) = create_test_context();
+        let ctx = ReportContext::new(
+            &school,
+            &plan,
+            Some(&degree),
+            &metrics,
+            &summary,
+            &dag,
+            &term_plan,
+        );
+        let html = HtmlReporter::new().render(&ctx).unwrap();
+        assert!(html.contains("<tr class=\"complexity-row-low\"><td>CS201</td>"));
+        assert!(html.contains(".complexity-row-low td:first-child { border-left"));
+    }
+
+    /// Whoever wrote the curriculum chose its name, and may have made the folder.
+    #[test]
+    fn a_report_is_not_filled_from_its_values_nor_written_through_a_link() {
+        use crate::core::report::MarkdownReporter;
+        let (school, mut plan, degree, metrics, summary, dag, term_plan) = create_test_context();
+        plan.name = "{{institution}}".to_string();
+        let ctx = ReportContext::new(
+            &school,
+            &plan,
+            Some(&degree),
+            &metrics,
+            &summary,
+            &dag,
+            &term_plan,
+        );
+        let text = MarkdownReporter::new().render(&ctx).unwrap();
+        assert!(
+            text.starts_with("# Curriculum Report: {{institution}}\n"),
+            "{text}"
+        );
+
+        let dir = tempfile::tempdir().expect("a folder");
+        let page = dir.path().join("new/report.html");
+        HtmlReporter::new().generate(&ctx, &page).expect("writes");
+        assert!(page.exists());
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(&page, &link).expect("links");
+            let written = [
+                HtmlReporter::new().generate(&ctx, &link),
+                MarkdownReporter::new().generate(&ctx, &link),
+                crate::core::report::PdfReporter::with_converter("true").generate(&ctx, &link),
+            ];
+            for refused in written {
+                assert!(refused
+                    .expect_err("a link")
+                    .to_string()
+                    .contains("is a link"));
+            }
+        }
+    }
+
     #[test]
     fn test_no_value_of_a_curriculum_is_read_as_markup() {
         use crate::core::report::markup::{assert_hostile_is_escaped, HOSTILE};
@@ -342,9 +365,8 @@ mod tests {
         summary.longest_delay_path = vec![key.clone()];
         let mut dag = DAG::new();
         dag.add_course(key.clone());
-        let mut term_plan = TermPlan::new(8, false, 15.0);
-        term_plan.terms[0].add_course(key.clone(), 3.0);
-        term_plan.unscheduled = vec![key];
+        let mut term_plan = TermPlan::new(8, false);
+        term_plan.terms[0].add_course(key, 3.0);
 
         let ctx = ReportContext::new(
             &school,

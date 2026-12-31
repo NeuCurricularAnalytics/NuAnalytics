@@ -91,7 +91,7 @@ Resets every value to its default, after asking for confirmation.
 
 ## Keys
 
-Keys are accepted bare (`level`) or with their section (`logging.level`).
+Keys are accepted bare (`level`) or with their section (`logging.level`), and with `-` for `_`.
 
 | Key | Section | Meaning |
 |---|---|---|
@@ -103,23 +103,21 @@ Keys are accepted bare (`level`) or with their section (`logging.level`).
 | `auth_file` | `database` | Where `db login` saves the session. A session belongs to the endpoint it was made for: after changing `endpoint`, or upgrading from a version before 0.8.0, run `db login` once. In the user file it may use `$NU_ANALYTICS`. |
 | `management_key` | `database` | A Supabase personal access token, used only by `db exec-sql` and plain `db bootstrap` on Supabase cloud. It opens your whole Supabase account, so `config` prints it as `********`. `config get management_key` prints it in full. |
 | `project_ref` | `database` | The Supabase cloud project reference those two commands use. Leave blank for a self-hosted backend. |
+| `enabled` | `database` | `false` turns every database feature off. Default `true`. Before 0.9, a file that did not name it could be saved with `false`: if a command says that the database is disabled, set it to `true`. |
 | `metrics_dir` | `paths` | Where `planner` and `degree analyze` write metrics. |
 | `reports_dir` | `paths` | Where reports are written. |
 | `prerequisite_chain_threshold` | `audit` | `degree audit` flags prerequisite chains at least this long. Default 4. |
 | `prerequisite_share_warning` | `audit` | `degree audit` warns when less than this part of the courses have a prerequisite recorded. Default 0.15. |
 | `prerequisite_share_note` | `audit` | From there up to this part it adds a note. Default 0.25. |
-| `calc_strategy` | `degree_analysis` | `median` (default) or `mean`. It is only recorded with the run: every report carries both. |
+| `calc_strategy` | `degree_analysis` | `median` (default) or `mean`: which one `degree analyze` and the HTML reports show where there is [room for one](degree.md#median-and-mean). Both are always stored. |
 | `max_plans` | `degree_analysis` | The most plans `degree analyze` analyzes. A degree with more is sampled; [Which plans](degree.md#which-plans) says how. Default 1000. |
 | `sample_plan_count` | `degree_analysis` | How many random plans to export in full (term schedules and CSVs). Statistics use every analyzed plan regardless. Default 5. |
 | `ignore_duplicates` | `degree_analysis` | Skip a plan whose set of courses equals one already analyzed. Default `true`. |
-| `elective_min_options` | `degree_analysis` | For `degree analyze` and `db report`: how many options a requirement must offer for its credits to count as elective. A choice from fewer is an either/or. [What the requirements leave open](degree.md#what-the-requirements-leave-open) explains the figures it changes. Over MCP it is an argument of `analyze_degree` and `compare_degrees` instead, and the reports made there use 5. Default 5. |
+| `elective_min_options` | `degree_analysis` | For `degree analyze` and `db report`: how many options a requirement must offer for its credits to count as elective. A choice from fewer is an either/or. [Requirement metrics](requirement-metrics.md) explains the figures it changes. Over MCP it is an argument of `analyze_degree` and `compare_degrees` instead, and the reports made there use 5. Default 5. |
 | `sampling_strategy` | `degree_analysis` | Which plans to analyze when there are more than `max_plans`: `shuffled` (default), a random sample, or `sequential`, the first ones in order, which favours the options listed first. `stratified` is accepted but behaves as `shuffled`. |
 
 `project_ref` is never derived from `endpoint`: a custom-domain cloud project has no
 `.supabase.co` in its URL, and a self-hosted host would give a meaningless value.
-
-The files also accept `[database] enabled = false`, which turns every database feature
-off; it has no `config set` key.
 
 ## Command-line overrides
 

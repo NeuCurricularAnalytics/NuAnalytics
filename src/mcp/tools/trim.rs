@@ -8,11 +8,13 @@
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
+use std::path::Path;
 
 use crate::core::degree::{
     parse_degree_auto, serialize_degree_yaml, trim_program, DegreeParseError, TrimOptions,
     TrimReport,
 };
+use crate::core::untrusted::is_same_file;
 use crate::mcp::cache::yaml_cache;
 use crate::mcp::tools::shared::{
     write_output, DegreeSourceArgs, FileKind, ParseFailure, ToolFollowup, WriteRefusal,
@@ -97,7 +99,7 @@ impl From<TrimReport> for TrimReportInfo {
 }
 
 /// Response body for the `trim_degree` tool.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct TrimResponse {
     /// Whether the trim succeeded. `false` for parse errors, refused
     /// overwrites, and I/O failures on the optional disk write.
@@ -181,9 +183,8 @@ pub fn execute(
         Ok(s) => s,
         Err(e) => {
             return TrimResponse {
-                success: false,
                 error: Some(format!("Failed to serialise trimmed YAML: {e}")),
-                ..empty_response()
+                ..TrimResponse::default()
             };
         }
     };
@@ -193,10 +194,9 @@ pub fn execute(
         Some(Ok(out)) => Some(out),
         Some(Err(refusal)) => {
             return TrimResponse {
-                success: false,
                 error: Some(refusal.message),
                 code: Some(refusal.code),
-                ..empty_response()
+                ..TrimResponse::default()
             }
         }
     };
@@ -206,12 +206,6 @@ pub fn execute(
 
     TrimResponse {
         success: true,
-        parse_error: None,
-        parse_error_line: None,
-        parse_error_column: None,
-        parse_error_context: None,
-        error: None,
-        code: None,
         trimmed_yaml: Some(yaml),
         trimmed_degree: Some(handle),
         output_path: written_path,
@@ -224,6 +218,7 @@ pub fn execute(
         .collect(),
         report: Some(report.into()),
         tool_followups: followups,
+        ..TrimResponse::default()
     }
 }
 
@@ -240,10 +235,10 @@ pub fn execute_json(
 
 /// Write the trimmed YAML to `out`, never over the input file.
 ///
-/// The input is compared by canonical path, so another spelling of it (`sub/../in.yaml`)
-/// is still refused, with or without `overwrite`.
+/// Another spelling of the input (`sub/../in.yaml`) is refused too, with or without `overwrite`.
 fn write_trimmed(out: &str, yaml: &str, output: &TrimOutput<'_>) -> Result<String, WriteRefusal> {
-    if output.source_path.is_some_and(|src| same_file(out, src)) {
+    let is_input = |source: &str| is_same_file(Path::new(out), Path::new(source));
+    if output.source_path.is_some_and(is_input) {
         return Err(WriteRefusal::bad_arguments(format!(
             "refusing to overwrite the input file {out}; choose a different output_path"
         )));
@@ -251,48 +246,18 @@ fn write_trimmed(out: &str, yaml: &str, output: &TrimOutput<'_>) -> Result<Strin
     write_output(out, yaml, output.overwrite, FileKind::Degree).map(|()| out.to_string())
 }
 
-/// Whether two paths name the same existing file. A path that does not exist names no
-/// file, so it is never the (existing) input.
-fn same_file(a: &str, b: &str) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
-        (Ok(a), Ok(b)) => a == b,
-        _ => false,
-    }
-}
-
 // ============================================================================
 // Helpers
 // ============================================================================
 
-/// Skeleton response — all fields zeroed except the ones the caller will set.
-/// Centralised so the various error branches don't drift apart.
-const fn empty_response() -> TrimResponse {
-    TrimResponse {
-        success: false,
-        parse_error: None,
-        parse_error_line: None,
-        parse_error_column: None,
-        parse_error_context: None,
-        error: None,
-        trimmed_yaml: None,
-        code: None,
-        trimmed_degree: None,
-        output_path: None,
-        notes: Vec::new(),
-        report: None,
-        tool_followups: Vec::new(),
-    }
-}
-
 fn parse_error_response(e: &DegreeParseError, yaml: &str) -> TrimResponse {
     let failure = ParseFailure::new(e, yaml);
     TrimResponse {
-        success: false,
         parse_error: Some(failure.message),
         parse_error_line: failure.line,
         parse_error_column: failure.column,
         parse_error_context: failure.context,
-        ..empty_response()
+        ..TrimResponse::default()
     }
 }
 

@@ -10,7 +10,7 @@ use crate::core::models::degree::{FromClause, Requirement, RequirementType};
 use crate::core::models::DegreeProgram;
 use crate::core::prerequisite_parser::{self, PrereqExpr};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::fmt::Write;
+use std::fmt::{self, Write as _};
 
 // ============================================================================
 // Helper Functions - Common validation operations
@@ -205,12 +205,6 @@ pub enum ValidationWarning {
         match_count: usize,
     },
 
-    /// Course has no prerequisites (could be intentional)
-    IsolatedCourse {
-        /// Course with no prerequisites or dependents
-        course_key: String,
-    },
-
     /// Course is implicitly required (prerequisite of a required course)
     HiddenRequirement {
         /// The implicit course
@@ -333,7 +327,7 @@ impl ValidationResult {
         if !self.errors.is_empty() {
             let _ = write!(report, "\nErrors ({}): \n", self.errors.len());
             for (i, error) in self.errors.iter().enumerate() {
-                let _ = writeln!(report, "  {}. {}", i + 1, format_error(error));
+                let _ = writeln!(report, "  {}. {error}", i + 1);
             }
         }
 
@@ -344,7 +338,6 @@ impl ValidationResult {
             let mut unreferenced = Vec::new();
             let mut missing_cross_listed = Vec::new();
             let mut broad_pattern = Vec::new();
-            let mut isolated = Vec::new();
             let mut hidden_req = Vec::new();
             let mut hidden_opts = Vec::new();
             let mut unmatched_patterns = Vec::new();
@@ -359,7 +352,6 @@ impl ValidationResult {
                         missing_cross_listed.push(warning);
                     }
                     ValidationWarning::BroadPattern { .. } => broad_pattern.push(warning),
-                    ValidationWarning::IsolatedCourse { .. } => isolated.push(warning),
                     ValidationWarning::HiddenRequirement { .. } => hidden_req.push(warning),
                     ValidationWarning::HiddenRequirementOption { .. } => hidden_opts.push(warning),
                     ValidationWarning::PatternMatchesNoCoursesAllowed { .. } => {
@@ -383,7 +375,7 @@ impl ValidationResult {
                 if !warnings.is_empty() {
                     let _ = writeln!(report, "\n  {title}:");
                     for warning in warnings {
-                        let _ = writeln!(report, "    - {}", format_warning(warning));
+                        let _ = writeln!(report, "    - {warning}");
                     }
                 }
             };
@@ -393,7 +385,6 @@ impl ValidationResult {
             print_group("Hidden Requirement Options (Implicit Choice)", &hidden_opts);
             print_group("Missing Cross-Listed Courses", &missing_cross_listed);
             print_group("Broad Patterns", &broad_pattern);
-            print_group("Isolated Courses", &isolated);
             print_group("Unmatched Patterns (External Pools)", &unmatched_patterns);
             print_group("Implied Elective Constraints", &implied_elective);
             print_group("Duplicate Requirement Membership", &duplicate_membership);
@@ -738,7 +729,7 @@ fn validate_pattern(
     }
 
     // Validate level specification
-    if level_spec != "*" && !validate_level_spec(level_spec) {
+    if !course_pattern::is_level(level_spec) {
         result.add_error(ValidationError::InvalidPattern {
             pattern: pattern.to_string(),
             reason: format!(
@@ -772,30 +763,6 @@ fn validate_pattern(
             match_count: matches.len(),
         });
     }
-}
-
-/// Validate level specification format
-fn validate_level_spec(spec: &str) -> bool {
-    // Check for wildcard
-    if spec == "*" {
-        return true;
-    }
-
-    // Check for "300+" format
-    if let Some(num_part) = spec.strip_suffix('+') {
-        return num_part.parse::<u32>().is_ok();
-    }
-
-    // Check for "100-299" format
-    if spec.contains('-') {
-        let range: Vec<&str> = spec.split('-').collect();
-        if range.len() == 2 {
-            return range[0].parse::<u32>().is_ok() && range[1].parse::<u32>().is_ok();
-        }
-    }
-
-    // Check for exact number
-    spec.parse::<u32>().is_ok()
 }
 
 /// The catalog courses a pattern matches, in key order.
@@ -1051,155 +1018,181 @@ fn compute_strictly_reachable(
     (implicit_paths, implicit_options)
 }
 
-/// Format an error as a human-readable string
-fn format_error(error: &ValidationError) -> String {
-    match error {
-        ValidationError::CircularPrerequisite { cycle } => {
-            format!("Circular prerequisite: {}", cycle.join(" → "))
-        }
-        ValidationError::MissingCourse {
-            course_key,
-            requirement_id,
-        } => {
-            format!(
-                "Course '{course_key}' referenced in requirement '{requirement_id}' does not exist"
-            )
-        }
-        ValidationError::PatternMatchesNoCourses {
-            pattern,
-            requirement_id,
-        } => {
-            format!("Pattern '{pattern}' in requirement '{requirement_id}' matches no courses")
-        }
-        ValidationError::InvalidPattern {
-            pattern,
-            reason,
-            requirement_id,
-        } => {
-            format!("Invalid pattern '{pattern}' in requirement '{requirement_id}': {reason}")
-        }
-        ValidationError::MissingPrerequisite {
-            course_key,
-            prerequisite_key,
-        } => {
-            format!(
-                "Course '{course_key}' has prerequisite '{prerequisite_key}' which does not exist"
-            )
-        }
-        ValidationError::MissingCorequisite {
-            course_key,
-            corequisite_key,
-        } => {
-            format!(
-                "Course '{course_key}' has corequisite '{corequisite_key}' which does not exist"
-            )
-        }
-        ValidationError::InvalidRequirement {
-            requirement_id,
-            reason,
-        } => {
-            format!("Requirement '{requirement_id}' is invalid: {reason}")
-        }
-        ValidationError::UnidirectionalCrossListing {
-            course_key,
-            cross_listed_key,
-        } => {
-            format!(
-                "Course '{course_key}' lists '{cross_listed_key}' as cross-listed, but '{cross_listed_key}' does not list '{course_key}' back"
-            )
+impl ValidationError {
+    /// What kind of error it is, as `validate_degree` names it in `error_type`.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::CircularPrerequisite { .. } => "CircularPrerequisite",
+            Self::MissingCourse { .. } => "MissingCourse",
+            Self::PatternMatchesNoCourses { .. } => "PatternMatchesNoCourses",
+            Self::InvalidPattern { .. } => "InvalidPattern",
+            Self::MissingPrerequisite { .. } => "MissingPrerequisite",
+            Self::MissingCorequisite { .. } => "MissingCorequisite",
+            Self::InvalidRequirement { .. } => "InvalidRequirement",
+            Self::UnidirectionalCrossListing { .. } => "UnidirectionalCrossListing",
         }
     }
 }
 
-/// Format a warning as a human-readable string
-fn format_warning(warning: &ValidationWarning) -> String {
-    match warning {
-        ValidationWarning::UnreferencedCourse { course_key } => {
-            format!("Course '{course_key}' is defined but never referenced in requirements")
-        }
-        ValidationWarning::BroadPattern {
-            pattern,
-            requirement_id,
-            match_count,
-        } => {
-            format!(
-                "Pattern '{pattern}' in requirement '{requirement_id}' matches {match_count} courses (very broad)"
-            )
-        }
-        ValidationWarning::IsolatedCourse { course_key } => {
-            format!("Course '{course_key}' has no prerequisites and no courses depend on it")
-        }
-        ValidationWarning::MissingCrossListedCourse {
-            course_key,
-            cross_listed_key,
-        } => {
-            format!(
-                "Course '{course_key}' lists '{cross_listed_key}' as cross-listed, but '{cross_listed_key}' does not exist"
-            )
-        }
-        ValidationWarning::HiddenRequirement {
-            course_key,
-            required_by: _,
-            dependency_chain,
-        } => {
-            if dependency_chain.is_empty() {
-                format!(
-                    "Course '{course_key}' is implicitly required but not listed in requirements"
-                )
-            } else {
-                format!(
-                    "Course '{course_key}' is implicitly required: {}",
-                    dependency_chain.join(" -> ")
-                )
+impl fmt::Display for ValidationError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::CircularPrerequisite { cycle } => {
+                write!(f, "Circular prerequisite: {}", cycle.join(" → "))
             }
+            Self::MissingCourse {
+                course_key,
+                requirement_id,
+            } => write!(
+                f,
+                "Course '{course_key}' referenced in requirement '{requirement_id}' does not exist"
+            ),
+            Self::PatternMatchesNoCourses {
+                pattern,
+                requirement_id,
+            } => write!(
+                f,
+                "Pattern '{pattern}' in requirement '{requirement_id}' matches no courses"
+            ),
+            Self::InvalidPattern {
+                pattern,
+                reason,
+                requirement_id,
+            } => write!(
+                f,
+                "Invalid pattern '{pattern}' in requirement '{requirement_id}': {reason}"
+            ),
+            Self::MissingPrerequisite {
+                course_key,
+                prerequisite_key,
+            } => write!(
+                f,
+                "Course '{course_key}' has prerequisite '{prerequisite_key}' which does not exist"
+            ),
+            Self::MissingCorequisite {
+                course_key,
+                corequisite_key,
+            } => write!(
+                f,
+                "Course '{course_key}' has corequisite '{corequisite_key}' which does not exist"
+            ),
+            Self::InvalidRequirement {
+                requirement_id,
+                reason,
+            } => write!(f, "Requirement '{requirement_id}' is invalid: {reason}"),
+            Self::UnidirectionalCrossListing {
+                course_key,
+                cross_listed_key,
+            } => write!(
+                f,
+                "Course '{course_key}' lists '{cross_listed_key}' as cross-listed, but \
+                 '{cross_listed_key}' does not list '{course_key}' back"
+            ),
         }
-        ValidationWarning::HiddenRequirementOption {
-            options,
-            required_by,
-        } => {
-            format!(
-                "One of [{}] is implicitly required by '{}' (prerequisite choice)",
-                options.join(", "),
-                required_by
-            )
+    }
+}
+
+impl ValidationWarning {
+    /// What kind of warning it is, as `validate_degree` names it in `warning_type`.
+    #[must_use]
+    pub const fn kind(&self) -> &'static str {
+        match self {
+            Self::UnreferencedCourse { .. } => "UnreferencedCourse",
+            Self::MissingCrossListedCourse { .. } => "MissingCrossListedCourse",
+            Self::BroadPattern { .. } => "BroadPattern",
+            Self::HiddenRequirement { .. } => "HiddenRequirement",
+            Self::HiddenRequirementOption { .. } => "HiddenRequirementOption",
+            Self::PatternMatchesNoCoursesAllowed { .. } => "PatternMatchesNoCoursesAllowed",
+            Self::ImpliedElectiveConstraint { .. } => "ImpliedElectiveConstraint",
+            Self::DuplicateRequirementMembership { .. } => "DuplicateRequirementMembership",
+            Self::CreditTotalUnreachable { .. } => "CreditTotalUnreachable",
+            Self::CreditTotalImplausible { .. } => "CreditTotalImplausible",
         }
-        ValidationWarning::PatternMatchesNoCoursesAllowed {
-            pattern,
-            requirement_id,
-        } => {
-            format!(
-                "Pattern '{pattern}' in requirement '{requirement_id}' matches no enumerated courses (allowed via allow_unmatched_patterns)"
-            )
-        }
-        ValidationWarning::ImpliedElectiveConstraint { elective, requires } => {
-            format!(
-                "Elective '{elective}' requires '{requires}'; both sit in optional pools, so selecting '{elective}' forces an additional pool slot for '{requires}'"
-            )
-        }
-        ValidationWarning::DuplicateRequirementMembership {
-            course_key,
-            requirement_ids,
-        } => {
-            format!(
-                "Course '{course_key}' appears in multiple top-level requirements [{}] with allow_double_counting=false",
+    }
+}
+
+impl fmt::Display for ValidationWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::UnreferencedCourse { course_key } => write!(
+                f,
+                "Course '{course_key}' is defined but never referenced in requirements"
+            ),
+            Self::BroadPattern {
+                pattern,
+                requirement_id,
+                match_count,
+            } => write!(
+                f,
+                "Pattern '{pattern}' in requirement '{requirement_id}' matches {match_count} \
+                 courses (very broad)"
+            ),
+            Self::MissingCrossListedCourse {
+                course_key,
+                cross_listed_key,
+            } => write!(
+                f,
+                "Course '{course_key}' lists '{cross_listed_key}' as cross-listed, but \
+                 '{cross_listed_key}' does not exist"
+            ),
+            // The chain ends in the course and begins with a listed one, so it is never empty.
+            Self::HiddenRequirement {
+                course_key,
+                required_by: _,
+                dependency_chain,
+            } => write!(
+                f,
+                "Course '{course_key}' is implicitly required: {}",
+                dependency_chain.join(" -> ")
+            ),
+            Self::HiddenRequirementOption {
+                options,
+                required_by,
+            } => write!(
+                f,
+                "One of [{}] is implicitly required by '{required_by}' (prerequisite choice)",
+                options.join(", ")
+            ),
+            Self::PatternMatchesNoCoursesAllowed {
+                pattern,
+                requirement_id,
+            } => write!(
+                f,
+                "Pattern '{pattern}' in requirement '{requirement_id}' matches no enumerated \
+                 courses (allowed via allow_unmatched_patterns)"
+            ),
+            Self::ImpliedElectiveConstraint { elective, requires } => write!(
+                f,
+                "Elective '{elective}' requires '{requires}'; both sit in optional pools, so \
+                 selecting '{elective}' forces an additional pool slot for '{requires}'"
+            ),
+            Self::DuplicateRequirementMembership {
+                course_key,
+                requirement_ids,
+            } => write!(
+                f,
+                "Course '{course_key}' appears in multiple top-level requirements [{}] with \
+                 allow_double_counting=false",
                 requirement_ids.join(", ")
-            )
-        }
-        ValidationWarning::CreditTotalUnreachable {
-            stated_total,
-            minimum_required,
-        } => {
-            format!(
-                "Minimum required credits ({minimum_required}) already exceed degree.total_credits ({stated_total}); the stated total is unreachable"
-            )
-        }
-        ValidationWarning::CreditTotalImplausible {
-            stated_total,
-            maximum_possible,
-        } => {
-            format!(
-                "Maximum credits computable from declared requirements ({maximum_possible}) falls below degree.total_credits ({stated_total}); students would need ungoverned electives to reach the stated total"
-            )
+            ),
+            Self::CreditTotalUnreachable {
+                stated_total,
+                minimum_required,
+            } => write!(
+                f,
+                "Minimum required credits ({minimum_required}) already exceed \
+                 degree.total_credits ({stated_total}); the stated total is unreachable"
+            ),
+            Self::CreditTotalImplausible {
+                stated_total,
+                maximum_possible,
+            } => write!(
+                f,
+                "Maximum credits computable from declared requirements ({maximum_possible}) \
+                 falls below degree.total_credits ({stated_total}); students would need \
+                 ungoverned electives to reach the stated total"
+            ),
         }
     }
 }
@@ -1344,7 +1337,7 @@ fn check_implied_elective_constraints(program: &DegreeProgram, result: &mut Vali
 /// - `degree.total_credits` is `None`, or
 /// - any requirement is a `one_of` (the min/max under nested options needs
 ///   its own walker — out of scope for this round), or
-/// - any `select` requirement lacks both `credits` and (`count` + `from`).
+/// - any `select` requirement states neither credits nor (`count` + `from`).
 fn check_credit_total_plausibility(program: &DegreeProgram, result: &mut ValidationResult) {
     let Some(stated_total) = program.degree.total_credits else {
         return;
@@ -1366,9 +1359,12 @@ fn check_credit_total_plausibility(program: &DegreeProgram, result: &mut Validat
                 }
             }
             RequirementType::Select => {
-                if let Some(credits) = req.credits {
-                    min_select = min_select.saturating_add(credits);
-                    max_select = max_select.saturating_add(credits);
+                if let Some(credits) = req.stated_credits() {
+                    // A block that fills the degree to its total takes what is left, if any.
+                    let least = if req.is_fill() { 0 } else { credits };
+                    let range = req.credit_range.as_ref().map(|range| range.max);
+                    min_select = min_select.saturating_add(least);
+                    max_select = max_select.saturating_add(req.credits.or(range).unwrap_or(0));
                 } else if let Some(count) = req.count {
                     let Some(from) = &req.from else {
                         return; // can't compute without a pool
@@ -1390,7 +1386,7 @@ fn check_credit_total_plausibility(program: &DegreeProgram, result: &mut Validat
                     min_select = min_select.saturating_add(pool_min.saturating_mul(count));
                     max_select = max_select.saturating_add(pool_max.saturating_mul(count));
                 } else {
-                    // Neither `credits` nor `count+from` — we don't know the
+                    // Neither credits nor `count+from` — we don't know the
                     // sizing of this requirement, so the plausibility math
                     // can't be sound. Skip the whole check.
                     return;
@@ -1956,6 +1952,41 @@ courses:
             "expected CreditTotalImplausible(120, 8); got {:?}",
             result.warnings
         );
+    }
+
+    /// What the credit check says of a degree with 40 required credits, a stated `total` and one
+    /// free-elective block.
+    fn credit_check(total: u32, block: &str) -> Vec<&'static str> {
+        let yaml = format!(
+            "degree: {{id: t, name: T, degree_type: BS, system_type: semester, \
+             total_credits: {total}}}\nrequirements:\n  \
+             core: {{type: all, category: major, courses: [CS100]}}\n  \
+             free: {{type: select, category: elective, from: {{include: [\"*:*\"]}}, {block}}}\n\
+             courses:\n  CS100: {{title: A, prefix: CS, number: \"100\", credits: 40}}\n"
+        );
+        let result = validate_degree_program(&super::super::parse_degree_yaml(&yaml).unwrap());
+        let kinds = result.warnings.iter().map(ValidationWarning::kind);
+        kinds
+            .filter(|kind| kind.starts_with("CreditTotal"))
+            .collect()
+    }
+
+    /// A block that fills the degree to its total asks for no credits of its own: 40 and up to
+    /// 30 of 60 is a degree of 60.
+    #[test]
+    fn a_block_that_fills_the_total_does_not_make_it_unreachable() {
+        assert_eq!(credit_check(60, "credits: 30"), ["CreditTotalUnreachable"]);
+        let fill = "credits: 30, fills_to_total: true";
+        crate::test_util::assert_empty(&credit_check(60, fill));
+        assert_eq!(credit_check(80, fill), ["CreditTotalImplausible"]);
+    }
+
+    #[test]
+    fn a_block_with_a_range_of_credits_is_counted_by_both_ends() {
+        let range = "credit_range: {min: 10, max: 20}";
+        crate::test_util::assert_empty(&credit_check(55, range));
+        assert_eq!(credit_check(45, range), ["CreditTotalUnreachable"]);
+        assert_eq!(credit_check(65, range), ["CreditTotalImplausible"]);
     }
 
     #[test]

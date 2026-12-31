@@ -18,16 +18,13 @@ use serde::{Deserialize, Serialize};
 
 use super::completions::{self, CompletionDemographicsRequest, DemographicsGroupBy};
 use crate::core::database::cips::{self, ProgramCip};
-use crate::core::database::{tables, DbClient, QueryFilters};
+use crate::core::database::{program_kinds, tables, DbClient, QueryFilters};
 use crate::core::json::{bad_arguments, coded_error, error_code, parse_json_array, to_json_pretty};
 use crate::core::models::degree::is_certificate_level;
 
 /// The stored-program columns this reads.
 const PROGRAM_COLS: &str =
     "degree_id,name,cip_code,catalog_year,version_date,degree_type,program_kind";
-
-/// Program kinds that are not IPEDS awards of their own.
-use crate::core::database::program_kinds;
 
 #[derive(Debug, Clone, Deserialize)]
 struct StoredProgram {
@@ -239,7 +236,7 @@ async fn load(
 ) -> Result<(Vec<ProgramCip>, Vec<StoredProgram>), String> {
     let rows = cips::fetch(client, &unitid.to_string(), degree_id)
         .await
-        .map_err(|e| e.to_json("reading program_cips"))?;
+        .map_err(|e| e.to_json("reading program_cips", client.endpoint()))?;
     let stored: Vec<StoredProgram> = client
         .select(
             tables::PROGRAMS,
@@ -251,7 +248,7 @@ async fn load(
         )
         .await
         .map(|v| parse_json_array(&v))
-        .map_err(|e| e.to_json("reading stored programs"))?;
+        .map_err(|e| e.to_json("reading stored programs", client.endpoint()))?;
     if rows.is_empty() && stored.is_empty() {
         let mut payload = coded_error(
             error_code::SOURCE_NOT_FOUND,
@@ -291,7 +288,7 @@ async fn yearly_answers(
         };
         let answer = completions::execute(client, &per_cip)
             .await
-            .map_err(|e| e.to_json_value().to_string())?;
+            .map_err(|e| e.to_json_value(client.endpoint()).to_string())?;
         let mut entry = serde_json::to_value(y).unwrap_or_default();
         entry["demographics"] = serde_json::to_value(answer).unwrap_or_default();
         answers.push(entry);
@@ -344,7 +341,7 @@ async fn answer(
         Some(y) => vec![y],
         None => ipeds_years(client, unitid)
             .await
-            .map_err(|e| e.to_json("reading the IPEDS years on file"))?,
+            .map_err(|e| e.to_json("reading the IPEDS years on file", client.endpoint()))?,
     };
     let years = years_with_a_cip(&rows, stated, &stored, &survey_years, &mut notes);
     let answers = yearly_answers(client, req, unitid, award_level, &years).await?;
@@ -356,7 +353,7 @@ async fn answer(
     let used: BTreeSet<&str> = years.iter().map(|y| y.cip_code.as_str()).collect();
     let shared = shared_with(client, unitid, degree_id, &used, counted)
         .await
-        .map_err(|e| e.to_json("reading the school's other programs"))?;
+        .map_err(|e| e.to_json("reading the school's other programs", client.endpoint()))?;
     if !shared.is_empty() {
         notes.push(
             "IPEDS counts every program filed under one CIP and award level together; the \
@@ -418,7 +415,7 @@ pub(super) async fn under_cip(
 ) -> Result<Answered, String> {
     let survey_years = ipeds_years(client, unitid)
         .await
-        .map_err(|e| e.to_json("reading the IPEDS years on file"))?;
+        .map_err(|e| e.to_json("reading the IPEDS years on file", client.endpoint()))?;
     let years: Vec<YearCip> = survey_years
         .into_iter()
         .map(|year| YearCip {
@@ -440,7 +437,7 @@ pub(super) async fn under_cip(
     };
     let shared = shared_with(client, unitid, "", &BTreeSet::from([cip]), counted)
         .await
-        .map_err(|e| e.to_json("reading the school's other programs"))?;
+        .map_err(|e| e.to_json("reading the school's other programs", client.endpoint()))?;
     Ok(Answered {
         payload: serde_json::json!({
             "unitid": unitid,

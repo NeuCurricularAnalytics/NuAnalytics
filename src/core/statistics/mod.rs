@@ -1,22 +1,30 @@
 //! Statistics module for degree analysis
 //!
-//! Provides calculation strategies, descriptive statistics, streaming
-//! aggregation, and visualization for collecting metrics across multiple
-//! degree plans.
+//! Provides descriptive statistics and streaming aggregation for collecting
+//! metrics across multiple degree plans.
 
 pub mod aggregator;
-pub mod box_plot;
 pub mod descriptive;
-pub mod strategy;
 pub mod streaming;
 
 pub use aggregator::{
-    new_shared_aggregator, AggregatedCourseStats, AggregatedDegreeStats, AggregatorConfig,
-    CourseAggregator, MetricStats, MetricsAggregator, SharedAggregator,
+    AggregatedCourseStats, AggregatedDegreeStats, MetricStats, MetricsAggregator, Typical,
 };
-pub use box_plot::{BoxPlotConfig, BoxPlotData, BoxPlotGenerator};
 pub use descriptive::DescriptiveStats;
-pub use strategy::{median, CalculationStrategy, MeanStrategy, MedianStrategy};
+
+/// The middle value when sorted, or the mean of the middle two. `None` for no values.
+#[must_use]
+pub fn median(values: &[f64]) -> Option<f64> {
+    let mut sorted = values.to_vec();
+    sorted.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+    let middle = sorted.len() / 2;
+    let upper = *sorted.get(middle)?;
+    Some(if sorted.len().is_multiple_of(2) {
+        f64::midpoint(sorted[middle - 1], upper)
+    } else {
+        upper
+    })
+}
 
 /// Compute a percentile from a pre-sorted slice using linear interpolation
 ///
@@ -27,35 +35,41 @@ pub use strategy::{median, CalculationStrategy, MeanStrategy, MedianStrategy};
 /// # Returns
 /// The interpolated value at the given percentile, or 0.0 for empty slices
 #[must_use]
+pub fn compute_percentile(sorted: &[f64], percentile: f64) -> f64 {
+    percentile_of(sorted.len(), percentile, |index| sorted[index])
+}
+
+/// [`compute_percentile`] of `count` sorted values, read by their place.
 #[allow(
     clippy::cast_precision_loss,
     clippy::cast_possible_truncation,
     clippy::cast_sign_loss
 )]
-pub fn compute_percentile(sorted: &[f64], percentile: f64) -> f64 {
-    if sorted.is_empty() {
+fn percentile_of(count: usize, percentile: f64, at: impl Fn(usize) -> f64) -> f64 {
+    let Some(last) = count.checked_sub(1) else {
         return 0.0;
-    }
-    if sorted.len() == 1 {
-        return sorted[0];
-    }
-
-    let n = sorted.len();
-    let rank = (percentile / 100.0) * (n - 1) as f64;
-    let lower_idx = rank.floor() as usize;
-    let upper_idx = (lower_idx + 1).min(n - 1);
-
-    if lower_idx == upper_idx {
-        sorted[lower_idx]
-    } else {
-        let fraction = rank - lower_idx as f64;
-        fraction.mul_add(sorted[upper_idx] - sorted[lower_idx], sorted[lower_idx])
-    }
+    };
+    let rank = (percentile / 100.0) * last as f64;
+    let lower = (rank.floor() as usize).min(last);
+    let (value, next) = (at(lower), at((lower + 1).min(last)));
+    (rank - lower as f64).mul_add(next - value, value)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn test_median() {
+        for (values, middle) in [
+            (&[1.0, 3.0, 2.0, 5.0, 4.0][..], Some(3.0)),
+            (&[1.0, 2.0, 4.0, 3.0], Some(2.5)),
+            (&[42.0], Some(42.0)),
+            (&[], None),
+        ] {
+            assert_eq!(median(values), middle, "{values:?}");
+        }
+    }
 
     #[test]
     fn test_compute_percentile_empty() {

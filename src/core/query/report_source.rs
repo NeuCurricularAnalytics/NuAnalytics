@@ -14,9 +14,10 @@
 //! observation and only their reduction is stored. That is why the report takes a
 //! [`ReportStats`] — see its module docs.
 //!
-//! Fields the schema does not carry are filled with values the renderer provably does not
-//! read (`PlanScore::avg_chain_length`, `PlanVariant::requirement_choices`,
-//! `ScoredPlan::course_metrics`). Each is noted at the site rather than silently defaulted.
+//! Fields the schema does not carry are either not read by the renderer
+//! (`PlanScore::avg_chain_length`, `PlanVariant::requirement_choices`) or empty, which it
+//! shows as not known (`PlanScore::parts`, `ScoredPlan::course_metrics`). Each is noted at the
+//! site rather than silently defaulted.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -30,8 +31,10 @@ use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MI
 use crate::core::degree::plan_selector::PlanCategory;
 use crate::core::degree::{from_unified_value, PlanScore, PlanVariant, ScoredPlan, SelectedPlans};
 use crate::core::json::{error_code, parse_json_array};
+use crate::core::models::CourseGraph;
 use crate::core::report::graduates_section::GraduatesAnswer;
 use crate::core::report::inputs::build_report_inputs;
+use crate::core::report::plan_export::PlanGraphSource;
 use crate::core::report::report_stats::ReportStats;
 use crate::core::report::term_scheduler::{Term, TermPlan};
 use crate::core::report::{DegreeReportContext, DegreeReportGenerator};
@@ -91,7 +94,8 @@ impl StoredReport {
     ///
     /// The one rendering both `db report` and the MCP `render_stored_report` use. The page of a
     /// stored run is the same from both, unless `db report` runs with another
-    /// `elective_min_options` in its configuration: the MCP report always takes 5.
+    /// `elective_min_options` or `calc_strategy` in its configuration: the MCP report always takes 5
+    /// and the median.
     ///
     /// A choice from fewer than `elective_min_options` options does not count as elective. The
     /// section about `graduates` is only there when they are given.
@@ -104,6 +108,7 @@ impl StoredReport {
         graduates: Option<&GraduatesAnswer>,
     ) -> Result<String, String> {
         let (school, equivalences) = build_report_inputs(&self.program);
+        let (graph, _) = CourseGraph::from_degree_program(&self.program).into_acyclic();
         let document = DocumentMetrics::of(&self.program, elective_min_options);
         let ctx = DegreeReportContext::new(
             &school,
@@ -111,7 +116,11 @@ impl StoredReport {
             &document,
             &self.stats,
             &self.selected,
-            &equivalences,
+            PlanGraphSource {
+                graph: &graph,
+                equivalences: &equivalences,
+                include_courses: &[],
+            },
         )
         .of_stored_run(self.run.analyzer_version.as_deref())
         .with_graduates(graduates);
@@ -291,8 +300,6 @@ fn term_plan_from_schedule(schedule: Option<&serde_json::Value>) -> TermPlan {
         terms,
         // Not stored, and not read by the renderer — it walks `terms` directly.
         is_quarter_system: false,
-        target_credits: 0.0,
-        unscheduled: Vec::new(),
     }
 }
 
@@ -332,8 +339,8 @@ fn scored_plan_from_row(row: &PlanRow) -> ScoredPlan {
             parts: None,
         },
         schedule,
-        // Per-plan course metrics are not stored. The renderer builds empty maps of its
-        // own for the plans it constructs, so this matches what it already does.
+        // Not stored. The graph and the plan CSVs leave out what is not here: a 0 would read as
+        // the metric.
         course_metrics: HashMap::new(),
     }
 }
@@ -455,9 +462,9 @@ pub enum ReferenceError {
 
 impl ReferenceError {
     /// The JSON payload a caller returns: the resolution's own, or the load failure with
-    /// the program it was for.
+    /// the program it was for. The backend asked is the one at `endpoint`.
     #[must_use]
-    pub fn into_payload(self) -> String {
+    pub fn into_payload(self, endpoint: &str) -> String {
         match self {
             Self::Unresolved(payload) => payload,
             Self::Load { program_key, error } => {
@@ -470,6 +477,7 @@ impl ReferenceError {
                     // `tool_error`.
                     LoadError::Backend { error: cause, .. } => {
                         payload["kind"] = cause.kind().into();
+                        payload["next_steps"] = cause.next_steps(endpoint).into();
                     }
                     LoadError::Failed(_) => {}
                 }
@@ -517,12 +525,12 @@ pub async fn render_reference(
 ) -> Result<RenderedReport, String> {
     let (program_key, stored) = load_reference(client, degree, variant)
         .await
-        .map_err(ReferenceError::into_payload)?;
+        .map_err(|error| error.into_payload(client.endpoint()))?;
     let asked = match demographics {
         Some(school) => {
             let degree = &stored.program.degree;
             let asked = graduates::for_degree(client, degree, school, Some(&program_key)).await;
-            Some(asked.map_err(|error| error.to_json())?)
+            Some(asked.map_err(|error| error.to_json(client.endpoint()))?)
         }
         None => None,
     };
@@ -606,22 +614,13 @@ async fn load_stats(client: &Arc<DbClient>, row: &RunRow) -> Result<ReportStats,
     Ok(ReportStats::new(degree, courses))
 }
 
-/// Fetch the curated plans for a run.
+/// Fetch the curated plans for a run, in the order they are numbered.
 async fn load_plans(client: &Arc<DbClient>, run_key: &str) -> Result<Vec<PlanRow>, LoadError> {
-    let filters = QueryFilters::new().eq("run_key", Some(run_key));
-    Ok(parse_json_array(
-        &client
-            .select(
-                tables::ANALYSIS_PLANS,
-                "category,terms_required,total_complexity,longest_delay,credits,is_calc_ready,critical_path,schedule",
-                &filters,
-                Some(MAX_PLAN_ROWS),
-            )
-            .await
-            .map_err(LoadError::backend(format!(
-                "reading the selected plans of run {run_key}"
-            )))?,
-    ))
+    let rows = super::metrics::plans_of(client, run_key).await;
+    let rows = rows.map_err(LoadError::backend(format!(
+        "reading the selected plans of run {run_key}"
+    )))?;
+    Ok(parse_json_array(&rows))
 }
 
 #[cfg(test)]
@@ -876,6 +875,25 @@ mod tests {
         assert_eq!(plan.variant.courses, ["MATH215"]);
     }
 
+    /// `sample_index` counts them, and a database without an order gives them in any.
+    #[tokio::test]
+    async fn the_plans_of_a_run_are_asked_for_in_their_order() {
+        let plans = |names: [&str; 2]| {
+            let rows = names.map(|name| serde_json::json!({ "category": name }));
+            serde_json::to_string(&rows).unwrap()
+        };
+        let backend = crate::core::database::test_backend::routed(vec![
+            ("order=plan_index.asc", plans(["first", "second"])),
+            ("/analysis_plans", plans(["second", "first"])),
+        ])
+        .await;
+        let read = load_plans(&Arc::new(backend.client), "run_1")
+            .await
+            .unwrap();
+        let read: Vec<_> = read.into_iter().map(|row| row.category.unwrap()).collect();
+        assert_eq!(read, ["first", "second"]);
+    }
+
     /// A read that fails reaches the caller as `Backend`, keeping the database error's kind
     /// — not flattened into a message, as every read of a stored run once was.
     #[tokio::test]
@@ -896,7 +914,7 @@ mod tests {
                 program_key: "prog:1".to_string(),
                 error,
             }
-            .into_payload(),
+            .into_payload("https://db.example.org"),
         )
         .expect("json");
         assert_eq!(payload["kind"], "unreachable", "{payload}");
@@ -909,7 +927,7 @@ mod tests {
                 program_key: "prog:1".to_string(),
                 error: LoadError::NoRun("no `trimmed` analysis run stored for prog:1".to_string()),
             }
-            .into_payload(),
+            .into_payload("https://db.example.org"),
         )
         .expect("json");
         assert_eq!(payload["code"], error_code::SOURCE_NOT_FOUND, "{payload}");

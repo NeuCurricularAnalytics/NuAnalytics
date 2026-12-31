@@ -44,27 +44,6 @@ impl Plan {
         }
     }
 
-    /// Remove a course from the plan
-    ///
-    /// # Arguments
-    /// * `course_key` - Course key to remove
-    ///
-    /// # Returns
-    /// `true` if the course was removed, `false` if it wasn't in the plan
-    pub fn remove_course(&mut self, course_key: &str) -> bool {
-        if let Some(pos) = self.courses.iter().position(|c| c == course_key) {
-            self.courses.remove(pos);
-            true
-        } else {
-            false
-        }
-    }
-
-    /// Set the institution name (for transfer plans)
-    pub fn set_institution(&mut self, institution: String) {
-        self.institution = Some(institution);
-    }
-
     /// Get total number of courses in the plan
     #[must_use]
     pub const fn course_count(&self) -> usize {
@@ -115,35 +94,6 @@ mod tests {
         plan.add_course("CS1800".to_string());
 
         assert_eq!(plan.course_count(), 1);
-    }
-
-    #[test]
-    fn test_remove_course() {
-        let mut plan = Plan::new(
-            "Standard Track".to_string(),
-            "BS Computer Science".to_string(),
-        );
-
-        plan.add_course("CS1800".to_string());
-        plan.add_course("CS2510".to_string());
-
-        assert!(plan.remove_course("CS1800"));
-        assert_eq!(plan.course_count(), 1);
-        assert!(!plan.courses.contains(&"CS1800".to_string()));
-
-        // Try removing again - should return false
-        assert!(!plan.remove_course("CS1800"));
-    }
-
-    #[test]
-    fn test_set_institution() {
-        let mut plan = Plan::new(
-            "Transfer Plan".to_string(),
-            "BS Computer Science".to_string(),
-        );
-
-        plan.set_institution("Community College".to_string());
-        assert_eq!(plan.institution, Some("Community College".to_string()));
     }
 
     #[test]

@@ -236,8 +236,8 @@ pub enum DegreeSubcommand {
         #[arg(long, value_name = "NAME")]
         from_db: Option<String>,
 
-        /// Summary statistic to record with the run (median or mean). Recorded in the
-        /// report's parameters only: the statistics always include both
+        /// Which figure to show for a metric where there is room for one. The report JSON
+        /// always has both
         #[arg(long, value_enum, value_name = "STRATEGY")]
         calc_strategy: Option<CalcStrategyArg>,
 
@@ -797,12 +797,13 @@ pub enum DbSubcommand {
             \x20 nuanalytics db report --school hawaii --variant trimmed -o ./reports\n\
             \x20 nuanalytics db report --school 141574 --degree \"computer science\" -o out.html")]
     Report {
-        /// IPEDS unitid, or part of the institution name (case-insensitive).
+        /// IPEDS unitid, a reference such as `ca:university-of-toronto` for a school outside
+        /// the US, or part of the institution name (case-insensitive).
         #[arg(long, value_name = "ID|NAME")]
         school: Option<String>,
 
         /// Narrow to one degree when a school has several: program key, degree id, or
-        /// part of the degree name.
+        /// part of the degree name. An exact program key needs no `--school`.
         #[arg(long, value_name = "PATTERN")]
         degree: Option<String>,
 
@@ -953,8 +954,8 @@ pub enum DbSubcommand {
         #[arg(long = "dry-run")]
         dry_run: bool,
 
-        /// Accepted but not used yet: files are imported one at a time.
-        #[arg(short = 'j', long, value_name = "N", default_value_t = 1)]
+        /// Accepted, so that a script that passes it still runs. Files are imported one at a time.
+        #[arg(short = 'j', long, value_name = "N", default_value_t = 1, hide = true)]
         jobs: usize,
     },
 }
@@ -1072,10 +1073,67 @@ impl From<SetCipArgs> for nu_analytics::database::cips::NewCip {
     }
 }
 
+/// Filters for `db query schools`.
+#[derive(clap::Args, Clone, Debug)]
+pub struct SchoolsArgs {
+    /// Institution name — case-insensitive substring, e.g. `hawaii`.
+    #[arg(long, value_name = "TEXT")]
+    pub name: Option<String>,
+    /// Two-letter state code (e.g. `HI`).
+    #[arg(long, value_name = "CODE")]
+    pub state: Option<String>,
+    /// Carnegie classification code. `db query lookup --table carnegie_class` lists them.
+    #[arg(long, value_name = "N")]
+    pub carnegie_class: Option<i32>,
+    /// Control code: 1 public, 2 private non-profit, 3 private for-profit.
+    #[arg(long, value_name = "N")]
+    pub control: Option<i32>,
+    /// Only historically Black colleges and universities.
+    #[arg(long)]
+    pub hbcu: bool,
+    /// Only tribal colleges.
+    #[arg(long)]
+    pub tribal: bool,
+    /// Only schools that hold stored degree programs, with those programs attached.
+    ///
+    /// Most institutions have none, so this shortens the list, and `--limit` counts only
+    /// schools that have some. `--format table` shows the number of programs, not the
+    /// programs themselves.
+    #[arg(long = "with-programs")]
+    pub with_programs: bool,
+    /// Maximum rows (engine default 25, capped at 100).
+    #[arg(long, value_name = "N")]
+    pub limit: Option<usize>,
+}
+
+/// Filters for `db query degrees`.
+#[derive(clap::Args, Clone, Debug)]
+pub struct DegreesArgs {
+    /// IPEDS unitid of the institution.
+    #[arg(long, value_name = "UNITID")]
+    pub school: Option<i32>,
+    /// CIP code prefix, e.g. `11.` for computing or `11.07` for computer science.
+    #[arg(long, value_name = "PREFIX")]
+    pub cip: Option<String>,
+    /// Catalog year, e.g. `2024-2025`.
+    #[arg(long, value_name = "YEAR")]
+    pub catalog_year: Option<String>,
+    /// Normalized degree type, e.g. `BS`, `BA`, `MINOR`.
+    #[arg(long, value_name = "CODE")]
+    pub degree_type: Option<String>,
+    /// Program kind, e.g. `major`, `minor`, `concentration`, `certificate`.
+    #[arg(long, value_name = "KIND")]
+    pub kind: Option<String>,
+    /// Words in the program name, e.g. "computer science" (case-insensitive).
+    #[arg(long, value_name = "WORDS")]
+    pub name: Option<String>,
+    /// Maximum rows (engine default 20, capped at 50).
+    #[arg(long, value_name = "N")]
+    pub limit: Option<usize>,
+}
+
 /// Filters for `db query demographics`.
 ///
-/// Its own struct rather than inline variant fields so the dispatch stays a single call,
-/// whichever grouping `group_by` names.
 #[derive(clap::Args, Clone, Debug)]
 pub struct DemographicsArgs {
     /// IPEDS unitid. Required for `--group-by cip`; narrows the others to one school.
@@ -1177,8 +1235,7 @@ impl DemographicsGrouping {
 }
 
 /// What to read. Each variant maps onto one query engine in `nu_analytics::core::query`.
-/// Every engine except `metrics` is also an MCP tool, so the two front ends return the
-/// same shapes.
+/// Every engine is also an MCP tool, so the two front ends return the same shapes.
 #[derive(Subcommand, Debug, Clone)]
 pub enum QuerySubcommand {
     /// List institutions, optionally filtered.
@@ -1186,60 +1243,9 @@ pub enum QuerySubcommand {
     /// `--name` is always a case-insensitive substring match: `hawaii` finds
     /// "University of Hawaii at Manoa". There is no exact or anchored form — the
     /// engine wraps the value in wildcards either way.
-    Schools {
-        /// Institution name — case-insensitive substring, e.g. `hawaii`.
-        #[arg(long, value_name = "TEXT")]
-        name: Option<String>,
-        /// Two-letter state code (e.g. `HI`).
-        #[arg(long, value_name = "CODE")]
-        state: Option<String>,
-        /// Carnegie classification code. `db query lookup --table carnegie_class` lists them.
-        #[arg(long, value_name = "N")]
-        carnegie_class: Option<i32>,
-        /// Control code: 1 public, 2 private non-profit, 3 private for-profit.
-        #[arg(long, value_name = "N")]
-        control: Option<i32>,
-        /// Only historically Black colleges and universities.
-        #[arg(long)]
-        hbcu: bool,
-        /// Only tribal colleges.
-        #[arg(long)]
-        tribal: bool,
-        /// Only schools that hold stored degree programs, with those programs attached.
-        ///
-        /// Most institutions have none, so this shortens the list, and `--limit` counts only
-        /// schools that have some. `--format table` shows the number of programs, not the
-        /// programs themselves.
-        #[arg(long = "with-programs")]
-        with_programs: bool,
-        /// Maximum rows (engine default 25, capped at 100).
-        #[arg(long, value_name = "N")]
-        limit: Option<usize>,
-    },
+    Schools(SchoolsArgs),
     /// List stored degree programs, optionally filtered.
-    Degrees {
-        /// IPEDS unitid of the institution.
-        #[arg(long, value_name = "UNITID")]
-        school: Option<i32>,
-        /// CIP code prefix, e.g. `11.` for computing or `11.07` for computer science.
-        #[arg(long, value_name = "PREFIX")]
-        cip: Option<String>,
-        /// Catalog year, e.g. `2024-2025`.
-        #[arg(long, value_name = "YEAR")]
-        catalog_year: Option<String>,
-        /// Normalized degree type, e.g. `BS`, `BA`, `MINOR`.
-        #[arg(long, value_name = "CODE")]
-        degree_type: Option<String>,
-        /// Program kind, e.g. `major`, `minor`, `concentration`, `certificate`.
-        #[arg(long, value_name = "KIND")]
-        kind: Option<String>,
-        /// Words in the program name, e.g. "computer science" (case-insensitive).
-        #[arg(long, value_name = "WORDS")]
-        name: Option<String>,
-        /// Maximum rows (engine default 20, capped at 50).
-        #[arg(long, value_name = "N")]
-        limit: Option<usize>,
-    },
+    Degrees(DegreesArgs),
     /// IPEDS completion demographics: who earns degrees, by race and gender.
     ///
     /// Reports raw counts and a representation ratio, where 1.0 is parity. `--raw` drops

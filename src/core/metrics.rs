@@ -197,6 +197,32 @@ pub fn compute_delay(dag: &DAG) -> Result<DelayByCourse, String> {
     Ok(delays)
 }
 
+/// The courses of the longest path, from its first to its last: as many as the longest delay.
+///
+/// It starts at the course of that delay that blocks the most, ties going to the first key.
+/// A delay is that of the longest path *through* a course, so the course after next can have the
+/// same one: only its chain length tells the next course of the path from a shortcut.
+#[must_use]
+pub fn longest_chain(dag: &DAG, metrics: &CurriculumMetrics) -> Vec<String> {
+    let longest = metrics.values().map(|m| m.delay).max().unwrap_or(0);
+    let mut next = metrics
+        .iter()
+        .filter(|(_, m)| m.delay == longest)
+        .max_by(|(ka, ma), (kb, mb)| ma.blocking.cmp(&mb.blocking).then_with(|| kb.cmp(ka)));
+    let mut chain = Vec::new();
+    while let Some((course, at)) = next {
+        chain.push(course.clone());
+        let needed_by = [dag.get_dependents(course), dag.get_coreq_dependents(course)];
+        let needed_by = needed_by.into_iter().flatten().flatten();
+        next = needed_by
+            .filter_map(|dependent| metrics.get_key_value(dependent))
+            .filter(|(_, m)| m.delay == longest && m.chain_length == at.chain_length + 1)
+            // By key and not by place: the courses of a curriculum CSV come in no fixed order.
+            .max_by(|(one, _), (other, _)| one.cmp(other));
+    }
+    chain
+}
+
 /// Compute the blocking factor for every course in the requisite graph.
 ///
 /// The blocking factor of a course is the number of other courses in the
@@ -662,6 +688,58 @@ mod tests {
     /// tests; centralised so the path lives in one place.
     fn sample_school() -> crate::core::models::School {
         parse_curriculum_csv(SAMPLE_CURRICULUM_CSV).expect("parse sample curriculum")
+    }
+
+    /// Fresh `HashMap`s iterate in different orders; the answer must not.
+    #[test]
+    fn the_longest_chain_breaks_a_tie_by_blocking_and_then_by_key() {
+        let tied = CourseMetrics {
+            delay: 3,
+            blocking: 2,
+            complexity: 5,
+            centrality: 0,
+            chain_length: 1,
+        };
+        for _ in 0..32 {
+            let mut metrics: CurriculumMetrics = ["CS300", "CS200", "CS100"]
+                .into_iter()
+                .map(|course| (course.to_string(), tied.clone()))
+                .collect();
+            // Blocking decides before the key: CS050 sorts first but blocks less.
+            let less = CourseMetrics {
+                blocking: 1,
+                ..tied.clone()
+            };
+            metrics.insert("CS050".to_string(), less);
+            assert_eq!(longest_chain(&DAG::new(), &metrics), ["CS100"]);
+        }
+    }
+
+    /// CS102 needs CS101, and CS103 needs both: all three have delay 3, and the path is not
+    /// CS101 to CS103.
+    #[test]
+    fn the_longest_chain_does_not_take_a_shortcut() {
+        let mut dag = DAG::new();
+        for (course, prerequisite) in [("CS102", "CS101"), ("CS103", "CS101"), ("CS103", "CS102")] {
+            dag.add_course(course.to_string());
+            dag.add_course(prerequisite.to_string());
+            dag.add_prerequisite(course.to_string(), prerequisite);
+        }
+        let metrics = compute_all_metrics(&dag).expect("no cycle");
+        assert_eq!(longest_chain(&dag, &metrics), ["CS101", "CS102", "CS103"]);
+
+        // Two courses that would do as the next one, added in either order.
+        for order in [["B", "C"], ["C", "B"]] {
+            let mut dag = DAG::new();
+            for course in order {
+                dag.add_course(course.to_string());
+                dag.add_course("A".to_string());
+                dag.add_prerequisite(course.to_string(), "A");
+            }
+            let metrics = compute_all_metrics(&dag).expect("no cycle");
+            assert_eq!(longest_chain(&dag, &metrics), ["A", "C"]);
+        }
+        crate::test_util::assert_empty(&longest_chain(&DAG::new(), &CurriculumMetrics::new()));
     }
 
     #[test]

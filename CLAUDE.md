@@ -12,10 +12,10 @@ Rust is pinned to 1.100 in `rust-toolchain.toml`, for local builds, the commit h
 alike. Raise it there and in `Cargo.toml`'s `rust-version` together. An emptiness assertion
 in a unit test uses `crate::test_util::assert_empty`, which `clippy::assert_is_empty` wants.
 
-Default features: `log-info`, `log-debug`, `verbose`, `file-logging`, `database`, `mcp`.
+Default features: `log-info`, `log-debug`, `file-logging`, `database`, `mcp`.
 
-    cargo test --all-features                       # 2095 tests, clean
-    cargo test --no-default-features --features database   # 1822 — the CLI's feature set
+    cargo test --all-features
+    cargo test --no-default-features --features database   # the CLI's feature set
     cargo build --features database
 
 **Three feature sets are tested in CI, and the middle one is load-bearing.** The query
@@ -55,8 +55,8 @@ no connection string and no SQL. Anything that assumes a Postgres connection is 
 
     src/core/database/client.rs   REST calls, batching (WRITE_BATCH_SIZE = 500), 60s timeout
     src/core/database/auth.rs     session file, load_and_refresh, 60s expiry buffer
-    src/cli/commands/db.rs        db login/status/import/exec-sql, OAuth PKCE flow
-    src/core/config.rs            precedence, merge_defaults, save
+    src/cli/commands/db/          one module per group of db commands; session.rs has the OAuth PKCE flow
+    src/core/config.rs            precedence, merging, save
     src/mcp/server.rs             builds DbClient ONCE at startup
 
 ## Do not put credentials in the default assets
@@ -65,9 +65,9 @@ no connection string and no SQL. Anything that assumes a Postgres connection is 
 with `include_str!` and **this repo is public**. They ship `endpoint = ""` and
 `anon_key = ""` and must stay that way. Each file carries a SECURITY comment explaining it.
 
-This is not cosmetic. `merge_defaults` (`config.rs:285-290`) refills an *empty* endpoint or
-anon key from these defaults and `load_home_config` then **saves** the result, so any value
-here silently re-points a self-hosted user at that backend and persists it.
+This is not cosmetic. A blank endpoint or anon key in the user file is filled in from these
+defaults and the file is then **saved** (`Config::read_user_file`), so any value here silently
+re-points a self-hosted user at that backend and persists it.
 `config unset database.endpoint` does the same. Blank means "configure it explicitly",
 which is the intended behaviour: the tool reports
 
@@ -165,7 +165,7 @@ names with a full run's to catch exactly that.
 **`db validate` cannot see a parsing defect** — it parses the survey file with the
 importer's own code, so both sides share any mistake. The 2022 completions header pads
 `CNRALW` with spaces; untrimmed, the importer never found the column and every 2022 row
-stored NULL, and validation passed. Headers are trimmed now (`uppercase_headers`). To check
+stored NULL, and validation passed. Headers are trimmed now (`read_headers`). To check
 an import independently, compare per-column sums computed from the CSV yourself.
 
 **The row-limit check is the one that catches wrong answers rather than errors.** A
@@ -199,7 +199,7 @@ what is left of the work is in `docs/database-audit-todo.md`.
 
 **Confirmed CIPs live in `program_cips` (0.7.0), keyed on the program, not the key** —
 `(institution_ref, degree_id, from_year)`, NULL `from_year` = all years, history resolved
-by `cips::resolve`. `db import` applies the row in force (`build_import_plan_with`), and
+by `cips::resolve`. `db import` applies the row in force (`build_import_plan`), and
 `db cip set` corrects stored programs through `cips::reapply`; both go through
 `cips::apply_confirmed` and hash with `serialize_degree_json`, which is what makes a
 corrected program re-import as unchanged — `a_stored_correction_and_a_reimport_hash_the_same`
@@ -249,7 +249,7 @@ such as `METCS422` for `CS 422` are missed by a `CS:` pattern in 16 corpus degre
 
 **Both parsers end in `yaml_parser::ready_to_use`**, the one place for what a degree needs
 once it is read. It refuses a course whose credits are negative or no number, and a degree
-that states more than 20,000 credits in all (`MAX_STATED_CREDITS`). Every three credits
+that states more than 20,000 credits in all (`MAX_STATED_CREDITS`, less where a placeholder is smaller). Every three credits
 without a named course are a placeholder in every plan, and a few hundred bytes stating four
 billion of them, or a course of minus three billion, filled all memory. It also refuses
 prerequisites that ask for more than 500 courses in a row (`prerequisite_depth.rs`; real degrees
@@ -287,24 +287,21 @@ and a missing run is `source_not_found`, never a silent fresh run.
 **The degree analysis pipeline exists once**, in `src/core/degree/analysis.rs`:
 `analyze(program, &AnalysisConfig, on_event) -> DegreeAnalysis`. `degree analyze`
 (including `--target-course` and `--from-db`) and every MCP analysis tool call it; each
-keeps only its defaults and its output layer. Where the two old copies differed, the CLI's
-behaviour was kept, because the stored corpus came from it — the CLI's output was
-byte-identical across the merge on every fixture and sample, and the MCP now equals the CLI
-at equal settings (`tests/rs/one_pipeline.rs`). The corpus was not analyzed in that gate,
-and the one change it missed — the core equivalence builder reads nested options to any
-depth, the CLI's read one level — moved two Northeastern degrees (clean-up doc, steps 2–4).
-Gate an analyzer change on the whole corpus, not only the fixtures. Do not give either surface a pipeline step of its own; add
-an `AnalysisConfig` option instead. `planner` is a different level of analysis and stays
-out. `docs/clean-up-analysis-todo.md` has what is left (steps 5 and 6) and one known gap
-deliberately not fixed in the merge: the scheduler never sees a degree's
-`strict_corequisites`.
+keeps only its defaults and its output layer (`tests/rs/one_pipeline.rs`). Do not give either
+surface a pipeline step of its own; add an `AnalysisConfig` option instead. `planner` is a
+different level of analysis and stays out.
+
+**Gate an analyzer change on the whole corpus, not only the fixtures**: the fixtures missed the one
+change of the pipeline merge that moved figures. Compare the reports with those of the version
+before, and count the plans. `docs/clean-up-analysis-todo.md` has what is open and what is settled,
+such as the fields of the format that the plans do not apply.
 
 **Document metrics read the degree, not its plans** (`src/core/degree/document_metrics/`):
 elective share and the figures that build on it. Every surface calls `DocumentMetrics::of` on
 the program it already has, so a stored run needs nothing stored; the report JSON carries
 them in `analysis.metrics` so that an import keeps them. They count a pool's options as
 written (`pool.rs`), not as the resolver enumerates it: it caps, reorders, and does not read
-`groups_required`, `per_group` or a pattern in `exclude`. The issues' rules were checked on
+a pattern in `exclude`. The issues' rules were checked on
 the whole corpus against a separate program, so check a change to them the same way.
 
 **Effective choice costs each way the fewest courses to add** (`effective.rs`, #26), and counts
@@ -336,32 +333,40 @@ counts every course that a course needs before it, and the `long_chain` finding 
 in a row, with an alternative taken at its shortest (`src/core/degree/audit_score.rs`). A pool
 that cannot be filled is judged in `document_metrics/extent.rs`, from the pool as written.
 
-**An OR between AND groups is resolved per plan, by branch** (2026-10-01; section 6 of
-that document). `(MATH124 & MATH126) | MATH127` is not "any one of three": the parser
-records each such OR-group's branches (`CourseNode::or_branches`), the plan DAG draws every
-course of the branch the plan completes (`plan_dag::select_or_group_branch` — smallest,
-ties by in-plan references), and expansion adds a whole branch (fewest new courses). Only
-groups with a multi-course alternative take that path; the other 958 corpus degrees were
-byte-identical across the change, so keep it that way — a rule change for single-course
-OR-groups moves every degree. `parse_to_edges` also reads `|` as the loosest operator now;
-it did not, which is why a prerequisite stored as a tree analysed differently from the
-same prerequisite written with parentheses.
+**An OR between AND groups is resolved per plan, by branch.** `(MATH124 & MATH126) | MATH127` is not
+"any one of three": the parser records each such OR-group's branches (`CourseNode::or_branches`), the
+plan DAG draws every course of the branch the plan completes (`plan_dag::select_or_group_branch` —
+smallest, ties by in-plan references), and expansion adds a whole branch (fewest new courses). Only
+groups with a multi-course alternative take that path. A rule change for single-course OR-groups
+moves every degree.
 
-**A plan holds what the degree asks for, and four rules keep it so.** Each was broken until
-0.8.0, and filler hid it by topping the plan up to its total:
+**The longest path is found once, by `metrics::longest_chain`**, for the planner and for plans. Delay
+is that of the longest path *through* a course, so following the highest delay skips courses: a step
+needs the next chain length too. Two copies got this wrong, for one selected plan in four.
+The drawn graph takes its lines from the plan's DAG, as the metrics do.
+
+**A plan holds what the degree asks for, and six rules keep it so.** Each was broken once, and filler
+hid it by topping the plan up to its total:
 
 - A `gen_ed` requirement is reduced only by courses that carry its attribute, and an `all`
   never is (`process_gen_ed_requirements`). "No credits stated" is not "nothing needed".
 - A `select` by `credits` takes a set that reaches them and would not without any one course
   (`credit_choices.rs`). Where every such set has one size, `fixed_count`, the older
   combinations path runs, which keeps those degrees' samples as they were.
+- A `select` from `groups` covers the groups it asks for, and without a size they give it
+  (`pool_groups.rs`, `FromClause::groups_asked`). It took every course of every group.
 - A name is filler or a placeholder only when the catalog does not have it: `ELEC` is a
   subject and `CS70` a course. `is_placeholder_course` judges the name alone.
 - Placeholder names are numbered per prefix across the plan (`next_placeholder`); options of
   one `one_of` share numbers, since a plan takes one of them.
+- Filler is cut to fit: full placeholders and one for what is left (8 credits are 3, 3 and 2), so
+  it never takes a plan past the total. Their size follows the school's usual course
+  (`PlaceholderSize`), 3 where that carries 2 to 5 credits, and so do the credits of a term
+  (`SchedulerConfig::of_degree`: 8 semesters or 12 quarters, for `planner` and analysis alike). Only a
+  name says what a placeholder is worth, so change `names` and `placeholder_credits` together.
 
 After changing plan generation, check over the corpus that every course an `all` requirement
-names is in every plan.
+names is in every plan, and that plan credits are near those the degree states.
 
 **Never multiply a `one_of` out.** Its options stay factored (`ChoiceSpace`,
 `src/core/degree/choice_space.rs`), and choice `i` is decoded when a plan needs it; a list of
@@ -374,8 +379,7 @@ only a sample that starves an option.
 
 **A course never stands in for its own prerequisite.** An equivalence group `{X, Y}` lets an
 in-plan Y satisfy a prerequisite on X — unless Y is the course whose prerequisite it is.
-Both expansion and `plan_dag::equivalent_in_plan` (which the drawn graph shares) exclude
-the dependent; before that, a plan taking Y without X got a self-loop and was silently
+Both expansion and `plan_dag::equivalent_in_plan` exclude the dependent; before that, a plan taking Y without X got a self-loop and was silently
 dropped (Miami's BS lost 17% of its plans). A plan whose metrics fail is skipped and not
 counted, so a defect that breaks plans shows up only as a lower `plans_analyzed` — compare
 plan counts when gating.

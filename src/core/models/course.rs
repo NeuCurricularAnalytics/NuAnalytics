@@ -12,53 +12,7 @@ pub struct CreditRange {
     pub max: u32,
 }
 
-/// Represents a course in a curriculum
-///
-/// This struct supports both CSV plan loading (basic fields) and
-/// full YAML degree loading (extended fields). Optional fields
-/// are populated when loading from YAML degree definitions.
-///
-/// # Note on Complex Prerequisites
-/// Currently, prerequisites are stored as a flat list with implicit AND semantics.
-/// However, real curricula often have complex boolean expressions like:
-/// - "CS101 OR CS102"
-/// - "(CS101 AND MATH156) OR CS200"
-/// - "CS101 OR (CS102 AND MATH156)"
-///
-/// Several approaches to handle complex prerequisites:
-///
-/// 1. **Disjunctive Normal Form (DNF)**: Store as `Vec<Vec<String>>` where
-///    outer Vec is OR, inner Vec is AND. Example: `[[\"CS101\"], [\"CS102\", \"MATH156\"]]`
-///    means CS101 OR (CS102 AND MATH156). This is a standard form in logic.
-///
-/// 2. **Prerequisite Expression Trees**: Use a recursive enum:
-///    ```ignore
-///    enum PrereqExpr {
-///        Course(String),
-///        And(Vec<PrereqExpr>),
-///        Or(Vec<PrereqExpr>),
-///    }
-///    ```
-///    This can represent any boolean expression and is most flexible.
-///
-/// 3. **Virtual Courses**: Create synthetic course keys like `\"CS101_OR_CS102\"` or
-///    `\"CS101_AND_MATH156\"` in the DAG. Each virtual course represents a requirement
-///    that can be satisfied by its components.
-///
-/// 4. **Hypergraph Representation**: Extend DAG to support hyperedges where a single
-///    edge can connect to multiple prerequisite sets with boolean operators.
-///
-/// 5. **Choice Resolution at Plan Build Time** (Recommended for Plan Analysis): The Course
-///    struct stores the full prerequisite expression (using one of the above approaches),
-///    but when building a DAG from a Plan, the plan specifies which alternative was chosen.
-///    This keeps plan DAGs simple while preserving the full requirement information in courses.
-///    Plans represent actual student selections where boolean logic has been resolved.
-///
-/// **Note**: Regardless of approach, the Course struct must be able to represent the full
-/// prerequisite expression. The choice resolution approach means that when analyzing a
-/// specific plan, we only include the paths the student actually took, not all possibilities.
-///
-/// Deserializer for `Vec<String>` that handles null values and strings
+/// A list of courses; one course may be written as a text, and nothing as null.
 fn deserialize_vec_string<'de, D>(deserializer: D) -> Result<Vec<String>, D::Error>
 where
     D: Deserializer<'de>,
@@ -73,7 +27,8 @@ where
 
     match VecStringOrNull::deserialize(deserializer)? {
         VecStringOrNull::Vec(v) => Ok(v),
-        VecStringOrNull::String(_s) => Ok(vec![]), // Ignore string prerequisites for now
+        VecStringOrNull::String(course) if course.trim().is_empty() => Ok(vec![]),
+        VecStringOrNull::String(course) => Ok(vec![course.trim().to_string()]),
         VecStringOrNull::Null => Ok(vec![]),
     }
 }
@@ -256,69 +211,6 @@ impl Course {
             credit_range: None,
             tags: None,
         }
-    }
-
-    /// Create a course from YAML fields
-    ///
-    /// # Arguments
-    /// * `prefix` - Course subject/prefix (e.g., "ICS")
-    /// * `number` - Course number (e.g., "111")
-    /// * `title` - Course title
-    /// * `credits` - Credit hours (optional if `credit_range` is used)
-    /// * `prerequisites_raw` - Raw prerequisite expression string
-    #[must_use]
-    pub fn from_yaml(
-        prefix: String,
-        number: String,
-        title: String,
-        credits: Option<f32>,
-        prerequisites_raw: Option<String>,
-    ) -> Self {
-        Self {
-            csv_id: None,
-            id: None,
-            name: title,
-            prefix,
-            number,
-            prerequisites: Vec::new(), // Will be populated after parsing prerequisites_raw
-            corequisites: Vec::new(),
-            strict_corequisites: Vec::new(),
-            credit_hours: credits.unwrap_or(0.0),
-            canonical_name: None,
-            prerequisites_raw,
-            grade_minimum: None,
-            typically_offered: None,
-            gen_ed_attributes: None,
-            cross_listed_as: None,
-            repeatable: None,
-            max_repeat_credits: None,
-            credit_range: None,
-            tags: None,
-        }
-    }
-
-    /// Check if this course is cross-listed with other courses
-    #[must_use]
-    pub fn is_cross_listed(&self) -> bool {
-        self.cross_listed_as
-            .as_ref()
-            .is_some_and(|list| !list.is_empty())
-    }
-
-    /// Get the list of courses this is cross-listed with
-    #[must_use]
-    pub fn cross_listed_courses(&self) -> Vec<&str> {
-        self.cross_listed_as
-            .as_ref()
-            .map_or_default(|list| list.iter().map(std::string::String::as_str).collect())
-    }
-
-    /// Check if this course is cross-listed with a specific course
-    #[must_use]
-    pub fn is_cross_listed_with(&self, course_key: &str) -> bool {
-        self.cross_listed_as
-            .as_ref()
-            .is_some_and(|list| list.iter().any(|c| c == course_key))
     }
 
     /// Get the course key for lookups (prefix + number)
@@ -551,5 +443,22 @@ mod tests {
 
         course.set_canonical_name("Calculus I".to_string());
         assert_eq!(course.canonical_name, Some("Calculus I".to_string()));
+    }
+
+    #[test]
+    fn corequisites_are_a_list_or_one_text() {
+        for (written, expected) in [
+            (r#""CS102""#, vec!["CS102"]),
+            (r#"["CS102", "CS103"]"#, vec!["CS102", "CS103"]),
+            ("null", vec![]),
+        ] {
+            let text = format!(
+                r#"{{"name": "One", "prefix": "CS", "number": "101", "credit_hours": 3,
+                    "corequisites": {written}, "strict_corequisites": {written}}}"#
+            );
+            let course: Course = serde_json::from_str(&text).expect("a course");
+            assert_eq!(course.corequisites, expected, "{written}");
+            assert_eq!(course.strict_corequisites, expected, "{written}");
+        }
     }
 }

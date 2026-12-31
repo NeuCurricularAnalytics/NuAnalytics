@@ -1,204 +1,47 @@
 # NuAnalytics Roadmap
 
-This roadmap organizes planned features by functional area. Items marked with ✅ are implemented, 🚧 are in progress, and 📋 are planned.
+What is planned and not built, by area. What exists is in the [README](../../Readme.md) and
+[CHANGELOG.md](../../CHANGELOG.md).
 
-**Commands shown under items marked 🚧 or 📋 are proposals. They do not work yet, unless the
-item's status says so.** `nuanalytics --help` lists the commands that exist.
+🚧 is partly done and 📋 not started. **The commands shown are proposals and do not work yet.**
+`nuanalytics --help` lists the ones that do.
 
-## Current status (v0.9.0)
+## Phase 1: Plans from Degrees 🚧
 
-### Implemented ✅
-- **Curriculum CSV analysis** (`planner`): delay, blocking, complexity, centrality and chain length per course; term scheduling; HTML, Markdown and PDF reports.
-- **Degree programs** (`degree`): YAML and unified JSON; validation and audit; plan enumeration with statistics across plans; shortest, longest, calc-ready and sampled plans; `--include`; trim, convert and the JSON Schema.
-- **What a degree leaves open**, read from its requirements: elective share, credit composition, free electives, the ways to fill the major and how many need no extra course; the audit score.
-- **Reports**: charts of all of these, of how much the plans differ and why they are complex, and of who graduates from the program (IPEDS).
-- **Database**: a Supabase backend, cloud or self-hosted — IPEDS institutions and completions, stored degree programs with their analysis runs, the `db` commands, and `db doctor` and `db validate` for checking a deployment and its data.
-- **MCP server**: degree, stored-program and IPEDS tools, read-only SQL, and five Claude Code skills shipped by `nuanalytics init`.
+`degree analyze` enumerates, analyzes and validates the plans of a degree. Open:
 
----
+- 📋 **Apply every constraint of the format to the plans.** [Recorded, but not applied to the plans
+  yet](../degree.md#the-degree-format) lists what is ignored.
+- 📋 **Existing plans** (`--include-plans plan1.csv,plan2.csv:shortest`): use CSV plans as
+  templates, checked against the degree's requirements, with a merge strategy of `shortest`,
+  `calc-ready`, `longest` or `replace`.
+- 📋 **Exclude courses** (`--exclude CS356,CS430`): keep courses out of every plan, with an error when
+  one is mandatory or leaves no other way.
+- 📋 **Match by keyword** (`--match "machine learning"`): prefer electives whose title or description
+  matches, with their prerequisites, within the credit limits.
+- 📋 **More strategies** beside shortest, longest and calc-ready: *balanced* (even credits over the
+  terms), *frontloaded* (the major early, for co-ops) and *flexible* (electives late).
 
-## Phase 1: Plan Generation from Degrees ✅ (mostly)
+## Phase 2: Database 🚧
 
-**Goal**: Generate valid course plans from YAML degree definitions that satisfy all requirements.
+The Supabase backend holds IPEDS institutions and completions, and degree programs with their
+analysis. Open:
 
-### 1.1 Plan Extraction Engine
-- **Status**: ✅ Implemented (`degree analyze`; constraints such as subject distribution are only partly enforced)
-- **Description**: Core algorithm to generate valid plans from degree requirements
-- **Tasks**:
-  - Implement requirement satisfaction algorithm (all/select/one_of types)
-  - Handle course patterns and grouping (`from.pattern`, `from.groups`)
-  - Respect constraints (min/max credits, upper-division requirements, subject distribution)
-  - Credit accounting system (track total, upper-division, in-major credits)
-  - Double-counting rules (allow/prevent courses satisfying multiple requirements)
-- **Dependencies**: Existing validation framework, prerequisite parser
-- **Output**: `Plan` objects compatible with existing metrics computation
+- 📋 **Schema migrations.** The schema files are safe to run again, but no version is recorded.
+- 📋 **More of IPEDS**: graduation rates, enrollment and faculty.
+- 📋 **Search by course and prerequisite**: `db search courses --prereq-includes CS2500`, or how
+  schools differ in what they require before a course. Today that takes `db query --sql`.
+- 📋 **Store plans of their own**, not only those of an analysis, and edit a single course.
+- 🚧 **Compare programs.** The MCP tool `compare_degrees` does; there is no command, and nothing
+  follows a curriculum over catalog years or finds outliers.
 
-### 1.2 Plan Options and Filtering
-- **Status**: 🚧 Partial — `--require` shipped as `--include`; `--include-plans`, `--exclude` and `--match` are not started
-- **Description**: Generate multiple plan variations and filter by constraints
-- **Tasks**:
-  
-  **Include Existing Plans** (`--include-plans`)
-  - Import pre-existing CSV plan files as templates
-  - Merge strategy options: `shortest`, `calc-ready`, `longest`, `replace`
-  - Syntax: `--include-plans plan1.csv,plan2.csv:shortest,plan3.csv:calc-ready`
-  - Validate imported plans satisfy degree requirements
-  
-  **Require Courses** (`--require`)
-  - Force specific courses into all generated plans
-  - Syntax: `--require CS150B,CS410,CS314`
-  - Validate required courses satisfy degree requirements
-  
-  **Exclude Courses** (`--exclude`)
-  - Prevent specific courses from appearing in generated plans
-  - Syntax: `--exclude CS356,CS430`
-  - Error if excluded course is mandatory for graduation
-  - Verify alternative paths exist when excluding courses
-  
-  **Fuzzy Matching** (`--match`)
-  - Include courses matching keywords in title/description
-  - Syntax: `--match "machine learning"` or `--match "AI"`
-  - Include related prerequisites automatically
-  - Add courses only if room exists (don't exceed credit limits)
-  - Respect requirement boundaries (electives, not required courses)
+## Phase 3: MCP Server 🚧
 
-### 1.3 Plan Optimization Strategies
-- **Status**: 🚧 Partial — shortest, longest and calc-ready are selected from the analyzed plans; balanced, frontloaded and flexible are not started
-- **Description**: Generate plans optimized for different student goals
-- **Strategies**:
-  - **Shortest Path**: Minimum courses to graduate (maximize AP/transfer credit)
-  - **Calc-Ready**: Prioritize math/science prerequisites for STEM pipelines
-  - **Balanced**: Even credit distribution across all terms
-  - **Frontloaded**: Complete major courses early for co-op/internships
-  - **Flexible**: Maximize elective space in later terms
-- **CLI Syntax**: `--strategy shortest|calc-ready|balanced|frontloaded|flexible`
+[docs/mcp.md](../mcp.md) describes the tools. Open:
 
-### 1.4 Plan Validation and Metrics
-- **Status**: ✅ Implemented (per-plan metrics and validation; degree comparison through the MCP `compare_degrees` tool)
-- **Description**: Validate generated plans and compute curriculum metrics
-- **Features**:
-  - Verify all degree requirements satisfied
-  - Check prerequisite ordering (no violations)
-  - Compute plan-specific metrics (complexity, delay, blocking)
-  - Compare multiple plans (complexity scores, flexibility metrics)
-  - Generate comparative reports showing plan differences
-
----
-
-## Phase 2: Database Integration ✅ (mostly)
-
-**Goal**: Store and query curriculum data across institutions with version tracking.
-
-### 2.1 Database Schema and Backend
-- **Status**: ✅ Implemented — Supabase (PostgreSQL behind PostgREST), cloud or self-hosted. The schema files are safe to run again; there is no migration system yet
-- **Schema Design**:
-  - **Institutions**: Name, IPEDS ID, type, location, calendar system
-  - **Degrees**: Linked to institutions, versioned by catalog year
-  - **Plans**: Multiple plans per degree, generated or imported
-  - **Courses**: Institution-scoped, subject codes, titles, descriptions, prerequisites
-  - **Metrics**: Precomputed metrics for degrees and plans (searchable)
-- **Migration System**: Version database schema, handle upgrades gracefully
-
-### 2.2 IPEDS Integration
-- **Status**: ✅ Implemented for institutions (HD) and completions (C_A) — `db ipeds-import`, `db validate`; graduation rates and faculty data are not imported
-- **Description**: Integrate U.S. Department of Education IPEDS data
-- **Data Included**:
-  - Institution profiles (name, location, type, enrollment)
-  - Degree completion statistics by CIP code
-  - Graduation rates and demographics
-  - Faculty and resource data
-- **Features**:
-  - Annual data refresh command: `nuanalytics db ipeds-refresh <year>`
-  - Link degrees to IPEDS institutions via UNITID
-  - Query institutions by characteristics (size, location, type)
-- **Storage**: Download and cache IPEDS CSV files locally, import into database
-
-### 2.3 Data Management Commands
-- **Status**: 🚧 Partial — `db import` (files or directories, institution resolution by UNITID then name and CIP) and `db prune` exist; plan import and course editing do not. Writes are open to every signed-in account by design, so that one member can update a program another member imported
-- **CLI Commands**:
-  
-  **Add/Update/Delete**
-  ```bash
-  nuanalytics db add-degree path/to/degree.yaml
-  nuanalytics db add-plan path/to/plan.csv --degree-id neu-cs-2025
-  nuanalytics db update-course CS2500 --credits 4 --title "New Title"
-  nuanalytics db delete-degree <degree-id>
-  ```
-  
-  **Import Workflows**
-  - Bulk import: `nuanalytics db import-dir ./degrees/`
-  - Auto-institution matching via fuzzy name matching
-  - Prompt for manual assignment when fuzzy match uncertain
-  - Skip duplicates or update if newer catalog year
-  
-  **Access Control**
-  - Read-only mode (default for unprivileged users)
-  - Write access requires authentication token
-  - Institution-specific write permissions (maintainers can update their institution only)
-  - Admin role for cross-institution operations
-
-### 2.4 Search and Query Interface
-- **Status**: 🚧 Partial — `db query schools|degrees|metrics|demographics|cip|lookup` and `db query --sql`; course and prerequisite search are not started
-- **Description**: Search across institutions, degrees, courses, and prerequisites
-- **Query Examples**:
-  ```bash
-  # Find institutions
-  nuanalytics db search institutions --location Massachusetts --type "4-year"
-  
-  # Find degrees
-  nuanalytics db search degrees --institution "Northeastern" --program CS
-  nuanalytics db search degrees --complexity ">50" --year 2024-2025
-  
-  # Find courses
-  nuanalytics db search courses --subject CS --level 3000+ --title "machine learning"
-  nuanalytics db search courses --prereq-includes CS2500
-  
-  # Find prerequisite patterns
-  nuanalytics db search prereqs --course CS3200 --across all-institutions
-  nuanalytics db search plans --max-complexity 45 --degree-type BS
-  ```
-- **Output Formats**: Table, JSON, CSV for scripting and analysis
-
-### 2.5 Comparative Analytics
-- **Status**: 🚧 Partial — the MCP `compare_degrees` tool compares degrees on stored or fresh metrics; there is no CLI command, and nothing tracks a curriculum across catalog years
-- **Description**: Compare curricula across institutions
-- **Features**:
-  - Compare complexity metrics across similar programs
-  - Identify common prerequisite patterns (what do most schools require?)
-  - Track curriculum evolution over catalog years
-  - Generate institutional benchmarking reports
-  - Identify outlier curricula (unusually complex or simple)
-- **Example**: `nuanalytics db compare --program "BS Computer Science" --institutions NEU,BU,MIT`
-
----
-
-## Phase 3: MCP Server Integration ✅
-
-**Goal**: Expose NuAnalytics capabilities via Model Context Protocol for AI agent integration.
-
-### 3.1 MCP Server Implementation
-- **Status**: ✅ Implemented (v0.2.0)
-- **Architecture**: 
-  - Integrated into CLI via `nuanalytics mcp` command (feature-gated)
-  - stdio transport for MCP client compatibility (Claude Desktop, etc.)
-  - Reuses core library (`nu_analytics` crate)
-- **Documentation**: See [docs/mcp.md](../mcp.md)
-
-### 3.2 MCP Tools
-- **Status**: ✅ Implemented. `nuanalytics mcp --list-tools` is the current list;
-  [docs/mcp.md](../mcp.md) describes how they work.
-- **Degrees:** reference (`get_reference`), validation, audit, pattern preview, course
-  detail, conversion, trimming; fresh analysis, the HTML report and plan graphs.
-- **Stored programs:** search, fetch, stored analysis, the stored report, and comparison
-  on stored or fresh metrics. `import_degree` writes, served only with `--allow-writes`.
-- **IPEDS:** institutions, CIP and lookup codes, completion demographics by total, school
-  or CIP; ad-hoc read-only SQL (`query_sql`) over a catalog of `include_str!`'d queries.
-- **Skills:** `nuanalytics init` ships five, tested against the server's tool list.
-
-### 3.3 MCP Tools - Not Started
-- **Plan operations over MCP** (`analyze_plan`, `schedule_plan` for CurricularAnalytics.org
-  CSV plans). The skills route CSV plans to `nuanalytics planner` for now.
-- **MCP resources and prompts:** the `get_reference` topics as resources, and the skills as
+- 📋 **CSV plans over MCP** (`analyze_plan`, `schedule_plan`). The skills send them to
+  `nuanalytics planner`.
+- 📋 **MCP resources and prompts**: the `get_reference` topics as resources, and the skills as
   prompts, for clients without skill support.
 
 ---
@@ -274,7 +117,7 @@ item's status says so.** `nuanalytics --help` lists the commands that exist.
   - Side-by-side plan comparison view
 
 ### 5.2 Graph Visualization
-- **Status**: 🚧 In Progress (reports and `render_plan_graph` draw each selected plan's curriculum graph)
+- **Status**: 🚧 Partial (reports and `render_plan_graph` draw each selected plan's curriculum graph)
 - **Enhancements**:
   - Interactive graph with zoom and pan
   - Color-code nodes by complexity level
@@ -293,10 +136,9 @@ item's status says so.** `nuanalytics --help` lists the commands that exist.
   - Time-to-degree projections
 
 ### 5.4 Export Formats
-- **Status**: 📋 Partial (HTML, Markdown, PDF exist ✅)
+- **Status**: 🚧 Partial — HTML, Markdown, PDF and the report JSON exist
 - **Additional Formats**:
   - LaTeX (for academic papers)
-  - JSON (for programmatic access)
   - Excel/XLSX (for institutional research offices)
   - PNG/SVG graph exports
 
@@ -307,13 +149,8 @@ item's status says so.** `nuanalytics --help` lists the commands that exist.
 **Goal**: Improve user experience and add power-user features.
 
 ### 6.1 Batch Processing
-- **Status**: ✅ Implemented
-- **Features**:
-  - ✅ Process multiple files: `nuanalytics planner file1.csv file2.csv file3.csv`
-  - ✅ Support glob patterns via shell expansion
-  - 📋 Parallel processing for multiple files
-  - 📋 Progress bars for long-running operations
-  - 📋 Summary report across all processed files
+- **Status**: 🚧 Partial — `degree analyze` runs several files at once; `planner` runs them one by one
+- **Features**: parallel processing and a summary report for `planner`
 
 ### 6.2 Watch Mode
 - **Status**: 📋 Not Started
@@ -400,17 +237,11 @@ item's status says so.** `nuanalytics --help` lists the commands that exist.
 ## Technical Debt and Maintenance
 
 ### Code Quality
-- ✅ Linting with Clippy (configured to deny perf/correctness)
-- ✅ Pre-commit hooks (formatting, linting, commit messages)
-- ✅ Test suite, run in CI on three feature sets
 - 📋 Measure and raise test coverage
 - 📋 Add property-based testing for complex algorithms
 - 🚧 Performance benchmarks (`benches/render_perf` covers report rendering; plan enumeration has none)
 
 ### Documentation
-- ✅ Command documentation (config.md, planner.md, degree.md)
-- ✅ Development guide with contribution workflow
-- ✅ API documentation via rustdoc
 - 📋 User guide with tutorials and examples
 - 📋 Video walkthroughs for common workflows
 - 📋 Architecture documentation (design decisions, data flow)
@@ -419,7 +250,6 @@ item's status says so.** `nuanalytics --help` lists the commands that exist.
 - 📋 Support older CSV formats from CurricularAnalytics.org
 - 📋 Export to CurricularAnalytics.org JSON format
 - 📋 Import from Banner, PeopleSoft, other SIS systems
-- ✅ One degree schema version (v5.2, `src/assets/Degree-schema.yaml`)
 
 ---
 
@@ -432,4 +262,4 @@ This roadmap is a living document. If you're interested in contributing to any o
 3. Propose new features by opening an issue with the `enhancement` label
 4. Discuss major architectural changes before implementing
 
-**Priority guidance**: the open items in Phases 1–2 align with the project's core goals and will be reviewed fastest. 
+**Priority guidance**: the open items in Phases 1–2 align with the project's core goals and will be reviewed fastest.

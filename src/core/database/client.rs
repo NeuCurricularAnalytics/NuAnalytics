@@ -40,8 +40,8 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::RwLock;
 
-/// Batch size for upsert HTTP requests.
-const WRITE_BATCH_SIZE: usize = 500;
+/// Rows in one upsert request.
+pub(crate) const WRITE_BATCH_SIZE: usize = 500;
 
 /// Relative path under which `PostgREST` exposes the tables.
 const REST_API_PREFIX: &str = "/rest/v1";
@@ -162,9 +162,9 @@ impl DbClient {
     ///
     /// - [`DatabaseError::Disabled`] if `config.enabled` is false.
     /// - [`DatabaseError::NotConfigured`] if endpoint or anon key are empty.
-    /// - [`DatabaseError::NotAuthenticated`] if the auth file is missing,
-    ///   the refresh token was rejected, or the network is unreachable. The
-    ///   inner string carries diagnostic detail for the caller to surface.
+    /// - [`DatabaseError::NotAuthenticated`] if the auth file is missing, is for another
+    ///   backend, or its refresh token was rejected; the message says which.
+    /// - [`DatabaseError::ConnectionError`] if the backend could not be reached to refresh it.
     pub async fn from_config(config: &DatabaseConfig) -> DatabaseResult<Self> {
         if !config.enabled {
             return Err(DatabaseError::Disabled);
@@ -234,8 +234,9 @@ impl DbClient {
     /// is expired (or within the 60s safety buffer).
     ///
     /// # Errors
-    /// [`DatabaseError::NotAuthenticated`] if a refresh was needed but failed
-    /// (network error, revoked refresh token, missing auth file).
+    /// When a refresh was needed: [`DatabaseError::NotAuthenticated`] if the auth file is gone
+    /// or its refresh token was refused, [`DatabaseError::ConnectionError`] if the backend could
+    /// not be reached.
     async fn current_token(&self) -> DatabaseResult<String> {
         {
             let session = self.session.read().await;
@@ -353,30 +354,20 @@ impl DbClient {
         Ok(refreshed)
     }
 
-    /// Refresh the cached email associated with the current session, if any.
-    /// Returns `None` when no auth file is tracked (e.g. test clients) or
-    /// when the on-disk file no longer carries an email.
+    /// The backend this client talks to, for a message about it.
+    #[must_use]
+    pub fn endpoint(&self) -> &str {
+        &self.endpoint
+    }
+
+    /// The email address the session was made with, read from the auth file. `None` when no
+    /// file is tracked (e.g. test clients) or it names none.
     #[must_use]
     pub fn signed_in_email(&self) -> Option<String> {
         self.auth_path
             .as_deref()
             .and_then(load_auth_state)
             .and_then(|s| s.user_email)
-    }
-
-    /// Path to the on-disk auth file backing this client, if any.
-    #[must_use]
-    pub fn auth_path(&self) -> Option<&std::path::Path> {
-        self.auth_path.as_deref()
-    }
-
-    /// Persist a freshly-issued [`AuthState`] back to the on-disk auth file,
-    /// when one is tracked. Best-effort: missing path or write failure is
-    /// swallowed so the in-memory client keeps working.
-    pub fn persist_session(&self, state: &AuthState) {
-        if let Some(path) = self.auth_path.as_deref() {
-            let _ = save_auth_state(path, state);
-        }
     }
 
     /// Check database connectivity with a minimal authenticated read.
@@ -591,6 +582,32 @@ impl DbClient {
             .json::<serde_json::Value>()
             .await
             .map_err(|e| DatabaseError::ParseError(e.to_string()))
+    }
+
+    /// Every row that matches, or an error when the backend cut the answer short.
+    ///
+    /// `PGRST_DB_MAX_ROWS` cuts a response with an HTTP 200 and nothing to say so. A count
+    /// (`count=exact`) is not subject to it, so comparing the two turns a wrong answer into a
+    /// refusal to give one.
+    ///
+    /// # Errors
+    /// As [`Self::select`] and [`Self::count_rows_filtered`], and
+    /// [`DatabaseError::Truncated`] when fewer rows came back than there are.
+    pub async fn select_all(
+        &self,
+        table: &str,
+        select_cols: &str,
+        filters: &QueryFilters,
+    ) -> DatabaseResult<serde_json::Value> {
+        let expected = self.count_rows_filtered(table, filters).await?;
+        let rows = self.select(table, select_cols, filters, None).await?;
+        let got = rows.as_array().map_or(0, Vec::len);
+        if u64::try_from(got).is_ok_and(|got| got < expected) {
+            return Err(DatabaseError::Truncated(format!(
+                "read {got} of the {expected} {table} rows"
+            )));
+        }
+        Ok(rows)
     }
 
     /// Call a Postgres function through `PostgREST`'s `/rpc/` endpoint.
@@ -1019,7 +1036,6 @@ mod tests {
         assert_eq!(session.refresh_token, "");
         assert!(session.is_valid());
         drop(session);
-        assert!(client.auth_path().is_none());
     }
 
     #[test]
@@ -1157,7 +1173,6 @@ mod tests {
         let client = DbClient::new("https://example.supabase.co", "anon", "jwt".to_string())
             .expect("test client");
         assert!(client.signed_in_email().is_none());
-        assert!(client.auth_path().is_none());
     }
 
     use crate::core::config::DatabaseConfig;
@@ -2019,6 +2034,33 @@ mod tests {
             request.contains("select=unitid"),
             "must select one narrow column, not everything: {request}"
         );
+    }
+
+    /// `db prune` read the runs without this, so with more of them than the backend's row limit
+    /// it said how many it had read and kept some it was asked to drop.
+    #[tokio::test]
+    async fn reading_every_row_fails_when_the_backend_sends_fewer() {
+        use crate::core::database::test_backend::{routed, COUNT};
+        let rows = r#"[{"run_key": "a"}, {"run_key": "b"}]"#.to_string();
+        let read = |count: &str| {
+            let routes = vec![(COUNT, count.to_string()), ("analysis_runs", rows.clone())];
+            async move {
+                let backend = routed(routes).await;
+                let filters = QueryFilters::new();
+                let read = backend
+                    .client
+                    .select_all("analysis_runs", "run_key", &filters);
+                read.await
+            }
+        };
+        assert_eq!(read("2").await.unwrap().as_array().map(Vec::len), Some(2));
+        // One written between the count and the read is not a row that was cut.
+        assert!(read("1").await.is_ok());
+        let error = read("7800").await.unwrap_err();
+        assert!(matches!(error, DatabaseError::Truncated(_)), "{error}");
+        assert!(error.to_string().contains("2 of the 7800 analysis_runs"));
+        let steps = error.next_steps("https://db.example.org").join(" ");
+        assert!(steps.contains("PGRST_DB_MAX_ROWS"), "{steps}");
     }
 
     /// Canned-response server that records the request line it received.

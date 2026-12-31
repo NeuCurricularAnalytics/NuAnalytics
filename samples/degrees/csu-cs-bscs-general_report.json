@@ -2,7 +2,7 @@
   "degree": {
     "allow_double_counting": false,
     "catalog_year": "2025-2026",
-    "cip_code": null,
+    "cip_code": "11.0101",
     "degree_type": "BS",
     "gpa_minimum": 2.0,
     "grade_minimum": "C",
@@ -18,57 +18,58 @@
     "source_url": "https://catalog.colostate.edu/general-catalog/colleges/natural-sciences/computer-science/computer-science-major/computer-science-concentration/",
     "system_type": "semester",
     "total_credits": 120,
+    "unitid": 126818,
     "upper_division_credits": 42
   },
   "analysis": {
     "metrics": {
       "avg_chain_length": {
-        "max": 4.790697674418604,
-        "mean": 2.8406671554662903,
-        "median": 2.8406671554662903,
+        "max": 4.813953488372093,
+        "mean": 2.8360790964149145,
+        "median": 2.6486486486486487,
         "min": 2.135135135135135,
-        "q1": 2.3798900329208994,
-        "q3": 3.3014442780116813,
-        "std_dev": 0.4607771225453911
+        "q1": 2.5405405405405403,
+        "q3": 3.1052631578947367,
+        "std_dev": 0.45423713401602966
       },
       "blocking_share": {
-        "max": 0.4488888888888889,
-        "mean": 0.38565535734520434,
-        "median": 0.3850267379679144,
-        "min": 0.33116883116883117,
-        "q1": 0.375609756097561,
-        "q3": 0.395,
-        "std_dev": 0.01575456705991792
+        "max": 0.4517543859649123,
+        "mean": 0.3856618339624991,
+        "median": 0.3853211009174312,
+        "min": 0.3333333333333333,
+        "q1": 0.375,
+        "q3": 0.39603960396039606,
+        "std_dev": 0.015881886574707644
       },
       "complexity": {
-        "cv": 0.18374163302854235,
-        "max": 439.0,
-        "mean": 223.74077407740688,
+        "cv": 0.18012379393440808,
+        "max": 443.0,
+        "mean": 223.328232823282,
         "median": 209.0,
-        "min": 151.0,
-        "q1": 197.75,
-        "q3": 248.0,
-        "std_dev": 41.110495204052896
+        "min": 148.0,
+        "q1": 197.0,
+        "q3": 252.0,
+        "std_dev": 40.22672858879636
       },
       "credits": {
-        "cv": 0.018428981857454837,
-        "max": 140.0,
-        "mean": 120.74657465746547,
-        "median": 120.74657465746547,
+        "cv": 0.018078410531031326,
+        "max": 138.0,
+        "mean": 120.73657365736597,
+        "median": 120.0,
         "min": 120.0,
         "q1": 120.0,
-        "q3": 122.97181109117773,
-        "std_dev": 2.225236433712247
+        "q3": 120.0,
+        "std_dev": 2.1827253446879644
       },
       "delay": {
-        "cv": 0.16820523599413859,
+        "cv": 0.16560086436982935,
         "max": 10.0,
-        "mean": 6.322632263226324,
+        "mean": 6.313831383138314,
         "median": 6.0,
         "min": 5.0,
         "q1": 6.0,
         "q3": 7.0,
-        "std_dev": 1.0634998519401384
+        "std_dev": 1.04557593453306
       },
       "document_metrics": {
         "courses_defined": 145,
@@ -593,27 +594,27 @@
         ]
       },
       "highest_blocking_course": {
-        "blocking": 20.256455142231946,
+        "blocking": 20.24395653138168,
         "course": "MATH127",
-        "plans": 4570
+        "plans": 4509
       },
       "total_blocking": {
-        "max": 176.0,
-        "mean": 86.4379437943793,
+        "max": 179.0,
+        "mean": 86.2861286128612,
         "median": 82.0,
-        "min": 51.0,
+        "min": 52.0,
         "q1": 75.0,
-        "q3": 94.0,
-        "std_dev": 17.009910585251557
+        "q3": 96.0,
+        "std_dev": 16.73779119147022
       },
       "total_delay": {
-        "max": 263.0,
-        "mean": 137.30283028302895,
+        "max": 264.0,
+        "mean": 137.04210421042185,
         "median": 127.0,
-        "min": 99.0,
+        "min": 96.0,
         "q1": 122.0,
-        "q3": 154.25,
-        "std_dev": 24.630058200641702
+        "q3": 156.0,
+        "std_dev": 24.036345437751965
       }
     },
     "parameters": {
@@ -622,7 +623,7 @@
       "ignore_duplicates": true,
       "included_courses": [],
       "max_plans": 10000,
-      "random_seed": 13444167359774713169,
+      "random_seed": 8569018491428002638,
       "sample_plan_count": 5,
       "sampling_strategy": "shuffled"
     },
@@ -1074,19 +1075,19 @@
   },
   "selected_plans": [
     {
-      "blocking_share": 0.3443708609271523,
+      "blocking_share": 0.35135135135135137,
       "category": "Shortest Path",
-      "course_count": 37,
+      "course_count": 36,
       "credits": 120.0,
       "critical_path": [
         "MATH127",
         "CS163",
         "CS270",
         "CS370",
-        "CS435"
+        "CS455"
       ],
       "highest_blocking_course": {
-        "blocking": 17,
+        "blocking": 16,
         "course": "MATH127"
       },
       "is_calc_ready": false,
@@ -1095,12 +1096,12 @@
         {
           "courses": [
             "MATH127",
-            "CS150B",
-            "ELEC001",
-            "ELEC005",
-            "GEOL150"
+            "CS201",
+            "ELEC002",
+            "ELEC006",
+            "HP01"
           ],
-          "credits": 17.0,
+          "credits": 16.0,
           "term": 1
         },
         {
@@ -1108,10 +1109,9 @@
             "CS163",
             "MATH156",
             "STAT301",
-            "FE01",
-            "SB01"
+            "FE02"
           ],
-          "credits": 17.0,
+          "credits": 14.0,
           "term": 2
         },
         {
@@ -1119,7 +1119,7 @@
             "CS165",
             "CS270",
             "CS220",
-            "CS162"
+            "FE03S"
           ],
           "credits": 14.0,
           "term": 3
@@ -1138,19 +1138,19 @@
           "courses": [
             "CS310H",
             "CS314",
-            "CS430",
-            "CS435"
+            "CS435",
+            "CS455"
           ],
           "credits": 14.0,
           "term": 5
         },
         {
           "courses": [
-            "CS464",
+            "CS462",
             "CS320",
-            "ELEC002",
-            "ELEC006",
-            "HP01"
+            "ELEC003",
+            "ELEC007",
+            "NX01"
           ],
           "credits": 16.0,
           "term": 6
@@ -1159,40 +1159,42 @@
           "courses": [
             "AC01",
             "BZ120",
-            "ELEC003",
-            "ELEC007S1",
-            "FE02"
+            "ELEC004",
+            "FE01",
+            "SB01"
           ],
-          "credits": 14.0,
+          "credits": 16.0,
           "term": 7
         },
         {
           "courses": [
             "AW01",
             "CO150",
-            "CS201",
-            "ELEC004",
-            "FE03S"
+            "ELEC001",
+            "ELEC005",
+            "GEOL150"
           ],
-          "credits": 14.0,
+          "credits": 16.0,
           "term": 8
         }
       ],
       "terms_required": 8,
       "total_blocking": 52,
-      "total_complexity": 151,
-      "total_delay": 99
+      "total_complexity": 148,
+      "total_delay": 96
     },
     {
-      "blocking_share": 0.4009111617312073,
+      "blocking_share": 0.4040632054176072,
       "category": "Longest Path",
       "course_count": 43,
-      "credits": 133.0,
+      "credits": 136.0,
       "critical_path": [
         "MATH120",
+        "MATH125",
+        "MATH126",
         "MATH160",
         "CS152",
-        "CS162",
+        "CS164",
         "CS165",
         "CS214",
         "CS356",
@@ -1210,9 +1212,9 @@
             "MATH120",
             "MATH127",
             "CS201",
-            "MATH117"
+            "HP01"
           ],
-          "credits": 11.0,
+          "credits": 13.0,
           "term": 1
         },
         {
@@ -1220,9 +1222,10 @@
             "MATH125",
             "MATH156",
             "CO150",
-            "FE02"
+            "FE02",
+            "SB01"
           ],
-          "credits": 11.0,
+          "credits": 14.0,
           "term": 2
         },
         {
@@ -1231,9 +1234,9 @@
             "AC01",
             "AW01",
             "FE01",
-            "NX01"
+            "MATH117"
           ],
-          "credits": 13.0,
+          "credits": 11.0,
           "term": 3
         },
         {
@@ -1241,7 +1244,7 @@
             "MATH160",
             "BZ120",
             "FE03S",
-            "SB01"
+            "NX01"
           ],
           "credits": 13.0,
           "term": 4
@@ -1258,12 +1261,11 @@
         },
         {
           "courses": [
-            "CS162",
+            "CS164",
             "CS220",
-            "STAT303",
-            "HP01"
+            "STAT303"
           ],
-          "credits": 12.0,
+          "credits": 11.0,
           "term": 6
         },
         {
@@ -1282,10 +1284,9 @@
             "CS320",
             "CS345",
             "CS253",
-            "CS370",
-            "ECE452"
+            "CS370"
           ],
-          "credits": 20.0,
+          "credits": 17.0,
           "term": 8
         },
         {
@@ -1293,16 +1294,17 @@
             "CS356",
             "CS310H",
             "CS314",
-            "CS440"
+            "CS425",
+            "CS465"
           ],
-          "credits": 13.0,
+          "credits": 17.0,
           "term": 9
         },
         {
           "courses": [
             "CS456",
+            "CS435",
             "CS445",
-            "CS465",
             "CS312"
           ],
           "credits": 15.0,
@@ -1310,465 +1312,22 @@
         }
       ],
       "terms_required": 10,
-      "total_blocking": 176,
-      "total_complexity": 439,
-      "total_delay": 263
+      "total_blocking": 179,
+      "total_complexity": 443,
+      "total_delay": 264
     },
     {
-      "blocking_share": 0.3711340206185567,
-      "category": "Random Sample",
-      "course_count": 37,
-      "credits": 120.0,
-      "critical_path": [
-        "MATH127",
-        "CS163",
-        "CS165",
-        "CS214",
-        "CS314",
-        "CS458"
-      ],
-      "highest_blocking_course": {
-        "blocking": 18,
-        "course": "MATH127"
-      },
-      "is_calc_ready": false,
-      "longest_delay": 6,
-      "schedule": [
-        {
-          "courses": [
-            "MATH127",
-            "PSY100",
-            "ELEC001",
-            "FE01",
-            "HP01"
-          ],
-          "credits": 16.0,
-          "term": 1
-        },
-        {
-          "courses": [
-            "CS163",
-            "MATH156",
-            "STAT301",
-            "PSY252"
-          ],
-          "credits": 14.0,
-          "term": 2
-        },
-        {
-          "courses": [
-            "CS165",
-            "CS250",
-            "CS220",
-            "PSY452"
-          ],
-          "credits": 15.0,
-          "term": 3
-        },
-        {
-          "courses": [
-            "CS214",
-            "CS370",
-            "DSCI369",
-            "CS345",
-            "CT301"
-          ],
-          "credits": 14.0,
-          "term": 4
-        },
-        {
-          "courses": [
-            "CS314",
-            "CS320",
-            "CS470",
-            "CS312",
-            "NX01"
-          ],
-          "credits": 16.0,
-          "term": 5
-        },
-        {
-          "courses": [
-            "CS458",
-            "CS425",
-            "CS440",
-            "GEOL150"
-          ],
-          "credits": 16.0,
-          "term": 6
-        },
-        {
-          "courses": [
-            "AC01",
-            "BZ120",
-            "ELEC002",
-            "FE02",
-            "SB01"
-          ],
-          "credits": 16.0,
-          "term": 7
-        },
-        {
-          "courses": [
-            "AW01",
-            "CO150",
-            "CS201",
-            "ELEC003S",
-            "FE03S"
-          ],
-          "credits": 13.0,
-          "term": 8
-        }
-      ],
-      "terms_required": 8,
-      "total_blocking": 72,
-      "total_complexity": 194,
-      "total_delay": 122
-    },
-    {
-      "blocking_share": 0.38421052631578945,
-      "category": "Random Sample",
-      "course_count": 37,
-      "credits": 120.0,
-      "critical_path": [
-        "CS150B",
-        "CS164",
-        "CS165",
-        "CS214",
-        "CS356",
-        "CS456"
-      ],
-      "highest_blocking_course": {
-        "blocking": 16,
-        "course": "CS150B"
-      },
-      "is_calc_ready": false,
-      "longest_delay": 6,
-      "schedule": [
-        {
-          "courses": [
-            "CS150B",
-            "MATH127",
-            "ELEC001",
-            "ELEC004S",
-            "FE03S",
-            "SB01"
-          ],
-          "credits": 17.0,
-          "term": 1
-        },
-        {
-          "courses": [
-            "CS164",
-            "MATH156",
-            "STAT301",
-            "FE02"
-          ],
-          "credits": 14.0,
-          "term": 2
-        },
-        {
-          "courses": [
-            "CS165",
-            "CS270",
-            "CS220",
-            "GEOL150"
-          ],
-          "credits": 16.0,
-          "term": 3
-        },
-        {
-          "courses": [
-            "CS214",
-            "CS370",
-            "DSCI369",
-            "CS312",
-            "CT301"
-          ],
-          "credits": 14.0,
-          "term": 4
-        },
-        {
-          "courses": [
-            "CS356",
-            "CS314",
-            "CS410",
-            "CS430"
-          ],
-          "credits": 14.0,
-          "term": 5
-        },
-        {
-          "courses": [
-            "CS456",
-            "CS457",
-            "CS320",
-            "CS345"
-          ],
-          "credits": 14.0,
-          "term": 6
-        },
-        {
-          "courses": [
-            "AC01",
-            "BZ120",
-            "ELEC002",
-            "FE01",
-            "PHIL415"
-          ],
-          "credits": 16.0,
-          "term": 7
-        },
-        {
-          "courses": [
-            "AW01",
-            "CO150",
-            "CS201",
-            "ELEC003",
-            "HP01"
-          ],
-          "credits": 15.0,
-          "term": 8
-        }
-      ],
-      "terms_required": 8,
-      "total_blocking": 73,
-      "total_complexity": 190,
-      "total_delay": 117
-    },
-    {
-      "blocking_share": 0.3956043956043956,
+      "blocking_share": 0.38349514563106796,
       "category": "Random Sample",
       "course_count": 38,
-      "credits": 124.0,
-      "critical_path": [
-        "MATH120",
-        "MATH160",
-        "STAT301",
-        "CS345",
-        "CS425"
-      ],
-      "highest_blocking_course": {
-        "blocking": 15,
-        "course": "CS150B"
-      },
-      "is_calc_ready": false,
-      "longest_delay": 7,
-      "schedule": [
-        {
-          "courses": [
-            "MATH120",
-            "CS150B",
-            "MATH127",
-            "CS201",
-            "FE03S"
-          ],
-          "credits": 15.0,
-          "term": 1
-        },
-        {
-          "courses": [
-            "MATH125",
-            "CS164",
-            "MATH156",
-            "BZ120",
-            "GEOL150"
-          ],
-          "credits": 17.0,
-          "term": 2
-        },
-        {
-          "courses": [
-            "MATH126",
-            "CS165",
-            "CS270",
-            "CO150",
-            "FE02"
-          ],
-          "credits": 15.0,
-          "term": 3
-        },
-        {
-          "courses": [
-            "MATH160",
-            "CS253",
-            "CS370",
-            "CS312",
-            "MATH117"
-          ],
-          "credits": 15.0,
-          "term": 4
-        },
-        {
-          "courses": [
-            "DSCI369",
-            "STAT301",
-            "CS220",
-            "CS314",
-            "SB01"
-          ],
-          "credits": 17.0,
-          "term": 5
-        },
-        {
-          "courses": [
-            "CS320",
-            "CS345",
-            "MATH161",
-            "CS410"
-          ],
-          "credits": 14.0,
-          "term": 6
-        },
-        {
-          "courses": [
-            "CS425",
-            "CS457",
-            "CS458",
-            "STAT303"
-          ],
-          "credits": 15.0,
-          "term": 7
-        },
-        {
-          "courses": [
-            "CS464",
-            "AC01",
-            "AW01",
-            "FE01",
-            "HP01"
-          ],
-          "credits": 16.0,
-          "term": 8
-        }
-      ],
-      "terms_required": 8,
-      "total_blocking": 108,
-      "total_complexity": 273,
-      "total_delay": 165
-    },
-    {
-      "blocking_share": 0.38144329896907214,
-      "category": "Random Sample",
-      "course_count": 36,
       "credits": 120.0,
       "critical_path": [
         "CS150B",
         "CS162",
         "CS165",
-        "CS253",
+        "CS214",
         "CS314",
         "CS453"
-      ],
-      "highest_blocking_course": {
-        "blocking": 15,
-        "course": "CS150B"
-      },
-      "is_calc_ready": false,
-      "longest_delay": 6,
-      "schedule": [
-        {
-          "courses": [
-            "CS150B",
-            "MATH127",
-            "ELEC001",
-            "FE01",
-            "HP01"
-          ],
-          "credits": 16.0,
-          "term": 1
-        },
-        {
-          "courses": [
-            "CS162",
-            "MATH156",
-            "STAT301",
-            "ELEC003",
-            "FE03S"
-          ],
-          "credits": 14.0,
-          "term": 2
-        },
-        {
-          "courses": [
-            "CS165",
-            "CS220",
-            "DSCI369",
-            "STAT341"
-          ],
-          "credits": 15.0,
-          "term": 3
-        },
-        {
-          "courses": [
-            "CS253",
-            "CS320",
-            "CS250",
-            "CS345"
-          ],
-          "credits": 14.0,
-          "term": 4
-        },
-        {
-          "courses": [
-            "CS314",
-            "CS310H",
-            "CS420",
-            "CS422"
-          ],
-          "credits": 14.0,
-          "term": 5
-        },
-        {
-          "courses": [
-            "CS415",
-            "CS453",
-            "CS464",
-            "CS370"
-          ],
-          "credits": 15.0,
-          "term": 6
-        },
-        {
-          "courses": [
-            "AC01",
-            "BZ120",
-            "ELEC002",
-            "FE02",
-            "SB01"
-          ],
-          "credits": 16.0,
-          "term": 7
-        },
-        {
-          "courses": [
-            "AW01",
-            "CO150",
-            "CS201",
-            "ELEC004",
-            "GEOL150"
-          ],
-          "credits": 16.0,
-          "term": 8
-        }
-      ],
-      "terms_required": 8,
-      "total_blocking": 74,
-      "total_complexity": 194,
-      "total_delay": 120
-    },
-    {
-      "blocking_share": 0.3926940639269406,
-      "category": "Random Sample",
-      "course_count": 38,
-      "credits": 120.0,
-      "critical_path": [
-        "CS150B",
-        "CS162",
-        "CS165",
-        "CS214",
-        "CS314",
-        "CS458"
       ],
       "highest_blocking_course": {
         "blocking": 17,
@@ -1781,11 +1340,11 @@
           "courses": [
             "CS150B",
             "MATH127",
-            "PSY100",
-            "ELEC001S1",
-            "FE02"
+            "CS201",
+            "ELEC004",
+            "HP01"
           ],
-          "credits": 14.0,
+          "credits": 16.0,
           "term": 1
         },
         {
@@ -1793,28 +1352,28 @@
             "CS162",
             "MATH156",
             "STAT301",
-            "PSY252",
-            "FE03S"
+            "ELEC002",
+            "FE02"
           ],
-          "credits": 14.0,
+          "credits": 15.0,
           "term": 2
         },
         {
           "courses": [
             "CS165",
             "CS220",
-            "DSCI369",
-            "PSY352"
+            "CS250",
+            "FE03S"
           ],
-          "credits": 15.0,
+          "credits": 14.0,
           "term": 3
         },
         {
           "courses": [
             "CS214",
-            "CS320",
-            "CS250",
+            "DSCI369",
             "CS345",
+            "CS370",
             "CT301"
           ],
           "credits": 14.0,
@@ -1825,28 +1384,28 @@
             "CS314",
             "CS310H",
             "CS356",
-            "CS425",
-            "HP01"
+            "CS410",
+            "SB01"
           ],
           "credits": 16.0,
           "term": 5
         },
         {
           "courses": [
-            "CS458",
+            "CS414",
+            "CS453",
             "CS445",
-            "CS462",
-            "CS312"
+            "IDEA310H"
           ],
           "credits": 15.0,
           "term": 6
         },
         {
           "courses": [
-            "CS370",
+            "CS320",
             "AW01",
             "CO150",
-            "CS201",
+            "ELEC003",
             "GEOL150"
           ],
           "credits": 16.0,
@@ -1856,18 +1415,463 @@
           "courses": [
             "AC01",
             "BZ120",
-            "CS150A",
-            "FE01",
+            "ELEC001",
+            "ELEC005S1",
+            "FE01"
+          ],
+          "credits": 14.0,
+          "term": 8
+        }
+      ],
+      "terms_required": 8,
+      "total_blocking": 79,
+      "total_complexity": 206,
+      "total_delay": 127
+    },
+    {
+      "blocking_share": 0.39037433155080214,
+      "category": "Random Sample",
+      "course_count": 37,
+      "credits": 120.0,
+      "critical_path": [
+        "CS150B",
+        "CS162",
+        "CS250",
+        "CS370",
+        "CS455"
+      ],
+      "highest_blocking_course": {
+        "blocking": 15,
+        "course": "CS150B"
+      },
+      "is_calc_ready": false,
+      "longest_delay": 5,
+      "schedule": [
+        {
+          "courses": [
+            "CS150B",
+            "MATH127",
+            "CS201",
+            "ELEC004",
             "SB01"
+          ],
+          "credits": 16.0,
+          "term": 1
+        },
+        {
+          "courses": [
+            "CS162",
+            "MATH156",
+            "STAT301",
+            "ELEC002",
+            "FE01"
+          ],
+          "credits": 15.0,
+          "term": 2
+        },
+        {
+          "courses": [
+            "CS165",
+            "CS250",
+            "CS220",
+            "FE02"
+          ],
+          "credits": 15.0,
+          "term": 3
+        },
+        {
+          "courses": [
+            "CS253",
+            "CS370",
+            "DSCI369",
+            "CS345"
+          ],
+          "credits": 14.0,
+          "term": 4
+        },
+        {
+          "courses": [
+            "CS320",
+            "CS310H",
+            "CS314",
+            "CS356",
+            "FE03S"
+          ],
+          "credits": 14.0,
+          "term": 5
+        },
+        {
+          "courses": [
+            "CS410",
+            "CS420",
+            "CS455",
+            "GEOL150"
+          ],
+          "credits": 16.0,
+          "term": 6
+        },
+        {
+          "courses": [
+            "CS462",
+            "BZ120",
+            "ELEC001",
+            "ELEC005S1",
+            "HP01"
+          ],
+          "credits": 15.0,
+          "term": 7
+        },
+        {
+          "courses": [
+            "AC01",
+            "AW01",
+            "CO150",
+            "ELEC003",
+            "MGT340"
+          ],
+          "credits": 15.0,
+          "term": 8
+        }
+      ],
+      "terms_required": 8,
+      "total_blocking": 73,
+      "total_complexity": 187,
+      "total_delay": 114
+    },
+    {
+      "blocking_share": 0.3621621621621622,
+      "category": "Random Sample",
+      "course_count": 37,
+      "credits": 120.0,
+      "critical_path": [
+        "CS150A",
+        "CS164",
+        "CS165",
+        "CS214",
+        "CS314",
+        "CS414"
+      ],
+      "highest_blocking_course": {
+        "blocking": 15,
+        "course": "CS150A"
+      },
+      "is_calc_ready": false,
+      "longest_delay": 6,
+      "schedule": [
+        {
+          "courses": [
+            "CS150A",
+            "MATH127",
+            "ELEC001",
+            "ELEC004",
+            "GEOL150"
+          ],
+          "credits": 17.0,
+          "term": 1
+        },
+        {
+          "courses": [
+            "CS164",
+            "MATH156",
+            "STAT301",
+            "FE01"
+          ],
+          "credits": 14.0,
+          "term": 2
+        },
+        {
+          "courses": [
+            "CS165",
+            "CS220",
+            "DSCI369",
+            "FE02"
+          ],
+          "credits": 15.0,
+          "term": 3
+        },
+        {
+          "courses": [
+            "CS214",
+            "CS320",
+            "CS270",
+            "CS345",
+            "CT301"
+          ],
+          "credits": 14.0,
+          "term": 4
+        },
+        {
+          "courses": [
+            "CS314",
+            "CS310H",
+            "CS425",
+            "CS464"
+          ],
+          "credits": 14.0,
+          "term": 5
+        },
+        {
+          "courses": [
+            "CS414",
+            "CS312",
+            "CS370",
+            "ELEC005",
+            "HP01"
+          ],
+          "credits": 16.0,
+          "term": 6
+        },
+        {
+          "courses": [
+            "AC01",
+            "BZ120",
+            "ELEC002",
+            "ELEC006",
+            "SB01"
+          ],
+          "credits": 16.0,
+          "term": 7
+        },
+        {
+          "courses": [
+            "AW01",
+            "CO150",
+            "CS201",
+            "ELEC003",
+            "FE03S"
+          ],
+          "credits": 14.0,
+          "term": 8
+        }
+      ],
+      "terms_required": 8,
+      "total_blocking": 67,
+      "total_complexity": 185,
+      "total_delay": 118
+    },
+    {
+      "blocking_share": 0.39543726235741444,
+      "category": "Random Sample",
+      "course_count": 37,
+      "credits": 120.0,
+      "critical_path": [
+        "MATH120",
+        "MATH125",
+        "MATH126",
+        "MATH160",
+        "DSCI369",
+        "CS320",
+        "CS454"
+      ],
+      "highest_blocking_course": {
+        "blocking": 14,
+        "course": "CS150B"
+      },
+      "is_calc_ready": false,
+      "longest_delay": 7,
+      "schedule": [
+        {
+          "courses": [
+            "MATH120",
+            "CS150B",
+            "MATH127",
+            "FE01",
+            "HP01"
+          ],
+          "credits": 16.0,
+          "term": 1
+        },
+        {
+          "courses": [
+            "MATH125",
+            "CS164",
+            "MATH156",
+            "BZ120",
+            "MATH117",
+            "SB01"
+          ],
+          "credits": 17.0,
+          "term": 2
+        },
+        {
+          "courses": [
+            "MATH126",
+            "CS165",
+            "CS250",
+            "CO150",
+            "FE03S"
+          ],
+          "credits": 14.0,
+          "term": 3
+        },
+        {
+          "courses": [
+            "MATH160",
+            "CS253",
+            "CS370",
+            "FE02"
+          ],
+          "credits": 14.0,
+          "term": 4
+        },
+        {
+          "courses": [
+            "DSCI369",
+            "CS220",
+            "CS314",
+            "MATH161"
+          ],
+          "credits": 15.0,
+          "term": 5
+        },
+        {
+          "courses": [
+            "CS320",
+            "STAT301",
+            "CS410",
+            "CS414"
+          ],
+          "credits": 14.0,
+          "term": 6
+        },
+        {
+          "courses": [
+            "CS454",
+            "CS345",
+            "CS457",
+            "STAT303"
+          ],
+          "credits": 14.0,
+          "term": 7
+        },
+        {
+          "courses": [
+            "CS310H",
+            "AC01",
+            "AW01",
+            "CS201",
+            "GEOL150"
           ],
           "credits": 16.0,
           "term": 8
         }
       ],
       "terms_required": 8,
-      "total_blocking": 86,
-      "total_complexity": 219,
-      "total_delay": 133
+      "total_blocking": 104,
+      "total_complexity": 263,
+      "total_delay": 159
+    },
+    {
+      "blocking_share": 0.40425531914893614,
+      "category": "Random Sample",
+      "course_count": 37,
+      "credits": 120.0,
+      "critical_path": [
+        "MATH127",
+        "MATH156",
+        "CS152",
+        "CS162",
+        "CS250",
+        "CS370",
+        "CS455"
+      ],
+      "highest_blocking_course": {
+        "blocking": 22,
+        "course": "MATH127"
+      },
+      "is_calc_ready": false,
+      "longest_delay": 7,
+      "schedule": [
+        {
+          "courses": [
+            "MATH127",
+            "AC01",
+            "CO150",
+            "FE01"
+          ],
+          "credits": 13.0,
+          "term": 1
+        },
+        {
+          "courses": [
+            "MATH156",
+            "STAT301",
+            "CS201",
+            "FE02"
+          ],
+          "credits": 13.0,
+          "term": 2
+        },
+        {
+          "courses": [
+            "CS152",
+            "DSCI369",
+            "AW01",
+            "ELEC002S",
+            "GEOL150"
+          ],
+          "credits": 15.0,
+          "term": 3
+        },
+        {
+          "courses": [
+            "CS162",
+            "CS220",
+            "BZ120",
+            "FE03S",
+            "NX01"
+          ],
+          "credits": 15.0,
+          "term": 4
+        },
+        {
+          "courses": [
+            "CS165",
+            "CS250",
+            "ELEC001",
+            "HP01"
+          ],
+          "credits": 14.0,
+          "term": 5
+        },
+        {
+          "courses": [
+            "CS214",
+            "CS370",
+            "CT301",
+            "CS320",
+            "CS345",
+            "CS253"
+          ],
+          "credits": 17.0,
+          "term": 6
+        },
+        {
+          "courses": [
+            "CS314",
+            "CS356",
+            "CS410",
+            "CS422",
+            "CS465"
+          ],
+          "credits": 18.0,
+          "term": 7
+        },
+        {
+          "courses": [
+            "CS425",
+            "CS435",
+            "CS455",
+            "SB01"
+          ],
+          "credits": 15.0,
+          "term": 8
+        }
+      ],
+      "terms_required": 8,
+      "total_blocking": 114,
+      "total_complexity": 282,
+      "total_delay": 168
     }
   ],
   "courses": {
@@ -1998,12 +2002,12 @@
       "metrics": {
         "blocking": {
           "max": 2.0,
-          "mean": 0.06780678067806761,
-          "median": 0.06780678067806761,
+          "mean": 0.06890689068906909,
+          "median": 0.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 0.3262818881993678,
-          "std_dev": 0.2584751075213002
+          "q3": 0.0,
+          "std_dev": 0.26260085900971203
         },
         "centrality": {
           "max": 0.0,
@@ -2025,22 +2029,22 @@
         },
         "complexity": {
           "max": 5.0,
-          "mean": 1.1353135313531275,
+          "mean": 1.1375137513751328,
           "median": 1.0,
           "min": 1.0,
           "q1": 1.0,
           "q3": 1.0,
-          "std_dev": 0.5149937874072138
+          "std_dev": 0.5232774035920428
         },
         "course_id": "BZ120",
         "delay": {
           "max": 3.0,
-          "mean": 1.0675067506750664,
-          "median": 1.0675067506750664,
+          "mean": 1.068606860686069,
+          "median": 1.0,
           "min": 1.0,
           "q1": 1.0,
-          "q3": 1.3243138559474188,
-          "std_dev": 0.25680710527235245
+          "q3": 1.0,
+          "std_dev": 0.2609604939351455
         },
         "plan_count": 9999
       },
@@ -2110,7 +2114,7 @@
           "q3": 2.0,
           "std_dev": 0.0
         },
-        "plan_count": 344
+        "plan_count": 325
       },
       "name": "Molecular and General Genetics",
       "number": "350",
@@ -2137,21 +2141,21 @@
       "metrics": {
         "blocking": {
           "max": 1.0,
-          "mean": 0.0470219435736677,
-          "median": 0.0470219435736677,
+          "mean": 0.0612244897959184,
+          "median": 0.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 0.25870774941860986,
-          "std_dev": 0.21168580584494218
+          "q3": 0.0,
+          "std_dev": 0.2397416351932803
         },
         "centrality": {
           "max": 3.0,
-          "mean": 0.14106583072100304,
-          "median": 0.14106583072100304,
+          "mean": 0.1836734693877551,
+          "median": 0.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 0.7761232482558293,
-          "std_dev": 0.6350574175348264
+          "q3": 0.0,
+          "std_dev": 0.7192249055798408
         },
         "chain_length": {
           "max": 2.0,
@@ -2164,24 +2168,24 @@
         },
         "complexity": {
           "max": 4.0,
-          "mean": 2.0940438871473344,
+          "mean": 2.1224489795918378,
           "median": 2.0,
           "min": 2.0,
           "q1": 2.0,
           "q3": 2.0,
-          "std_dev": 0.4233716116898842
+          "std_dev": 0.47948327038656047
         },
         "course_id": "BZ360",
         "delay": {
           "max": 3.0,
-          "mean": 2.0470219435736667,
-          "median": 2.0470219435736667,
+          "mean": 2.061224489795916,
+          "median": 2.0,
           "min": 2.0,
           "q1": 2.0,
-          "q3": 2.2587077494186087,
-          "std_dev": 0.21168580584494218
+          "q3": 2.0,
+          "std_dev": 0.23974163519328032
         },
-        "plan_count": 319
+        "plan_count": 343
       },
       "name": "Bioinformatics and Genomics",
       "number": "360",
@@ -2334,33 +2338,33 @@
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.4941860465116275,
-          "median": 4.4941860465116275,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 5.421780415955462,
-          "std_dev": 0.9275943694438343
-        },
-        "complexity": {
-          "max": 8.0,
-          "mean": 4.4941860465116275,
+          "mean": 4.49249249249249,
           "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 4.0,
-          "std_dev": 0.9275943694438343
+          "std_dev": 0.8890917713439738
+        },
+        "complexity": {
+          "max": 8.0,
+          "mean": 4.49249249249249,
+          "median": 4.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 4.0,
+          "std_dev": 0.8890917713439738
         },
         "course_id": "CIS320",
         "delay": {
           "max": 8.0,
-          "mean": 4.4941860465116275,
-          "median": 4.4941860465116275,
+          "mean": 4.49249249249249,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.421780415955462,
-          "std_dev": 0.9275943694438343
+          "q3": 4.0,
+          "std_dev": 0.8890917713439738
         },
-        "plan_count": 344
+        "plan_count": 333
       },
       "name": "Project Management for Information Systems",
       "number": "320",
@@ -2474,13 +2478,13 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 20.0,
-          "mean": 7.780173913043484,
-          "median": 7.780173913043484,
+          "max": 19.0,
+          "mean": 8.198093941456785,
+          "median": 13.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 15.933851555689708,
-          "std_dev": 8.153677642646224
+          "q3": 16.0,
+          "std_dev": 8.16875927477367
         },
         "centrality": {
           "max": 0.0,
@@ -2501,25 +2505,25 @@
           "std_dev": 0.0
         },
         "complexity": {
-          "max": 26.0,
-          "mean": 11.059826086956537,
-          "median": 1.0,
+          "max": 25.0,
+          "mean": 11.593260721579323,
+          "median": 19.0,
           "min": 1.0,
           "q1": 1.0,
           "q3": 22.0,
-          "std_dev": 10.526384406120025
+          "std_dev": 10.536799699667903
         },
         "course_id": "CS150A",
         "delay": {
           "max": 6.0,
-          "mean": 3.2796521739130418,
-          "median": 3.2796521739130418,
+          "mean": 3.3951667801225307,
+          "median": 5.0,
           "min": 1.0,
           "q1": 1.0,
-          "q3": 5.674222819074545,
-          "std_dev": 2.394570645161503
+          "q3": 6.0,
+          "std_dev": 2.3925664440802707
         },
-        "plan_count": 2875
+        "plan_count": 2938
       },
       "name": "Culture and Coding: Java",
       "number": "150A",
@@ -2542,13 +2546,13 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 20.0,
-          "mean": 15.534735676722917,
-          "median": 15.534735676722917,
+          "max": 21.0,
+          "mean": 15.500553097345138,
+          "median": 16.0,
           "min": 0.0,
-          "q1": 11.652120593857122,
-          "q3": 19.417350759588714,
-          "std_dev": 3.8826150828657955
+          "q1": 15.0,
+          "q3": 17.0,
+          "std_dev": 3.887380269255907
         },
         "centrality": {
           "max": 0.0,
@@ -2569,25 +2573,25 @@
           "std_dev": 0.0
         },
         "complexity": {
-          "max": 26.0,
-          "mean": 21.014115693329593,
+          "max": 27.0,
+          "mean": 20.9864491150443,
           "median": 22.0,
           "min": 1.0,
           "q1": 21.0,
           "q3": 23.0,
-          "std_dev": 4.909822847407592
+          "std_dev": 4.926010520477318
         },
         "course_id": "CS150B",
         "delay": {
           "max": 6.0,
-          "mean": 5.4793800166066955,
-          "median": 5.4793800166066955,
+          "mean": 5.485896017699119,
+          "median": 6.0,
           "min": 1.0,
-          "q1": 4.342996129149369,
+          "q1": 5.0,
           "q3": 6.0,
-          "std_dev": 1.1363838874573267
+          "std_dev": 1.1428985111928356
         },
-        "plan_count": 3613
+        "plan_count": 3616
       },
       "name": "Culture and Coding: Python",
       "number": "150B",
@@ -2607,51 +2611,51 @@
       "metrics": {
         "blocking": {
           "max": 20.0,
-          "mean": 12.256135499481525,
-          "median": 12.256135499481525,
+          "mean": 12.54822695035461,
+          "median": 16.0,
           "min": 0.0,
-          "q1": 5.250059335687144,
-          "q3": 19.262211663275906,
-          "std_dev": 7.006076163794381
+          "q1": 14.0,
+          "q3": 17.0,
+          "std_dev": 6.86677789798582
         },
         "centrality": {
-          "max": 286.0,
-          "mean": 77.32941583131704,
-          "median": 77.32941583131704,
+          "max": 284.0,
+          "mean": 78.10000000000002,
+          "median": 85.0,
           "min": 0.0,
-          "q1": 22.5447950677014,
-          "q3": 132.11403659493266,
-          "std_dev": 54.784620763615635
+          "q1": 65.0,
+          "q3": 100.0,
+          "std_dev": 53.01307814021668
         },
         "chain_length": {
           "max": 5.0,
-          "mean": 3.2205323193916353,
-          "median": 3.2205323193916353,
+          "mean": 3.2007092198581555,
+          "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
-          "q3": 3.846974762786889,
-          "std_dev": 0.6264424433952539
+          "q3": 3.0,
+          "std_dev": 0.6009444639733711
         },
         "complexity": {
           "max": 29.0,
-          "mean": 19.07155202212239,
+          "mean": 19.42269503546097,
           "median": 24.0,
           "min": 3.0,
           "q1": 21.0,
           "q3": 25.0,
-          "std_dev": 9.058060383395349
+          "std_dev": 8.843881314695205
         },
         "course_id": "CS152",
         "delay": {
           "max": 10.0,
-          "mean": 6.8154165226408585,
-          "median": 6.8154165226408585,
+          "mean": 6.874468085106366,
+          "median": 8.0,
           "min": 3.0,
-          "q1": 4.641391404651127,
-          "q3": 8.98944164063059,
-          "std_dev": 2.1740251179897307
+          "q1": 7.0,
+          "q3": 8.0,
+          "std_dev": 2.098594742767528
         },
-        "plan_count": 2893
+        "plan_count": 2820
       },
       "name": "Python for STEM",
       "number": "152",
@@ -2703,51 +2707,51 @@
       "metrics": {
         "blocking": {
           "max": 19.0,
-          "mean": 7.521950092421451,
-          "median": 7.521950092421451,
+          "mean": 7.738083774675019,
+          "median": 13.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 15.043974358681446,
-          "std_dev": 7.522024266259994
+          "q3": 15.0,
+          "std_dev": 7.5217392391144555
         },
         "centrality": {
-          "max": 248.0,
-          "mean": 36.701940850277296,
-          "median": 36.701940850277296,
+          "max": 232.0,
+          "mean": 37.07486759749646,
+          "median": 49.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 76.83437383631892,
-          "std_dev": 40.132432986041614
+          "q3": 68.0,
+          "std_dev": 39.035907189597474
         },
         "chain_length": {
           "max": 6.0,
-          "mean": 2.88239371534196,
-          "median": 2.88239371534196,
+          "mean": 2.8411169956668214,
+          "median": 3.0,
           "min": 2.0,
-          "q1": 2.0761767672726337,
-          "q3": 3.688610663411286,
-          "std_dev": 0.8062169480693263
+          "q1": 2.0,
+          "q3": 3.0,
+          "std_dev": 0.7940463976025108
         },
         "complexity": {
-          "max": 27.0,
-          "mean": 12.28442698706099,
-          "median": 3.0,
+          "max": 26.0,
+          "mean": 12.519740009629272,
+          "median": 19.0,
           "min": 2.0,
           "q1": 3.0,
           "q3": 21.0,
-          "std_dev": 9.283565149258576
+          "std_dev": 9.255987162025175
         },
         "course_id": "CS162",
         "delay": {
           "max": 10.0,
-          "mean": 4.762476894639549,
-          "median": 4.762476894639549,
+          "mean": 4.781656234954262,
+          "median": 5.0,
           "min": 2.0,
-          "q1": 2.8060531509191478,
-          "q3": 6.718900638359949,
-          "std_dev": 1.956423743720401
+          "q1": 3.0,
+          "q3": 6.0,
+          "std_dev": 1.9206052827604736
         },
-        "plan_count": 4328
+        "plan_count": 4154
       },
       "name": "CS1--Introduction to Java Programming",
       "number": "162",
@@ -2773,22 +2777,22 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 20.0,
-          "mean": 15.974633596392337,
-          "median": 15.974633596392337,
+          "max": 21.0,
+          "mean": 15.951126719344451,
+          "median": 16.0,
           "min": 12.0,
-          "q1": 14.552696727229034,
-          "q3": 17.39657046555564,
-          "std_dev": 1.4219368691633036
+          "q1": 15.0,
+          "q3": 17.0,
+          "std_dev": 1.4276870667581154
         },
         "centrality": {
-          "max": 110.0,
-          "mean": 67.43404735061999,
-          "median": 67.43404735061999,
-          "min": 35.0,
-          "q1": 56.2782433157667,
-          "q3": 78.58985138547328,
-          "std_dev": 11.155804034853292
+          "max": 115.0,
+          "mean": 67.2806555458004,
+          "median": 66.0,
+          "min": 36.0,
+          "q1": 60.0,
+          "q3": 74.0,
+          "std_dev": 11.127718534932338
         },
         "chain_length": {
           "max": 2.0,
@@ -2800,25 +2804,25 @@
           "std_dev": 0.0
         },
         "complexity": {
-          "max": 26.0,
-          "mean": 21.715050732807207,
+          "max": 27.0,
+          "mean": 21.692127597307632,
           "median": 22.0,
           "min": 17.0,
           "q1": 21.0,
           "q3": 23.0,
-          "std_dev": 1.5190370595155114
+          "std_dev": 1.5182162099517473
         },
         "course_id": "CS163",
         "delay": {
           "max": 6.0,
-          "mean": 5.740417136414897,
-          "median": 5.740417136414897,
+          "mean": 5.741000877963139,
+          "median": 6.0,
           "min": 5.0,
-          "q1": 5.302011387686544,
+          "q1": 5.0,
           "q3": 6.0,
-          "std_dev": 0.4384057487283538
+          "std_dev": 0.4380851250852994
         },
-        "plan_count": 3548
+        "plan_count": 3417
       },
       "name": "CS1---No Prior Programming Experience",
       "number": "163",
@@ -2850,51 +2854,51 @@
       "metrics": {
         "blocking": {
           "max": 19.0,
-          "mean": 14.915222482435608,
-          "median": 14.915222482435608,
+          "mean": 14.93905191873589,
+          "median": 15.0,
           "min": 11.0,
-          "q1": 13.603474936230686,
-          "q3": 16.22697002864053,
-          "std_dev": 1.3117475462049226
+          "q1": 14.0,
+          "q3": 16.0,
+          "std_dev": 1.3304511377010748
         },
         "centrality": {
-          "max": 234.0,
-          "mean": 72.51639344262286,
-          "median": 72.51639344262286,
-          "min": 37.0,
-          "q1": 49.32201901131464,
-          "q3": 95.71076787393108,
-          "std_dev": 23.19437443130822
+          "max": 232.0,
+          "mean": 72.57065462753974,
+          "median": 69.0,
+          "min": 38.0,
+          "q1": 61.0,
+          "q3": 78.0,
+          "std_dev": 22.45877781460655
         },
         "chain_length": {
           "max": 6.0,
-          "mean": 2.7494145199063245,
-          "median": 2.7494145199063245,
+          "mean": 2.7422121896162617,
+          "median": 2.0,
           "min": 2.0,
           "q1": 2.0,
-          "q3": 3.8699983356588143,
-          "std_dev": 1.1205838157524897
+          "q3": 4.0,
+          "std_dev": 1.0958166214483083
         },
         "complexity": {
-          "max": 26.0,
-          "mean": 21.409133489461382,
+          "max": 27.0,
+          "mean": 21.420541760722365,
           "median": 21.0,
           "min": 17.0,
           "q1": 20.0,
           "q3": 22.0,
-          "std_dev": 1.5199103105788785
+          "std_dev": 1.52980403440971
         },
         "course_id": "CS164",
         "delay": {
           "max": 10.0,
-          "mean": 6.49391100702576,
-          "median": 6.49391100702576,
+          "mean": 6.481489841986449,
+          "median": 6.0,
           "min": 5.0,
-          "q1": 5.2907397790661435,
-          "q3": 7.697082234985377,
-          "std_dev": 1.2031712279596163
+          "q1": 6.0,
+          "q3": 8.0,
+          "std_dev": 1.1814959877562723
         },
-        "plan_count": 4270
+        "plan_count": 4430
       },
       "name": "CS1--Computational Thinking with Java",
       "number": "164",
@@ -2924,49 +2928,49 @@
       "metrics": {
         "blocking": {
           "max": 16.0,
-          "mean": 12.098409840984065,
-          "median": 12.098409840984065,
-          "min": 8.0,
-          "q1": 10.862258847547169,
-          "q3": 13.33456083442096,
-          "std_dev": 1.2361509934368957
+          "mean": 12.112111211121066,
+          "median": 12.0,
+          "min": 9.0,
+          "q1": 11.0,
+          "q3": 13.0,
+          "std_dev": 1.2542287041036566
         },
         "centrality": {
-          "max": 188.0,
-          "mean": 52.09970997099698,
-          "median": 52.09970997099698,
-          "min": 24.0,
-          "q1": 34.01842538717631,
-          "q3": 70.18099455481766,
-          "std_dev": 18.081284583820675
+          "max": 202.0,
+          "mean": 51.91199119911986,
+          "median": 48.0,
+          "min": 25.0,
+          "q1": 43.0,
+          "q3": 55.0,
+          "std_dev": 17.419644072870327
         },
         "chain_length": {
           "max": 7.0,
-          "mean": 3.489248924892496,
-          "median": 3.489248924892496,
+          "mean": 3.48004800480048,
+          "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
-          "q3": 4.459997945653642,
-          "std_dev": 0.9707490207611467
+          "q3": 3.0,
+          "std_dev": 0.9504037481114073
         },
         "complexity": {
-          "max": 24.0,
-          "mean": 18.327732773277283,
+          "max": 25.0,
+          "mean": 18.3334333433344,
           "median": 18.0,
           "min": 14.0,
           "q1": 17.0,
           "q3": 19.0,
-          "std_dev": 1.630266158322537
+          "std_dev": 1.6410065854815146
         },
         "course_id": "CS165",
         "delay": {
           "max": 10.0,
-          "mean": 6.2293229322931944,
-          "median": 6.2293229322931944,
+          "mean": 6.221322132213236,
+          "median": 6.0,
           "min": 5.0,
-          "q1": 5.163945180225587,
-          "q3": 7.2947006843608015,
-          "std_dev": 1.0653777520676067
+          "q1": 6.0,
+          "q3": 6.0,
+          "std_dev": 1.0458636599579976
         },
         "plan_count": 9999
       },
@@ -3080,51 +3084,51 @@
       "metrics": {
         "blocking": {
           "max": 9.0,
-          "mean": 4.099651220727455,
-          "median": 4.099651220727455,
+          "mean": 4.030028048176874,
+          "median": 4.0,
           "min": 0.0,
-          "q1": 2.0547228237560597,
-          "q3": 6.14457961769885,
-          "std_dev": 2.044928396971395
+          "q1": 3.0,
+          "q3": 5.0,
+          "std_dev": 2.0882420378516198
         },
         "centrality": {
-          "max": 114.0,
-          "mean": 20.046669988374013,
-          "median": 20.046669988374013,
+          "max": 128.0,
+          "mean": 19.562613430127044,
+          "median": 21.0,
           "min": 0.0,
-          "q1": 7.876150052428178,
-          "q3": 32.21718992431985,
-          "std_dev": 12.170519935945835
+          "q1": 15.0,
+          "q3": 26.0,
+          "std_dev": 11.962237013665325
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.482976249792403,
-          "median": 4.482976249792403,
+          "mean": 4.473189242699223,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.448371963050014,
-          "std_dev": 0.9653957132576112
+          "q3": 4.0,
+          "std_dev": 0.9413499814010132
         },
         "complexity": {
           "max": 18.0,
-          "mean": 10.073077561866798,
+          "mean": 9.979706319089251,
           "median": 11.0,
           "min": 4.0,
           "q1": 9.0,
           "q3": 12.0,
-          "std_dev": 2.8342885307074064
+          "std_dev": 2.882695439012124
         },
         "course_id": "CS214",
         "delay": {
           "max": 10.0,
-          "mean": 5.973426341139357,
-          "median": 5.973426341139357,
+          "mean": 5.949678270912394,
+          "median": 6.0,
           "min": 4.0,
-          "q1": 4.760245929052695,
-          "q3": 7.186606753226019,
-          "std_dev": 1.2131804120866618
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 1.1957172014769955
         },
-        "plan_count": 6021
+        "plan_count": 6061
       },
       "name": "Software Development",
       "number": "214",
@@ -3144,50 +3148,50 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 8.0,
-          "mean": 3.4064406440643933,
-          "median": 3.4064406440643933,
+          "max": 7.0,
+          "mean": 3.4168416841684084,
+          "median": 3.0,
           "min": 1.0,
-          "q1": 2.1724330266923606,
-          "q3": 4.6404482614364255,
-          "std_dev": 1.2340076173720327
+          "q1": 3.0,
+          "q3": 4.0,
+          "std_dev": 1.2252389591787052
         },
         "centrality": {
           "max": 156.0,
-          "mean": 26.99099909991007,
-          "median": 26.99099909991007,
+          "mean": 26.933693369337032,
+          "median": 22.0,
           "min": 8.0,
-          "q1": 12.487566611450854,
-          "q3": 41.49443158836929,
-          "std_dev": 14.503432488459216
+          "q1": 18.0,
+          "q3": 33.0,
+          "std_dev": 14.23661378234256
         },
         "chain_length": {
           "max": 7.0,
-          "mean": 3.4888488848884847,
-          "median": 3.4888488848884847,
+          "mean": 3.4803480348034896,
+          "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
-          "q3": 4.321747460388655,
-          "std_dev": 0.8328985755001704
+          "q3": 4.0,
+          "std_dev": 0.8166122240306803
         },
         "complexity": {
           "max": 14.0,
-          "mean": 8.740974097409735,
+          "mean": 8.750275027502772,
           "median": 9.0,
           "min": 5.0,
           "q1": 8.0,
           "q3": 10.0,
-          "std_dev": 1.628182234569588
+          "std_dev": 1.6124526891462287
         },
         "course_id": "CS220",
         "delay": {
           "max": 9.0,
-          "mean": 5.334533453345337,
-          "median": 5.334533453345337,
+          "mean": 5.333433343334341,
+          "median": 5.0,
           "min": 4.0,
-          "q1": 4.444321227167361,
-          "q3": 6.224745679523313,
-          "std_dev": 0.8902122261779757
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 0.8786982043829221
         },
         "plan_count": 9999
       },
@@ -3228,52 +3232,52 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 6.0,
-          "mean": 2.091931347405802,
-          "median": 2.091931347405802,
+          "max": 7.0,
+          "mean": 2.102569209320859,
+          "median": 2.0,
           "min": 1.0,
-          "q1": 1.1146635862475862,
-          "q3": 3.069199108564018,
-          "std_dev": 0.9772677611582158
+          "q1": 1.0,
+          "q3": 3.0,
+          "std_dev": 0.9876933286056909
         },
         "centrality": {
-          "max": 80.0,
-          "mean": 8.208916946143228,
-          "median": 8.208916946143228,
+          "max": 64.0,
+          "mean": 8.12407886875122,
+          "median": 7.0,
           "min": 4.0,
-          "q1": 4.0,
-          "q3": 13.338097599156317,
-          "std_dev": 5.129180653013088
+          "q1": 5.0,
+          "q3": 10.0,
+          "std_dev": 5.051491462506031
         },
         "chain_length": {
           "max": 7.0,
-          "mean": 3.6541724205957697,
-          "median": 3.6541724205957697,
+          "mean": 3.6257717586138285,
+          "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
-          "q3": 4.724473471135121,
-          "std_dev": 1.0703010505393509
+          "q3": 5.0,
+          "std_dev": 1.0406807186561617
         },
         "complexity": {
-          "max": 15.0,
-          "mean": 7.3219569934898505,
+          "max": 14.0,
+          "mean": 7.316669986058562,
           "median": 7.0,
           "min": 5.0,
           "q1": 6.0,
-          "q3": 9.0,
-          "std_dev": 1.749140430140715
+          "q3": 8.0,
+          "std_dev": 1.7374178361397603
         },
         "course_id": "CS250",
         "delay": {
           "max": 9.0,
-          "mean": 5.230025646084047,
-          "median": 5.230025646084047,
+          "mean": 5.214100776737705,
+          "median": 5.0,
           "min": 4.0,
-          "q1": 4.051053065503104,
-          "q3": 6.40899822666499,
-          "std_dev": 1.178972580580943
+          "q1": 4.0,
+          "q3": 6.0,
+          "std_dev": 1.1540255103383301
         },
-        "plan_count": 5069
+        "plan_count": 5021
       },
       "name": "Computer Systems Foundations",
       "number": "250",
@@ -3300,51 +3304,51 @@
       "metrics": {
         "blocking": {
           "max": 9.0,
-          "mean": 3.942714404662795,
-          "median": 3.942714404662795,
+          "mean": 3.9144542772861333,
+          "median": 4.0,
           "min": 0.0,
-          "q1": 1.7833557187897338,
-          "q3": 6.102073090535856,
-          "std_dev": 2.159358685873061
+          "q1": 3.0,
+          "q3": 5.0,
+          "std_dev": 2.1759443273266292
         },
         "centrality": {
-          "max": 104.0,
-          "mean": 19.362697751873462,
-          "median": 19.362697751873462,
+          "max": 112.0,
+          "mean": 19.117994100294922,
+          "median": 21.0,
           "min": 0.0,
-          "q1": 6.825791074976831,
-          "q3": 31.899604428770093,
-          "std_dev": 12.536906676896631
+          "q1": 11.0,
+          "q3": 26.0,
+          "std_dev": 12.251656549561824
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.486261448792669,
-          "median": 4.486261448792669,
+          "mean": 4.483775811209437,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.454372184327273,
-          "std_dev": 0.9681107355346037
+          "q3": 4.0,
+          "std_dev": 0.9514512888817114
         },
         "complexity": {
-          "max": 18.0,
-          "mean": 9.895087427144029,
-          "median": 10.0,
+          "max": 17.0,
+          "mean": 9.85119632907246,
+          "median": 10.5,
           "min": 4.0,
           "q1": 8.0,
           "q3": 12.0,
-          "std_dev": 2.945067570366049
+          "std_dev": 2.9513949134106463
         },
         "course_id": "CS253",
         "delay": {
           "max": 10.0,
-          "mean": 5.952373022481258,
-          "median": 5.952373022481258,
+          "mean": 5.936742051786293,
+          "median": 6.0,
           "min": 4.0,
-          "q1": 4.7463391578367435,
-          "q3": 7.158406887125773,
-          "std_dev": 1.206033864644515
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 1.1995015921138636
         },
-        "plan_count": 6005
+        "plan_count": 6102
       },
       "name": "Software Development with C++",
       "number": "253",
@@ -3365,51 +3369,51 @@
       "metrics": {
         "blocking": {
           "max": 7.0,
-          "mean": 2.121298174442192,
-          "median": 2.121298174442192,
+          "mean": 2.1060666934511834,
+          "median": 2.0,
           "min": 1.0,
-          "q1": 1.135860216011763,
-          "q3": 3.106736132872621,
-          "std_dev": 0.9854379584304291
+          "q1": 1.0,
+          "q3": 3.0,
+          "std_dev": 1.0097950165571201
         },
         "centrality": {
           "max": 64.0,
-          "mean": 7.614807302231226,
-          "median": 7.614807302231226,
+          "mean": 7.6574929690638776,
+          "median": 6.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 12.173318479305212,
-          "std_dev": 4.558511177073988
+          "q3": 10.0,
+          "std_dev": 4.701773545176262
         },
         "chain_length": {
           "max": 7.0,
-          "mean": 3.319675456389459,
-          "median": 3.319675456389459,
+          "mean": 3.333065488147843,
+          "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
-          "q3": 4.1423006856990146,
-          "std_dev": 0.8226252293095554
+          "q3": 3.0,
+          "std_dev": 0.8239798739008043
         },
         "complexity": {
           "max": 14.0,
-          "mean": 7.040162271805283,
+          "mean": 7.01526717557251,
           "median": 7.0,
           "min": 5.0,
-          "q1": 6.0,
+          "q1": 5.0,
           "q3": 8.0,
-          "std_dev": 1.6153452692162817
+          "std_dev": 1.6417146333806323
         },
         "course_id": "CS270",
         "delay": {
           "max": 9.0,
-          "mean": 4.918864097363082,
-          "median": 4.918864097363082,
+          "mean": 4.909200482121335,
+          "median": 5.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.882034323318696,
-          "std_dev": 0.9631702259556141
+          "q3": 5.0,
+          "std_dev": 0.9618014329204274
         },
-        "plan_count": 4930
+        "plan_count": 4978
       },
       "name": "Computer Organization",
       "number": "270",
@@ -3456,33 +3460,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.490905816675663,
-          "median": 5.490905816675663,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.4587659513873605,
-          "std_dev": 0.9678601347116979
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.490905816675663,
+          "mean": 5.473235347486843,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 5.0,
-          "std_dev": 0.9678601347116979
+          "std_dev": 0.9353830385110827
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.473235347486843,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 5.0,
+          "std_dev": 0.9353830385110827
         },
         "course_id": "CS310H",
         "delay": {
           "max": 9.0,
-          "mean": 5.490905816675663,
-          "median": 5.490905816675663,
+          "mean": 5.473235347486843,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.4587659513873605,
-          "std_dev": 0.9678601347116979
+          "q3": 5.0,
+          "std_dev": 0.9353830385110827
         },
-        "plan_count": 5553
+        "plan_count": 5511
       },
       "name": "Design Thinking Toolbox: Mixed Reality Design",
       "number": "310H",
@@ -3526,33 +3530,33 @@
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.474576271186433,
-          "median": 4.474576271186433,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 5.4344847971940355,
-          "std_dev": 0.959908526007602
-        },
-        "complexity": {
-          "max": 8.0,
-          "mean": 4.474576271186433,
+          "mean": 4.484881803188585,
           "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 4.0,
-          "std_dev": 0.959908526007602
+          "std_dev": 0.953471589495024
+        },
+        "complexity": {
+          "max": 8.0,
+          "mean": 4.484881803188585,
+          "median": 4.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 4.0,
+          "std_dev": 0.953471589495024
         },
         "course_id": "CS312",
         "delay": {
           "max": 8.0,
-          "mean": 4.474576271186433,
-          "median": 4.474576271186433,
+          "mean": 4.484881803188585,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.4344847971940355,
-          "std_dev": 0.959908526007602
+          "q3": 4.0,
+          "std_dev": 0.953471589495024
         },
-        "plan_count": 5428
+        "plan_count": 5457
       },
       "name": "Modern Web Applications",
       "number": "312",
@@ -3580,50 +3584,50 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 4.0,
-          "mean": 0.9530953095309523,
-          "median": 0.9530953095309523,
+          "max": 5.0,
+          "mean": 0.9524952495249535,
+          "median": 1.0,
           "min": 0.0,
-          "q1": 0.08904969296909981,
-          "q3": 1.8171409260928049,
-          "std_dev": 0.8640456165618525
+          "q1": 0.0,
+          "q3": 2.0,
+          "std_dev": 0.86632475216287
         },
         "centrality": {
           "max": 72.0,
-          "mean": 6.3754375437543676,
-          "median": 6.3754375437543676,
+          "mean": 6.323832383238338,
+          "median": 6.0,
           "min": 0.0,
-          "q1": 0.0961857056418598,
-          "q3": 12.654689381866875,
-          "std_dev": 6.279251838112508
+          "q1": 0.0,
+          "q3": 12.0,
+          "std_dev": 6.17272657175419
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.489248924892493,
-          "median": 5.489248924892493,
+          "mean": 5.48004800480048,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.459997945653639,
-          "std_dev": 0.9707490207611459
+          "q3": 5.0,
+          "std_dev": 0.9504037481114075
         },
         "complexity": {
           "max": 14.0,
-          "mean": 7.0972097209721,
+          "mean": 7.085008500850111,
           "median": 7.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 8.0,
-          "std_dev": 1.6095994210209952
+          "std_dev": 1.5925538924060825
         },
         "course_id": "CS314",
         "delay": {
           "max": 10.0,
-          "mean": 6.144114411441141,
-          "median": 6.144114411441141,
+          "mean": 6.132513251325123,
+          "median": 6.0,
           "min": 5.0,
-          "q1": 5.059471263494698,
-          "q3": 7.228757559387583,
-          "std_dev": 1.084643147946443
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 1.0596481867239609
         },
         "plan_count": 9999
       },
@@ -3650,50 +3654,50 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 6.0,
-          "mean": 1.3437343734373475,
-          "median": 1.3437343734373475,
+          "max": 5.0,
+          "mean": 1.3588358835883576,
+          "median": 1.0,
           "min": 0.0,
-          "q1": 0.3554752164012338,
-          "q3": 2.3319935304734614,
-          "std_dev": 0.9882591570361137
+          "q1": 1.0,
+          "q3": 2.0,
+          "std_dev": 0.9834360170384563
         },
         "centrality": {
           "max": 256.0,
-          "mean": 36.56255625562547,
-          "median": 36.56255625562547,
+          "mean": 36.74977497749767,
+          "median": 27.0,
           "min": 0.0,
-          "q1": 6.886688487032853,
-          "q3": 66.23842402421809,
-          "std_dev": 29.67586776859262
+          "q1": 24.0,
+          "q3": 48.0,
+          "std_dev": 29.141148130277987
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.661466146614674,
-          "median": 4.661466146614674,
+          "mean": 4.649464946494656,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.70483336487691,
-          "std_dev": 1.0433672182622362
+          "q3": 6.0,
+          "std_dev": 1.0250573340063338
         },
         "complexity": {
           "max": 13.0,
-          "mean": 6.7934793479348,
+          "mean": 6.805380538053813,
           "median": 7.0,
           "min": 4.0,
           "q1": 6.0,
           "q3": 8.0,
-          "std_dev": 1.6474601354322091
+          "std_dev": 1.6322357280896898
         },
         "course_id": "CS320",
         "delay": {
           "max": 9.0,
-          "mean": 5.449744974497471,
-          "median": 5.449744974497471,
+          "mean": 5.446544654465433,
+          "median": 5.0,
           "min": 4.0,
-          "q1": 4.338361511291037,
-          "q3": 6.561128437703905,
-          "std_dev": 1.1113834632064343
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 1.096192490203584
         },
         "plan_count": 9999
       },
@@ -3739,51 +3743,51 @@
       "metrics": {
         "blocking": {
           "max": 3.0,
-          "mean": 0.8153135821469816,
-          "median": 0.8153135821469816,
+          "mean": 0.8181585021800456,
+          "median": 1.0,
           "min": 0.0,
-          "q1": 0.14627347351329034,
-          "q3": 1.4843536907806727,
-          "std_dev": 0.6690401086336912
+          "q1": 0.0,
+          "q3": 1.0,
+          "std_dev": 0.6720664747707715
         },
         "centrality": {
           "max": 132.0,
-          "mean": 21.313966910350135,
-          "median": 21.313966910350135,
+          "mean": 21.426263144395914,
+          "median": 23.0,
           "min": 0.0,
-          "q1": 2.1645694261033626,
-          "q3": 40.46336439459691,
-          "std_dev": 19.149397484246773
+          "q1": 0.0,
+          "q3": 26.0,
+          "std_dev": 19.34623018519533
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.654610747723486,
-          "median": 4.654610747723486,
+          "mean": 4.644524236983853,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.6907579223578635,
-          "std_dev": 1.0361471746343776
+          "q3": 6.0,
+          "std_dev": 1.0232373972274447
         },
         "complexity": {
           "max": 11.0,
-          "mean": 6.143131973836076,
+          "mean": 6.136573480379575,
           "median": 6.0,
           "min": 4.0,
           "q1": 6.0,
           "q3": 7.0,
-          "std_dev": 1.495590745655904
+          "std_dev": 1.5052080760028135
         },
         "course_id": "CS345",
         "delay": {
           "max": 9.0,
-          "mean": 5.327818391689102,
-          "median": 5.327818391689102,
+          "mean": 5.318414978199544,
+          "median": 5.0,
           "min": 4.0,
-          "q1": 4.195431356963633,
-          "q3": 6.460205426414571,
-          "std_dev": 1.1323870347254696
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 1.12972246165172
         },
-        "plan_count": 7797
+        "plan_count": 7798
       },
       "name": "Machine Learning Foundations and Practice",
       "number": "345",
@@ -3834,51 +3838,51 @@
       "metrics": {
         "blocking": {
           "max": 1.0,
-          "mean": 0.3303629293583933,
-          "median": 0.3303629293583933,
+          "mean": 0.3367413177539754,
+          "median": 0.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 0.8007067017888723,
-          "std_dev": 0.47034377243047903
+          "q3": 1.0,
+          "std_dev": 0.4725956016207643
         },
         "centrality": {
           "max": 18.0,
-          "mean": 2.253726506804947,
-          "median": 2.253726506804947,
+          "mean": 2.3008763388510105,
+          "median": 0.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 5.693577789271478,
-          "std_dev": 3.4398512824665315
+          "q3": 6.0,
+          "std_dev": 3.451856846354793
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.490278677900204,
-          "median": 5.490278677900204,
+          "mean": 5.479065238558902,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.453673578443627,
-          "std_dev": 0.9633949005434228
+          "q3": 5.0,
+          "std_dev": 0.9479987475780877
         },
         "complexity": {
           "max": 11.0,
-          "mean": 6.1510045366169575,
-          "median": 7.0,
+          "mean": 6.152547874066872,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 1.3354472194980096
+          "std_dev": 1.3439977399852805
         },
         "course_id": "CS356",
         "delay": {
           "max": 10.0,
-          "mean": 5.820641607258569,
-          "median": 5.820641607258569,
+          "mean": 5.815806556312889,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.885794761018572,
-          "std_dev": 1.0651531537600034
+          "q3": 6.0,
+          "std_dev": 1.0626237210679472
         },
-        "plan_count": 6172
+        "plan_count": 6162
       },
       "name": "Systems Security",
       "number": "356",
@@ -3905,49 +3909,49 @@
       "metrics": {
         "blocking": {
           "max": 6.0,
-          "mean": 0.8601860186018573,
-          "median": 0.8601860186018573,
+          "mean": 0.8597859785978595,
+          "median": 1.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 1.7806960616076193,
-          "std_dev": 0.920510043005762
+          "q3": 1.0,
+          "std_dev": 0.9331822314570333
         },
         "centrality": {
-          "max": 160.0,
-          "mean": 9.66576657665769,
-          "median": 9.66576657665769,
+          "max": 128.0,
+          "mean": 9.638163816381676,
+          "median": 10.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 20.85002372457386,
-          "std_dev": 11.184257147916167
+          "q3": 14.0,
+          "std_dev": 11.218898075843743
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.489248924892493,
-          "median": 4.489248924892493,
+          "mean": 4.48004800480048,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.459997945653639,
-          "std_dev": 0.9707490207611459
+          "q3": 4.0,
+          "std_dev": 0.9504037481114075
         },
         "complexity": {
-          "max": 14.0,
-          "mean": 5.936793679367919,
+          "max": 13.0,
+          "mean": 5.9220922092209065,
           "median": 6.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 7.0,
-          "std_dev": 1.6701150526131285
+          "std_dev": 1.670541844463563
         },
         "course_id": "CS370",
         "delay": {
           "max": 9.0,
-          "mean": 5.076607660766079,
-          "median": 5.076607660766079,
+          "mean": 5.06230623062309,
+          "median": 5.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 6.1657589258496515,
-          "std_dev": 1.0891512650835724
+          "q3": 5.0,
+          "std_dev": 1.073561165090141
         },
         "plan_count": 9999
       },
@@ -4002,33 +4006,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.563418888611998,
-          "median": 5.563418888611998,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.534866475651759,
-          "std_dev": 0.9714475870397612
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.563418888611998,
+          "mean": 5.567574319260542,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 6.0,
-          "std_dev": 0.9714475870397612
+          "std_dev": 0.9425770250085396
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.567574319260542,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 0.9425770250085396
         },
         "course_id": "CS410",
         "delay": {
           "max": 9.0,
-          "mean": 5.563418888611998,
-          "median": 5.563418888611998,
+          "mean": 5.567574319260542,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.534866475651759,
-          "std_dev": 0.9714475870397612
+          "q3": 6.0,
+          "std_dev": 0.9425770250085396
         },
-        "plan_count": 4013
+        "plan_count": 4003
       },
       "name": "Introduction to Computer Graphics",
       "number": "410",
@@ -4085,33 +4089,33 @@
         },
         "chain_length": {
           "max": 10.0,
-          "mean": 6.499417475728164,
-          "median": 6.499417475728164,
-          "min": 6.0,
-          "q1": 6.0,
-          "q3": 7.473199837372663,
-          "std_dev": 0.9737823616444992
-        },
-        "complexity": {
-          "max": 10.0,
-          "mean": 6.499417475728164,
+          "mean": 6.455696202531643,
           "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
           "q3": 6.0,
-          "std_dev": 0.9737823616444992
+          "std_dev": 0.9307912895899522
+        },
+        "complexity": {
+          "max": 10.0,
+          "mean": 6.455696202531643,
+          "median": 6.0,
+          "min": 6.0,
+          "q1": 6.0,
+          "q3": 6.0,
+          "std_dev": 0.9307912895899522
         },
         "course_id": "CS414",
         "delay": {
           "max": 10.0,
-          "mean": 6.499417475728164,
-          "median": 6.499417475728164,
+          "mean": 6.455696202531643,
+          "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
-          "q3": 7.473199837372663,
-          "std_dev": 0.9737823616444992
+          "q3": 6.0,
+          "std_dev": 0.9307912895899522
         },
-        "plan_count": 2575
+        "plan_count": 2607
       },
       "name": "Object-Oriented Design",
       "number": "414",
@@ -4149,33 +4153,33 @@
         },
         "chain_length": {
           "max": 10.0,
-          "mean": 6.481954469739031,
-          "median": 6.481954469739031,
-          "min": 6.0,
-          "q1": 6.0,
-          "q3": 7.435530840965547,
-          "std_dev": 0.9535763712265164
-        },
-        "complexity": {
-          "max": 10.0,
-          "mean": 6.481954469739031,
+          "mean": 6.501165501165506,
           "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
           "q3": 6.0,
-          "std_dev": 0.9535763712265164
+          "std_dev": 0.9586429526182847
+        },
+        "complexity": {
+          "max": 10.0,
+          "mean": 6.501165501165506,
+          "median": 6.0,
+          "min": 6.0,
+          "q1": 6.0,
+          "q3": 6.0,
+          "std_dev": 0.9586429526182847
         },
         "course_id": "CS415",
         "delay": {
           "max": 10.0,
-          "mean": 6.481954469739031,
-          "median": 6.481954469739031,
+          "mean": 6.501165501165506,
+          "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
-          "q3": 7.435530840965547,
-          "std_dev": 0.9535763712265164
+          "q3": 6.0,
+          "std_dev": 0.9586429526182847
         },
-        "plan_count": 1801
+        "plan_count": 1716
       },
       "name": "Software Testing",
       "number": "415",
@@ -4216,33 +4220,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.681091251175905,
-          "median": 5.681091251175905,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.755417456758083,
-          "std_dev": 1.0743262055821776
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.681091251175905,
+          "mean": 5.620458891013373,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 1.0743262055821776
+          "std_dev": 1.0025408350481861
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.620458891013373,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 1.0025408350481861
         },
         "course_id": "CS420",
         "delay": {
           "max": 9.0,
-          "mean": 5.681091251175905,
-          "median": 5.681091251175905,
+          "mean": 5.620458891013373,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.755417456758083,
-          "std_dev": 1.0743262055821776
+          "q3": 7.0,
+          "std_dev": 1.0025408350481861
         },
-        "plan_count": 2126
+        "plan_count": 2092
       },
       "name": "Introduction to Analysis of Algorithms",
       "number": "420",
@@ -4281,33 +4285,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.660555884092256,
-          "median": 5.660555884092256,
-          "min": 4.0,
-          "q1": 4.600792602704503,
-          "q3": 6.720319165480008,
-          "std_dev": 1.0597632813877527
+          "mean": 5.6145710928319605,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 1.010275827915858
         },
         "complexity": {
           "max": 9.0,
-          "mean": 5.660555884092256,
+          "mean": 5.6145710928319605,
           "median": 5.0,
-          "min": 4.0,
+          "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 1.0597632813877527
+          "std_dev": 1.010275827915858
         },
         "course_id": "CS422",
         "delay": {
           "max": 9.0,
-          "mean": 5.660555884092256,
-          "median": 5.660555884092256,
-          "min": 4.0,
-          "q1": 4.600792602704503,
-          "q3": 6.720319165480008,
-          "std_dev": 1.0597632813877527
+          "mean": 5.6145710928319605,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 1.010275827915858
         },
-        "plan_count": 1691
+        "plan_count": 1702
       },
       "name": "Automata, Logic, and Computation",
       "number": "422",
@@ -4355,33 +4359,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.637979420018716,
-          "median": 5.637979420018716,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.6583051423043775,
-          "std_dev": 1.020325722285661
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.637979420018716,
+          "mean": 5.661126500461684,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 1.020325722285661
+          "std_dev": 1.0325422577342136
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.661126500461684,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 1.0325422577342136
         },
         "course_id": "CS425",
         "delay": {
           "max": 9.0,
-          "mean": 5.637979420018716,
-          "median": 5.637979420018716,
+          "mean": 5.661126500461684,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.6583051423043775,
-          "std_dev": 1.020325722285661
+          "q3": 7.0,
+          "std_dev": 1.0325422577342136
         },
-        "plan_count": 2138
+        "plan_count": 2166
       },
       "name": "Introduction to Bioinformatics Algorithms",
       "number": "425",
@@ -4432,33 +4436,33 @@
         },
         "chain_length": {
           "max": 10.0,
-          "mean": 5.980382540461014,
-          "median": 5.980382540461014,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 7.085725421453286,
-          "std_dev": 1.1053428809922712
-        },
-        "complexity": {
-          "max": 10.0,
-          "mean": 5.980382540461014,
+          "mean": 5.968426013195106,
           "median": 6.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 6.0,
-          "std_dev": 1.1053428809922712
+          "std_dev": 1.0711899676031893
+        },
+        "complexity": {
+          "max": 10.0,
+          "mean": 5.968426013195106,
+          "median": 6.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 1.0711899676031893
         },
         "course_id": "CS430",
         "delay": {
           "max": 10.0,
-          "mean": 5.980382540461014,
-          "median": 5.980382540461014,
+          "mean": 5.968426013195106,
+          "median": 6.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 7.085725421453286,
-          "std_dev": 1.1053428809922712
+          "q3": 6.0,
+          "std_dev": 1.0711899676031893
         },
-        "plan_count": 2039
+        "plan_count": 2122
       },
       "name": "Database Systems",
       "number": "430",
@@ -4504,33 +4508,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.58587786259542,
-          "median": 5.58587786259542,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.608648661562548,
-          "std_dev": 1.0227707989671286
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.58587786259542,
+          "mean": 5.557984790874537,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 1.0227707989671286
+          "std_dev": 0.9877880422938523
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.557984790874537,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 0.9877880422938523
         },
         "course_id": "CS435",
         "delay": {
           "max": 9.0,
-          "mean": 5.58587786259542,
-          "median": 5.58587786259542,
+          "mean": 5.557984790874537,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.608648661562548,
-          "std_dev": 1.0227707989671286
+          "q3": 7.0,
+          "std_dev": 0.9877880422938523
         },
-        "plan_count": 2096
+        "plan_count": 2104
       },
       "name": "Introduction to Big Data",
       "number": "435",
@@ -4576,33 +4580,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.631826741996238,
-          "median": 5.631826741996238,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.643083654203207,
-          "std_dev": 1.0112569122069692
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.631826741996238,
+          "mean": 5.62359550561799,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 1.0112569122069692
+          "std_dev": 1.0059213234858237
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.62359550561799,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 1.0059213234858237
         },
         "course_id": "CS440",
         "delay": {
           "max": 9.0,
-          "mean": 5.631826741996238,
-          "median": 5.631826741996238,
+          "mean": 5.62359550561799,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.643083654203207,
-          "std_dev": 1.0112569122069692
+          "q3": 7.0,
+          "std_dev": 1.0059213234858237
         },
-        "plan_count": 2124
+        "plan_count": 2136
       },
       "name": "Introduction to Artificial Intelligence",
       "number": "440",
@@ -4648,33 +4652,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.646300715990459,
-          "median": 5.646300715990459,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.678689985636669,
-          "std_dev": 1.0323892696462094
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.646300715990459,
+          "mean": 5.656400384985561,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 1.0323892696462094
+          "std_dev": 1.0402556403805048
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.656400384985561,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 1.0402556403805048
         },
         "course_id": "CS445",
         "delay": {
           "max": 9.0,
-          "mean": 5.646300715990459,
-          "median": 5.646300715990459,
+          "mean": 5.656400384985561,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.678689985636669,
-          "std_dev": 1.0323892696462094
+          "q3": 7.0,
+          "std_dev": 1.0402556403805048
         },
-        "plan_count": 2095
+        "plan_count": 2078
       },
       "name": "Introduction to Machine Learning",
       "number": "445",
@@ -4737,33 +4741,33 @@
         },
         "chain_length": {
           "max": 10.0,
-          "mean": 6.491477272727268,
-          "median": 6.491477272727268,
-          "min": 6.0,
-          "q1": 6.0,
-          "q3": 7.448371760165425,
-          "std_dev": 0.9568944874381563
-        },
-        "complexity": {
-          "max": 10.0,
-          "mean": 6.491477272727268,
+          "mean": 6.465688594415523,
           "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
           "q3": 6.0,
-          "std_dev": 0.9568944874381563
+          "std_dev": 0.9406833674877109
+        },
+        "complexity": {
+          "max": 10.0,
+          "mean": 6.465688594415523,
+          "median": 6.0,
+          "min": 6.0,
+          "q1": 6.0,
+          "q3": 6.0,
+          "std_dev": 0.9406833674877109
         },
         "course_id": "CS453",
         "delay": {
           "max": 10.0,
-          "mean": 6.491477272727268,
-          "median": 6.491477272727268,
+          "mean": 6.465688594415523,
+          "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
-          "q3": 7.448371760165425,
-          "std_dev": 0.9568944874381563
+          "q3": 6.0,
+          "std_dev": 0.9406833674877109
         },
-        "plan_count": 2112
+        "plan_count": 2113
       },
       "name": "Introduction to Compiler Construction",
       "number": "453",
@@ -4804,33 +4808,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.64214046822743,
-          "median": 5.64214046822743,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.682410199388613,
-          "std_dev": 1.0402697311611837
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.64214046822743,
+          "mean": 5.6380255941499104,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 1.0402697311611837
+          "std_dev": 1.0202063343314531
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.6380255941499104,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 1.0202063343314531
         },
         "course_id": "CS454",
         "delay": {
           "max": 9.0,
-          "mean": 5.64214046822743,
-          "median": 5.64214046822743,
+          "mean": 5.6380255941499104,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.682410199388613,
-          "std_dev": 1.0402697311611837
+          "q3": 7.0,
+          "std_dev": 1.0202063343314531
         },
-        "plan_count": 2093
+        "plan_count": 2188
       },
       "name": "Principles of Programming Languages",
       "number": "454",
@@ -4876,33 +4880,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.4620493358633775,
-          "median": 5.4620493358633775,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.39275165449975,
-          "std_dev": 0.9307023186363723
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.4620493358633775,
+          "mean": 5.4676470588235135,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 5.0,
-          "std_dev": 0.9307023186363723
+          "std_dev": 0.9408654510614959
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.4676470588235135,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 5.0,
+          "std_dev": 0.9408654510614959
         },
         "course_id": "CS455",
         "delay": {
           "max": 9.0,
-          "mean": 5.4620493358633775,
-          "median": 5.4620493358633775,
+          "mean": 5.4676470588235135,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.39275165449975,
-          "std_dev": 0.9307023186363723
+          "q3": 5.0,
+          "std_dev": 0.9408654510614959
         },
-        "plan_count": 2108
+        "plan_count": 2040
       },
       "name": "Introduction to Distributed Systems",
       "number": "455",
@@ -4943,33 +4947,33 @@
         },
         "chain_length": {
           "max": 10.0,
-          "mean": 6.467876410004898,
-          "median": 6.467876410004898,
-          "min": 6.0,
-          "q1": 6.0,
-          "q3": 7.415148869611656,
-          "std_dev": 0.9472724596067578
-        },
-        "complexity": {
-          "max": 10.0,
-          "mean": 6.467876410004898,
+          "mean": 6.489638554216873,
           "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
           "q3": 6.0,
-          "std_dev": 0.9472724596067578
+          "std_dev": 0.9535039322808362
+        },
+        "complexity": {
+          "max": 10.0,
+          "mean": 6.489638554216873,
+          "median": 6.0,
+          "min": 6.0,
+          "q1": 6.0,
+          "q3": 6.0,
+          "std_dev": 0.9535039322808362
         },
         "course_id": "CS456",
         "delay": {
           "max": 10.0,
-          "mean": 6.467876410004898,
-          "median": 6.467876410004898,
+          "mean": 6.489638554216873,
+          "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
-          "q3": 7.415148869611656,
-          "std_dev": 0.9472724596067578
+          "q3": 6.0,
+          "std_dev": 0.9535039322808362
         },
-        "plan_count": 2039
+        "plan_count": 2075
       },
       "name": "Modern CyberSecurity",
       "number": "456",
@@ -5010,33 +5014,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.545880149812731,
-          "median": 5.545880149812731,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.483420097855085,
-          "std_dev": 0.9375399480423536
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.545880149812731,
+          "mean": 5.552930056710769,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 6.0,
-          "std_dev": 0.9375399480423536
+          "std_dev": 0.9483524250720683
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.552930056710769,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 0.9483524250720683
         },
         "course_id": "CS457",
         "delay": {
           "max": 9.0,
-          "mean": 5.545880149812731,
-          "median": 5.545880149812731,
+          "mean": 5.552930056710769,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.483420097855085,
-          "std_dev": 0.9375399480423536
+          "q3": 6.0,
+          "std_dev": 0.9483524250720683
         },
-        "plan_count": 2136
+        "plan_count": 2116
       },
       "name": "Computer Networks and the Internet",
       "number": "457",
@@ -5097,33 +5101,33 @@
         },
         "chain_length": {
           "max": 10.0,
-          "mean": 6.492601431980896,
-          "median": 6.492601431980896,
-          "min": 6.0,
-          "q1": 6.0,
-          "q3": 7.472503361269845,
-          "std_dev": 0.9799019292889487
-        },
-        "complexity": {
-          "max": 10.0,
-          "mean": 6.492601431980896,
+          "mean": 6.495474035254882,
           "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
           "q3": 6.0,
-          "std_dev": 0.9799019292889487
+          "std_dev": 0.9535937900413334
+        },
+        "complexity": {
+          "max": 10.0,
+          "mean": 6.495474035254882,
+          "median": 6.0,
+          "min": 6.0,
+          "q1": 6.0,
+          "q3": 6.0,
+          "std_dev": 0.9535937900413334
         },
         "course_id": "CS458",
         "delay": {
           "max": 10.0,
-          "mean": 6.492601431980896,
-          "median": 6.492601431980896,
+          "mean": 6.495474035254882,
+          "median": 6.0,
           "min": 6.0,
           "q1": 6.0,
-          "q3": 7.472503361269845,
-          "std_dev": 0.9799019292889487
+          "q3": 6.0,
+          "std_dev": 0.9535937900413334
         },
-        "plan_count": 2095
+        "plan_count": 2099
       },
       "name": "Blockchain Principles and Applications",
       "number": "458",
@@ -5164,33 +5168,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.583606557377039,
-          "median": 5.583606557377039,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.5404814056092855,
-          "std_dev": 0.9568748482322462
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.583606557377039,
+          "mean": 5.559134615384624,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 6.0,
-          "std_dev": 0.9568748482322462
+          "std_dev": 0.9386791155015106
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.559134615384624,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 0.9386791155015106
         },
         "course_id": "CS462",
         "delay": {
           "max": 9.0,
-          "mean": 5.583606557377039,
-          "median": 5.583606557377039,
+          "mean": 5.559134615384624,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.5404814056092855,
-          "std_dev": 0.9568748482322462
+          "q3": 6.0,
+          "std_dev": 0.9386791155015106
         },
-        "plan_count": 2135
+        "plan_count": 2080
       },
       "name": "Engaging in Virtual Worlds",
       "number": "462",
@@ -5248,33 +5252,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.491244675816386,
-          "median": 5.491244675816386,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.4519216009691,
-          "std_dev": 0.960676925152714
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.491244675816386,
+          "mean": 5.4736842105263035,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 7.0,
-          "std_dev": 0.960676925152714
+          "q3": 5.0,
+          "std_dev": 0.9249569157471652
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.4736842105263035,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 5.0,
+          "std_dev": 0.9249569157471652
         },
         "course_id": "CS464",
         "delay": {
           "max": 9.0,
-          "mean": 5.491244675816386,
-          "median": 5.491244675816386,
+          "mean": 5.4736842105263035,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.4519216009691,
-          "std_dev": 0.960676925152714
+          "q3": 5.0,
+          "std_dev": 0.9249569157471652
         },
-        "plan_count": 2113
+        "plan_count": 2052
       },
       "name": "Principles of Human-Computer Interaction",
       "number": "464",
@@ -5320,33 +5324,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.462559241706151,
-          "median": 5.462559241706151,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.40360388159468,
-          "std_dev": 0.941044639888529
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.462559241706151,
+          "mean": 5.4784601283226335,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 5.0,
-          "std_dev": 0.941044639888529
+          "std_dev": 0.9430355519596954
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.4784601283226335,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 5.0,
+          "std_dev": 0.9430355519596954
         },
         "course_id": "CS465",
         "delay": {
           "max": 9.0,
-          "mean": 5.462559241706151,
-          "median": 5.462559241706151,
+          "mean": 5.4784601283226335,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.40360388159468,
-          "std_dev": 0.941044639888529
+          "q3": 5.0,
+          "std_dev": 0.9430355519596954
         },
-        "plan_count": 2110
+        "plan_count": 2182
       },
       "name": "Multimodal Interaction for 3D User Interfaces",
       "number": "465",
@@ -5392,33 +5396,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.4857414448669255,
-          "median": 5.4857414448669255,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.443889473188156,
-          "std_dev": 0.9581480283212298
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.4857414448669255,
+          "mean": 5.485018726591758,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 5.0,
-          "std_dev": 0.9581480283212298
+          "std_dev": 0.9621878839363365
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.485018726591758,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 5.0,
+          "std_dev": 0.9621878839363365
         },
         "course_id": "CS470",
         "delay": {
           "max": 9.0,
-          "mean": 5.4857414448669255,
-          "median": 5.4857414448669255,
+          "mean": 5.485018726591758,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.443889473188156,
-          "std_dev": 0.9581480283212298
+          "q3": 5.0,
+          "std_dev": 0.9621878839363365
         },
-        "plan_count": 2104
+        "plan_count": 2136
       },
       "name": "Computer Architecture",
       "number": "470",
@@ -5459,33 +5463,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.5850404954740425,
-          "median": 5.5850404954740425,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.582791723909106,
-          "std_dev": 0.9977512284350641
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.5850404954740425,
+          "mean": 5.619477434679345,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 0.9977512284350641
+          "std_dev": 1.0167718058014554
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.619477434679345,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 7.0,
+          "std_dev": 1.0167718058014554
         },
         "course_id": "CS475",
         "delay": {
           "max": 9.0,
-          "mean": 5.5850404954740425,
-          "median": 5.5850404954740425,
+          "mean": 5.619477434679345,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.582791723909106,
-          "std_dev": 0.9977512284350641
+          "q3": 7.0,
+          "std_dev": 1.0167718058014554
         },
-        "plan_count": 2099
+        "plan_count": 2105
       },
       "name": "Parallel Programming",
       "number": "475",
@@ -5520,51 +5524,51 @@
       "metrics": {
         "blocking": {
           "max": 2.0,
-          "mean": 0.6078856152512985,
-          "median": 0.6078856152512985,
+          "mean": 0.61995661605206,
+          "median": 1.0,
           "min": 0.0,
-          "q1": 0.02228803161998172,
-          "q3": 1.1934831988826153,
-          "std_dev": 0.5855975836313168
+          "q1": 0.0,
+          "q3": 1.0,
+          "std_dev": 0.5868215286039602
         },
         "centrality": {
           "max": 32.0,
-          "mean": 3.4065569035239838,
-          "median": 3.4065569035239838,
+          "mean": 3.48546637744035,
+          "median": 5.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 6.978232463817532,
-          "std_dev": 3.571675560293549
+          "q3": 5.0,
+          "std_dev": 3.6291438901490345
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.477469670710568,
-          "median": 4.477469670710568,
+          "mean": 4.4694143167028075,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.436591198886404,
-          "std_dev": 0.9591215281758361
+          "q3": 4.0,
+          "std_dev": 0.9395527564804814
         },
         "complexity": {
           "max": 11.0,
-          "mean": 5.640958983246669,
+          "mean": 5.654953000723071,
           "median": 6.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 6.0,
-          "std_dev": 1.4136734290092097
+          "std_dev": 1.4194556542078065
         },
         "course_id": "CT301",
         "delay": {
           "max": 9.0,
-          "mean": 5.033073367995387,
-          "median": 5.033073367995387,
+          "mean": 5.034996384671022,
+          "median": 5.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 6.1024076306419825,
-          "std_dev": 1.0693342626465958
+          "q3": 5.0,
+          "std_dev": 1.0614885300750014
         },
-        "plan_count": 6924
+        "plan_count": 6915
       },
       "name": "C++ Fundamentals",
       "number": "301",
@@ -5603,33 +5607,33 @@
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.4519774011299456,
-          "median": 4.4519774011299456,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 5.315035319951564,
-          "std_dev": 0.8630579188216185
-        },
-        "complexity": {
-          "max": 8.0,
-          "mean": 4.4519774011299456,
+          "mean": 4.5324675324675345,
           "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 4.0,
-          "std_dev": 0.8630579188216185
+          "std_dev": 0.9945881557686127
+        },
+        "complexity": {
+          "max": 8.0,
+          "mean": 4.5324675324675345,
+          "median": 4.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 4.0,
+          "std_dev": 0.9945881557686127
         },
         "course_id": "DSCI235",
         "delay": {
           "max": 8.0,
-          "mean": 4.4519774011299456,
-          "median": 4.4519774011299456,
+          "mean": 4.5324675324675345,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.315035319951564,
-          "std_dev": 0.8630579188216185
+          "q3": 4.0,
+          "std_dev": 0.9945881557686127
         },
-        "plan_count": 177
+        "plan_count": 154
       },
       "name": "Data Wrangling",
       "number": "235",
@@ -5660,49 +5664,49 @@
       "metrics": {
         "blocking": {
           "max": 7.0,
-          "mean": 3.240124012401245,
-          "median": 3.240124012401245,
+          "mean": 3.2417241724172388,
+          "median": 3.0,
           "min": 1.0,
-          "q1": 2.143508089996966,
-          "q3": 4.336739934805524,
-          "std_dev": 1.0966159224042793
+          "q1": 2.0,
+          "q3": 4.0,
+          "std_dev": 1.104082047333201
         },
         "centrality": {
           "max": 58.0,
-          "mean": 12.829082908290825,
-          "median": 12.829082908290825,
+          "mean": 12.751775177517755,
+          "median": 12.0,
           "min": 4.0,
-          "q1": 5.867938173218221,
-          "q3": 19.79022764336343,
-          "std_dev": 6.961144735072605
+          "q1": 9.0,
+          "q3": 15.0,
+          "std_dev": 6.962157550848462
         },
         "chain_length": {
           "max": 5.0,
-          "mean": 3.2230223022302242,
-          "median": 3.2230223022302242,
+          "mean": 3.2128212821282127,
+          "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
-          "q3": 3.8525504248493627,
-          "std_dev": 0.6295281226191385
+          "q3": 3.0,
+          "std_dev": 0.6167249517651511
         },
         "complexity": {
           "max": 13.0,
-          "mean": 8.251425142514274,
+          "mean": 8.251625162516307,
           "median": 8.0,
           "min": 5.0,
           "q1": 7.0,
           "q3": 9.0,
-          "std_dev": 1.467108366777279
+          "std_dev": 1.4685049403345185
         },
         "course_id": "DSCI369",
         "delay": {
           "max": 7.0,
-          "mean": 5.011301130113047,
-          "median": 5.011301130113047,
+          "mean": 5.009900990099023,
+          "median": 5.0,
           "min": 4.0,
-          "q1": 4.265896635884763,
-          "q3": 5.756705624341331,
-          "std_dev": 0.7454044942282841
+          "q1": 5.0,
+          "q3": 5.0,
+          "std_dev": 0.7321581699036057
         },
         "plan_count": 9999
       },
@@ -5759,33 +5763,33 @@
         },
         "chain_length": {
           "max": 6.0,
-          "mean": 4.110497237569061,
-          "median": 4.110497237569061,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 4.567427030456029,
-          "std_dev": 0.4569297928869686
-        },
-        "complexity": {
-          "max": 6.0,
-          "mean": 4.110497237569061,
+          "mean": 4.142433234421363,
           "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 4.0,
-          "std_dev": 0.4569297928869686
+          "std_dev": 0.5143726689619101
+        },
+        "complexity": {
+          "max": 6.0,
+          "mean": 4.142433234421363,
+          "median": 4.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 4.0,
+          "std_dev": 0.5143726689619101
         },
         "course_id": "DSCI445",
         "delay": {
           "max": 6.0,
-          "mean": 4.110497237569061,
-          "median": 4.110497237569061,
+          "mean": 4.142433234421363,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 4.567427030456029,
-          "std_dev": 0.4569297928869686
+          "q3": 4.0,
+          "std_dev": 0.5143726689619101
         },
-        "plan_count": 362
+        "plan_count": 337
       },
       "name": "Statistical Machine Learning",
       "number": "445",
@@ -5924,33 +5928,33 @@
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.594900849858354,
-          "median": 4.594900849858354,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 5.569174490139455,
-          "std_dev": 0.9742736402810999
-        },
-        "complexity": {
-          "max": 8.0,
-          "mean": 4.594900849858354,
+          "mean": 4.458715596330275,
           "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 6.0,
-          "std_dev": 0.9742736402810999
+          "q3": 4.0,
+          "std_dev": 0.8971457638316283
+        },
+        "complexity": {
+          "max": 8.0,
+          "mean": 4.458715596330275,
+          "median": 4.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 4.0,
+          "std_dev": 0.8971457638316283
         },
         "course_id": "ECE452",
         "delay": {
           "max": 8.0,
-          "mean": 4.594900849858354,
-          "median": 4.594900849858354,
+          "mean": 4.458715596330275,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.569174490139455,
-          "std_dev": 0.9742736402810999
+          "q3": 4.0,
+          "std_dev": 0.8971457638316283
         },
-        "plan_count": 353
+        "plan_count": 327
       },
       "name": "Computer Organization and Architecture",
       "number": "452",
@@ -6302,33 +6306,33 @@
         },
         "chain_length": {
           "max": 9.0,
-          "mean": 5.4917127071823195,
-          "median": 5.4917127071823195,
-          "min": 5.0,
-          "q1": 5.0,
-          "q3": 6.414827686764569,
-          "std_dev": 0.9231149795822488
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 5.4917127071823195,
+          "mean": 5.404558404558405,
           "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 5.0,
-          "std_dev": 0.9231149795822488
+          "std_dev": 0.8582641770376168
+        },
+        "complexity": {
+          "max": 9.0,
+          "mean": 5.404558404558405,
+          "median": 5.0,
+          "min": 5.0,
+          "q1": 5.0,
+          "q3": 5.0,
+          "std_dev": 0.8582641770376168
         },
         "course_id": "IDEA310H",
         "delay": {
           "max": 9.0,
-          "mean": 5.4917127071823195,
-          "median": 5.4917127071823195,
+          "mean": 5.404558404558405,
+          "median": 5.0,
           "min": 5.0,
           "q1": 5.0,
-          "q3": 6.414827686764569,
-          "std_dev": 0.9231149795822488
+          "q3": 5.0,
+          "std_dev": 0.8582641770376168
         },
-        "plan_count": 362
+        "plan_count": 351
       },
       "name": "Design Thinking Toolbox: Mixed Reality Design",
       "number": "310H",
@@ -6354,12 +6358,12 @@
       "metrics": {
         "blocking": {
           "max": 2.0,
-          "mean": 1.5517751479289947,
-          "median": 1.5517751479289947,
+          "mean": 1.5432276657060522,
+          "median": 2.0,
           "min": 1.0,
-          "q1": 1.0544630386284766,
+          "q1": 1.0,
           "q3": 2.0,
-          "std_dev": 0.4973121093005181
+          "std_dev": 0.498127864024495
         },
         "centrality": {
           "max": 0.0,
@@ -6381,24 +6385,24 @@
         },
         "complexity": {
           "max": 5.0,
-          "mean": 4.103550295857988,
+          "mean": 4.086455331412106,
           "median": 5.0,
           "min": 3.0,
           "q1": 3.0,
           "q3": 5.0,
-          "std_dev": 0.9946242186010368
+          "std_dev": 0.99625572804899
         },
         "course_id": "JTC211",
         "delay": {
           "max": 3.0,
-          "mean": 2.551775147928994,
-          "median": 2.551775147928994,
+          "mean": 2.543227665706053,
+          "median": 3.0,
           "min": 2.0,
-          "q1": 2.0544630386284757,
+          "q1": 2.0,
           "q3": 3.0,
-          "std_dev": 0.4973121093005185
+          "std_dev": 0.498127864024495
         },
-        "plan_count": 676
+        "plan_count": 694
       },
       "name": "Multimedia Tools",
       "number": "211",
@@ -6418,21 +6422,21 @@
       "metrics": {
         "blocking": {
           "max": 1.0,
-          "mean": 0.5517751479289938,
-          "median": 0.5517751479289938,
+          "mean": 0.5432276657060523,
+          "median": 1.0,
           "min": 0.0,
-          "q1": 0.05446303862847551,
+          "q1": 0.0,
           "q3": 1.0,
-          "std_dev": 0.49731210930051833
+          "std_dev": 0.4981278640244949
         },
         "centrality": {
           "max": 3.0,
-          "mean": 1.655325443786984,
-          "median": 1.655325443786984,
+          "mean": 1.6296829971181563,
+          "median": 3.0,
           "min": 0.0,
-          "q1": 0.16338911588542904,
+          "q1": 0.0,
           "q3": 3.0,
-          "std_dev": 1.491936327901555
+          "std_dev": 1.4943835920734863
         },
         "chain_length": {
           "max": 2.0,
@@ -6445,24 +6449,24 @@
         },
         "complexity": {
           "max": 4.0,
-          "mean": 3.1035502958579895,
+          "mean": 3.0864553314121044,
           "median": 4.0,
           "min": 2.0,
           "q1": 2.0,
           "q3": 4.0,
-          "std_dev": 0.9946242186010362
+          "std_dev": 0.99625572804899
         },
         "course_id": "JTC372",
         "delay": {
           "max": 3.0,
-          "mean": 2.551775147928994,
-          "median": 2.551775147928994,
+          "mean": 2.543227665706053,
+          "median": 3.0,
           "min": 2.0,
-          "q1": 2.0544630386284757,
+          "q1": 2.0,
           "q3": 3.0,
-          "std_dev": 0.4973121093005185
+          "std_dev": 0.498127864024495
         },
-        "plan_count": 676
+        "plan_count": 694
       },
       "name": "Web Design and Development",
       "number": "372",
@@ -6527,7 +6531,7 @@
           "q3": 3.0,
           "std_dev": 0.0
         },
-        "plan_count": 373
+        "plan_count": 377
       },
       "name": "Advanced Web Design and Development",
       "number": "472",
@@ -6764,7 +6768,7 @@
           "q3": 1.0,
           "std_dev": 0.0
         },
-        "plan_count": 1115
+        "plan_count": 1064
       },
       "name": "College Algebra in Context I",
       "number": "117",
@@ -6810,12 +6814,12 @@
       "metrics": {
         "blocking": {
           "max": 27.0,
-          "mean": 18.28699551569507,
-          "median": 18.28699551569507,
+          "mean": 18.158834586466142,
+          "median": 22.0,
           "min": 8.0,
-          "q1": 12.39284994915015,
-          "q3": 24.181141082239993,
-          "std_dev": 5.89414556654492
+          "q1": 12.0,
+          "q3": 24.0,
+          "std_dev": 5.899706644523553
         },
         "centrality": {
           "max": 0.0,
@@ -6837,24 +6841,24 @@
         },
         "complexity": {
           "max": 37.0,
-          "mean": 25.769506726457404,
+          "mean": 25.57988721804512,
           "median": 29.0,
           "min": 14.0,
           "q1": 19.0,
-          "q3": 32.0,
-          "std_dev": 6.584106643637981
+          "q3": 31.0,
+          "std_dev": 6.55222007850813
         },
         "course_id": "MATH120",
         "delay": {
           "max": 10.0,
-          "mean": 7.48251121076234,
-          "median": 7.48251121076234,
+          "mean": 7.421052631578949,
+          "median": 7.0,
           "min": 6.0,
-          "q1": 6.194968632386804,
-          "q3": 8.770053789137876,
-          "std_dev": 1.2875425783755359
+          "q1": 7.0,
+          "q3": 7.0,
+          "std_dev": 1.2221977389192744
         },
-        "plan_count": 1115
+        "plan_count": 1064
       },
       "name": "College Algebra",
       "number": "120",
@@ -6900,21 +6904,21 @@
       "metrics": {
         "blocking": {
           "max": 26.0,
-          "mean": 13.37488789237669,
-          "median": 13.37488789237669,
-          "min": 6.0,
-          "q1": 8.286142122777735,
-          "q3": 18.463633661975642,
-          "std_dev": 5.088745769598955
+          "mean": 13.156954887218044,
+          "median": 11.0,
+          "min": 7.0,
+          "q1": 10.0,
+          "q3": 13.0,
+          "std_dev": 4.91208312756413
         },
         "centrality": {
-          "max": 288.0,
-          "mean": 83.39013452914799,
-          "median": 83.39013452914799,
-          "min": 22.0,
-          "q1": 30.866594715926624,
-          "q3": 135.91367434236935,
-          "std_dev": 52.52353981322136
+          "max": 279.0,
+          "mean": 81.74060150375949,
+          "median": 63.0,
+          "min": 23.0,
+          "q1": 48.0,
+          "q3": 92.0,
+          "std_dev": 50.91695293199305
         },
         "chain_length": {
           "max": 2.0,
@@ -6927,24 +6931,24 @@
         },
         "complexity": {
           "max": 36.0,
-          "mean": 20.85739910313907,
+          "mean": 20.578007518796984,
           "median": 18.0,
-          "min": 12.0,
+          "min": 13.0,
           "q1": 17.0,
           "q3": 20.0,
-          "std_dev": 6.322734724884072
+          "std_dev": 6.078861854290856
         },
         "course_id": "MATH125",
         "delay": {
           "max": 10.0,
-          "mean": 7.48251121076234,
-          "median": 7.48251121076234,
+          "mean": 7.421052631578949,
+          "median": 7.0,
           "min": 6.0,
-          "q1": 6.194968632386804,
-          "q3": 8.770053789137876,
-          "std_dev": 1.2875425783755359
+          "q1": 7.0,
+          "q3": 7.0,
+          "std_dev": 1.2221977389192744
         },
-        "plan_count": 1115
+        "plan_count": 1064
       },
       "name": "Numerical Trigonometry",
       "number": "125",
@@ -6975,21 +6979,21 @@
       "metrics": {
         "blocking": {
           "max": 25.0,
-          "mean": 12.37488789237669,
-          "median": 12.37488789237669,
-          "min": 5.0,
-          "q1": 7.2861421227777345,
-          "q3": 17.463633661975642,
-          "std_dev": 5.088745769598955
+          "mean": 12.156954887218044,
+          "median": 10.0,
+          "min": 6.0,
+          "q1": 9.0,
+          "q3": 12.0,
+          "std_dev": 4.91208312756413
         },
         "centrality": {
-          "max": 288.0,
-          "mean": 83.39013452914799,
-          "median": 83.39013452914799,
-          "min": 22.0,
-          "q1": 30.866594715926624,
-          "q3": 135.91367434236935,
-          "std_dev": 52.52353981322136
+          "max": 279.0,
+          "mean": 81.74060150375949,
+          "median": 63.0,
+          "min": 23.0,
+          "q1": 48.0,
+          "q3": 92.0,
+          "std_dev": 50.91695293199305
         },
         "chain_length": {
           "max": 3.0,
@@ -7002,24 +7006,24 @@
         },
         "complexity": {
           "max": 35.0,
-          "mean": 19.85739910313907,
+          "mean": 19.578007518796984,
           "median": 17.0,
-          "min": 11.0,
+          "min": 12.0,
           "q1": 16.0,
           "q3": 19.0,
-          "std_dev": 6.322734724884072
+          "std_dev": 6.078861854290856
         },
         "course_id": "MATH126",
         "delay": {
           "max": 10.0,
-          "mean": 7.48251121076234,
-          "median": 7.48251121076234,
+          "mean": 7.421052631578949,
+          "median": 7.0,
           "min": 6.0,
-          "q1": 6.194968632386804,
-          "q3": 8.770053789137876,
-          "std_dev": 1.2875425783755359
+          "q1": 7.0,
+          "q3": 7.0,
+          "std_dev": 1.2221977389192744
         },
-        "plan_count": 1115
+        "plan_count": 1064
       },
       "name": "Analytic Trigonometry",
       "number": "126",
@@ -7044,13 +7048,13 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 24.0,
-          "mean": 13.033403340334056,
-          "median": 13.033403340334056,
+          "max": 25.0,
+          "mean": 12.977497749775013,
+          "median": 10.0,
           "min": 1.0,
-          "q1": 5.937832958727165,
-          "q3": 20.128973721940945,
-          "std_dev": 7.0955703816068905
+          "q1": 8.0,
+          "q3": 20.0,
+          "std_dev": 7.048131760651281
         },
         "centrality": {
           "max": 0.0,
@@ -7072,22 +7076,22 @@
         },
         "complexity": {
           "max": 32.0,
-          "mean": 18.37643764376438,
+          "mean": 18.33193319331939,
           "median": 15.0,
           "min": 3.0,
           "q1": 13.0,
           "q3": 27.0,
-          "std_dev": 8.495100090254468
+          "std_dev": 8.438853760933236
         },
         "course_id": "MATH127",
         "delay": {
           "max": 8.0,
-          "mean": 5.343034303430362,
-          "median": 5.343034303430362,
+          "mean": 5.354435443544347,
+          "median": 5.0,
           "min": 2.0,
-          "q1": 3.7311413002106115,
-          "q3": 6.954927306650113,
-          "std_dev": 1.6118930032197505
+          "q1": 5.0,
+          "q3": 6.0,
+          "std_dev": 1.6043208729410132
         },
         "plan_count": 9999
       },
@@ -7172,21 +7176,21 @@
       "metrics": {
         "blocking": {
           "max": 22.0,
-          "mean": 7.85338533853386,
-          "median": 7.85338533853386,
+          "mean": 7.9127912791279105,
+          "median": 6.0,
           "min": 0.0,
-          "q1": 2.2406982355251097,
-          "q3": 13.466072441542611,
-          "std_dev": 5.61268710300875
+          "q1": 5.0,
+          "q3": 8.0,
+          "std_dev": 5.632936036950864
         },
         "centrality": {
-          "max": 231.0,
-          "mean": 46.82438243824408,
-          "median": 46.82438243824408,
+          "max": 237.0,
+          "mean": 47.33413341334131,
+          "median": 34.0,
           "min": 0.0,
-          "q1": 5.155158855657895,
-          "q3": 88.49360602083027,
-          "std_dev": 41.669223582586184
+          "q1": 22.0,
+          "q3": 55.0,
+          "std_dev": 42.10374494698127
         },
         "chain_length": {
           "max": 2.0,
@@ -7199,22 +7203,22 @@
         },
         "complexity": {
           "max": 30.0,
-          "mean": 12.955295529552918,
+          "mean": 13.038203820381995,
           "median": 11.0,
           "min": 2.0,
           "q1": 10.0,
           "q3": 13.0,
-          "std_dev": 7.140938384433249
+          "std_dev": 7.1550863125524335
         },
         "course_id": "MATH156",
         "delay": {
           "max": 8.0,
-          "mean": 5.101910191019086,
-          "median": 5.101910191019086,
+          "mean": 5.125412541254113,
+          "median": 5.0,
           "min": 2.0,
-          "q1": 3.5045465791304142,
-          "q3": 6.699273802907758,
-          "std_dev": 1.5973636118886718
+          "q1": 5.0,
+          "q3": 5.0,
+          "std_dev": 1.5925849741903042
         },
         "plan_count": 9999
       },
@@ -7303,21 +7307,21 @@
       "metrics": {
         "blocking": {
           "max": 24.0,
-          "mean": 11.37488789237669,
-          "median": 11.37488789237669,
-          "min": 4.0,
-          "q1": 6.2861421227777345,
-          "q3": 16.463633661975642,
-          "std_dev": 5.088745769598955
+          "mean": 11.156954887218044,
+          "median": 9.0,
+          "min": 5.0,
+          "q1": 8.0,
+          "q3": 11.0,
+          "std_dev": 4.91208312756413
         },
         "centrality": {
-          "max": 500.0,
-          "mean": 142.45919282511213,
-          "median": 142.45919282511213,
-          "min": 36.0,
-          "q1": 50.10244206477165,
-          "q3": 234.8159435854526,
-          "std_dev": 92.35675076034047
+          "max": 484.0,
+          "mean": 139.50751879699237,
+          "median": 106.0,
+          "min": 38.0,
+          "q1": 80.0,
+          "q3": 156.0,
+          "std_dev": 89.57924800304478
         },
         "chain_length": {
           "max": 4.0,
@@ -7330,24 +7334,24 @@
         },
         "complexity": {
           "max": 34.0,
-          "mean": 18.85739910313907,
+          "mean": 18.578007518796984,
           "median": 16.0,
-          "min": 10.0,
+          "min": 11.0,
           "q1": 15.0,
           "q3": 18.0,
-          "std_dev": 6.322734724884072
+          "std_dev": 6.078861854290856
         },
         "course_id": "MATH160",
         "delay": {
           "max": 10.0,
-          "mean": 7.48251121076234,
-          "median": 7.48251121076234,
+          "mean": 7.421052631578949,
+          "median": 7.0,
           "min": 6.0,
-          "q1": 6.194968632386804,
-          "q3": 8.770053789137876,
-          "std_dev": 1.2875425783755359
+          "q1": 7.0,
+          "q3": 7.0,
+          "std_dev": 1.2221977389192744
         },
-        "plan_count": 1115
+        "plan_count": 1064
       },
       "name": "Calculus for Physical Scientists I",
       "number": "160",
@@ -7383,21 +7387,21 @@
       "metrics": {
         "blocking": {
           "max": 2.0,
-          "mean": 0.6843049327354266,
-          "median": 0.6843049327354266,
+          "mean": 0.6804511278195482,
+          "median": 1.0,
           "min": 0.0,
-          "q1": 0.1987509877680046,
-          "q3": 1.1698588777028487,
-          "std_dev": 0.485553944967422
+          "q1": 0.0,
+          "q3": 1.0,
+          "std_dev": 0.47627291200450844
         },
         "centrality": {
           "max": 26.0,
-          "mean": 8.895964125560532,
-          "median": 8.895964125560532,
+          "mean": 8.845864661654145,
+          "median": 13.0,
           "min": 0.0,
-          "q1": 2.583762840984053,
-          "q3": 15.20816541013701,
-          "std_dev": 6.312201284576479
+          "q1": 0.0,
+          "q3": 13.0,
+          "std_dev": 6.191547856058608
         },
         "chain_length": {
           "max": 5.0,
@@ -7410,24 +7414,24 @@
         },
         "complexity": {
           "max": 8.0,
-          "mean": 6.358744394618834,
+          "mean": 6.356203007518799,
           "median": 7.0,
           "min": 5.0,
           "q1": 5.0,
           "q3": 7.0,
-          "std_dev": 0.9491569269017747
+          "std_dev": 0.9419220571764235
         },
         "course_id": "MATH161",
         "delay": {
           "max": 6.0,
-          "mean": 5.674439461883405,
-          "median": 5.674439461883405,
+          "mean": 5.675751879699245,
+          "median": 6.0,
           "min": 5.0,
-          "q1": 5.205855558897155,
+          "q1": 5.0,
           "q3": 6.0,
-          "std_dev": 0.46858390298624963
+          "std_dev": 0.46809323513823703
         },
-        "plan_count": 1115
+        "plan_count": 1064
       },
       "name": "Calculus for Physical Scientists II",
       "number": "161",
@@ -7546,33 +7550,33 @@
         },
         "chain_length": {
           "max": 6.0,
-          "mean": 4.1061452513966445,
-          "median": 4.1061452513966445,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 4.554501904519177,
-          "std_dev": 0.4483566531225322
-        },
-        "complexity": {
-          "max": 6.0,
-          "mean": 4.1061452513966445,
+          "mean": 4.1151515151515135,
           "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 4.0,
-          "std_dev": 0.4483566531225322
+          "std_dev": 0.4658789100843059
+        },
+        "complexity": {
+          "max": 6.0,
+          "mean": 4.1151515151515135,
+          "median": 4.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 4.0,
+          "std_dev": 0.4658789100843059
         },
         "course_id": "MATH256",
         "delay": {
           "max": 6.0,
-          "mean": 4.1061452513966445,
-          "median": 4.1061452513966445,
+          "mean": 4.1151515151515135,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 4.554501904519177,
-          "std_dev": 0.4483566531225322
+          "q3": 4.0,
+          "std_dev": 0.4658789100843059
         },
-        "plan_count": 358
+        "plan_count": 330
       },
       "name": "Mathematics for Computational Science II",
       "number": "256",
@@ -7694,7 +7698,7 @@
           "q3": 6.0,
           "std_dev": 0.0
         },
-        "plan_count": 379
+        "plan_count": 380
       },
       "name": "Advanced Calculus of One Variable",
       "number": "317",
@@ -7733,33 +7737,33 @@
         },
         "chain_length": {
           "max": 8.0,
-          "mean": 4.387096774193549,
-          "median": 4.387096774193549,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 5.115456570974856,
-          "std_dev": 0.728359796781307
-        },
-        "complexity": {
-          "max": 8.0,
-          "mean": 4.387096774193549,
+          "mean": 4.374285714285715,
           "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 5.0,
-          "std_dev": 0.728359796781307
+          "std_dev": 0.709060890854076
+        },
+        "complexity": {
+          "max": 8.0,
+          "mean": 4.374285714285715,
+          "median": 4.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 5.0,
+          "std_dev": 0.709060890854076
         },
         "course_id": "MATH360",
         "delay": {
           "max": 8.0,
-          "mean": 4.387096774193549,
-          "median": 4.387096774193549,
+          "mean": 4.374285714285715,
+          "median": 4.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.115456570974856,
-          "std_dev": 0.728359796781307
+          "q3": 5.0,
+          "std_dev": 0.709060890854076
         },
-        "plan_count": 341
+        "plan_count": 350
       },
       "name": "Mathematics of Information Security",
       "number": "360",
@@ -7793,22 +7797,22 @@
       "id": null,
       "metrics": {
         "blocking": {
-          "max": 1.0,
-          "mean": 0.002890173410404622,
-          "median": 0.002890173410404622,
+          "max": 0.0,
+          "mean": 0.0,
+          "median": 0.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 0.05657276191042402,
-          "std_dev": 0.0536825885000194
+          "q3": 0.0,
+          "std_dev": 0.0
         },
         "centrality": {
-          "max": 4.0,
-          "mean": 0.011560693641618488,
-          "median": 0.011560693641618488,
+          "max": 0.0,
+          "mean": 0.0,
+          "median": 0.0,
           "min": 0.0,
           "q1": 0.0,
-          "q3": 0.22629104764169608,
-          "std_dev": 0.2147303540000776
+          "q3": 0.0,
+          "std_dev": 0.0
         },
         "chain_length": {
           "max": 3.0,
@@ -7820,25 +7824,25 @@
           "std_dev": 0.0
         },
         "complexity": {
-          "max": 5.0,
-          "mean": 3.00578034682081,
+          "max": 3.0,
+          "mean": 3.0,
           "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
           "q3": 3.0,
-          "std_dev": 0.1073651770000388
+          "std_dev": 0.0
         },
         "course_id": "MATH366",
         "delay": {
-          "max": 4.0,
-          "mean": 3.002890173410403,
-          "median": 3.002890173410403,
+          "max": 3.0,
+          "mean": 3.0,
+          "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
-          "q3": 3.0565727619104224,
-          "std_dev": 0.05368258850001926
+          "q3": 3.0,
+          "std_dev": 0.0
         },
-        "plan_count": 346
+        "plan_count": 333
       },
       "name": "Introduction to Abstract Algebra",
       "number": "366",
@@ -7934,7 +7938,7 @@
           "q3": 1.0,
           "std_dev": 0.0
         },
-        "plan_count": 317
+        "plan_count": 360
       },
       "name": "Creativity, Innovation, and Value Creation",
       "number": "330",
@@ -7954,12 +7958,12 @@
       "metrics": {
         "blocking": {
           "max": 2.0,
-          "mean": 0.6898854961832065,
-          "median": 0.6898854961832065,
+          "mean": 0.6718146718146719,
+          "median": 1.0,
           "min": 0.0,
-          "q1": 0.211125980443021,
-          "q3": 1.168645011923392,
-          "std_dev": 0.4787595157401855
+          "q1": 0.0,
+          "q3": 1.0,
+          "std_dev": 0.4877030202118228
         },
         "centrality": {
           "max": 0.0,
@@ -7981,24 +7985,24 @@
         },
         "complexity": {
           "max": 4.0,
-          "mean": 2.3721374045801493,
+          "mean": 2.334942084942087,
           "median": 3.0,
           "min": 1.0,
           "q1": 1.0,
           "q3": 3.0,
-          "std_dev": 0.9404331531114409
+          "std_dev": 0.9559683968607042
         },
         "course_id": "MGT340",
         "delay": {
           "max": 2.0,
-          "mean": 1.682251908396945,
-          "median": 1.682251908396945,
+          "mean": 1.663127413127414,
+          "median": 2.0,
           "min": 1.0,
-          "q1": 1.2166509613557355,
+          "q1": 1.0,
           "q3": 2.0,
-          "std_dev": 0.4656009470412096
+          "std_dev": 0.4726409282810344
         },
-        "plan_count": 1048
+        "plan_count": 1036
       },
       "name": "Fundamentals of Entrepreneurship",
       "number": "340",
@@ -8062,7 +8066,7 @@
           "q3": 2.0,
           "std_dev": 0.0
         },
-        "plan_count": 358
+        "plan_count": 331
       },
       "name": "New Venture Creation",
       "number": "420",
@@ -8239,34 +8243,34 @@
           "std_dev": 0.0
         },
         "chain_length": {
-          "max": 9.0,
-          "mean": 4.915760869565217,
-          "median": 4.915760869565217,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 5.929777563638896,
-          "std_dev": 1.0140166940736792
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 4.915760869565217,
+          "max": 7.0,
+          "mean": 4.909638554216869,
           "median": 5.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 5.0,
-          "std_dev": 1.0140166940736792
+          "std_dev": 0.9237318833127457
+        },
+        "complexity": {
+          "max": 7.0,
+          "mean": 4.909638554216869,
+          "median": 5.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 5.0,
+          "std_dev": 0.9237318833127457
         },
         "course_id": "PHIL410",
         "delay": {
-          "max": 9.0,
-          "mean": 4.915760869565217,
-          "median": 4.915760869565217,
+          "max": 7.0,
+          "mean": 4.909638554216869,
+          "median": 5.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.929777563638896,
-          "std_dev": 1.0140166940736792
+          "q3": 5.0,
+          "std_dev": 0.9237318833127457
         },
-        "plan_count": 368
+        "plan_count": 332
       },
       "name": "Gödel's Incompleteness Theorems",
       "number": "410",
@@ -8315,34 +8319,34 @@
           "std_dev": 0.0
         },
         "chain_length": {
-          "max": 9.0,
-          "mean": 4.878706199460918,
-          "median": 4.878706199460918,
-          "min": 4.0,
-          "q1": 4.0,
-          "q3": 5.846575143964849,
-          "std_dev": 0.9678689445039302
-        },
-        "complexity": {
-          "max": 9.0,
-          "mean": 4.878706199460918,
+          "max": 7.0,
+          "mean": 4.894308943089433,
           "median": 5.0,
           "min": 4.0,
           "q1": 4.0,
           "q3": 5.0,
-          "std_dev": 0.9678689445039302
+          "std_dev": 0.9583155513097349
+        },
+        "complexity": {
+          "max": 7.0,
+          "mean": 4.894308943089433,
+          "median": 5.0,
+          "min": 4.0,
+          "q1": 4.0,
+          "q3": 5.0,
+          "std_dev": 0.9583155513097349
         },
         "course_id": "PHIL411",
         "delay": {
-          "max": 9.0,
-          "mean": 4.878706199460918,
-          "median": 4.878706199460918,
+          "max": 7.0,
+          "mean": 4.894308943089433,
+          "median": 5.0,
           "min": 4.0,
           "q1": 4.0,
-          "q3": 5.846575143964849,
-          "std_dev": 0.9678689445039302
+          "q3": 5.0,
+          "std_dev": 0.9583155513097349
         },
-        "plan_count": 371
+        "plan_count": 369
       },
       "name": "Logic in Philosophy and Beyond",
       "number": "411",
@@ -8418,7 +8422,7 @@
           "q3": 1.0,
           "std_dev": 0.0
         },
-        "plan_count": 353
+        "plan_count": 360
       },
       "name": "Logic and Scientific Method",
       "number": "415",
@@ -8441,12 +8445,12 @@
       "metrics": {
         "blocking": {
           "max": 3.0,
-          "mean": 1.8966041561074498,
-          "median": 1.8966041561074498,
+          "mean": 1.8764534883720934,
+          "median": 2.0,
           "min": 1.0,
-          "q1": 1.4700957730313118,
-          "q3": 2.3231125391835876,
-          "std_dev": 0.42650838307613803
+          "q1": 2.0,
+          "q3": 2.0,
+          "std_dev": 0.4126721155693117
         },
         "centrality": {
           "max": 0.0,
@@ -8468,24 +8472,24 @@
         },
         "complexity": {
           "max": 6.0,
-          "mean": 4.748606183476938,
+          "mean": 4.721899224806203,
           "median": 5.0,
           "min": 3.0,
           "q1": 5.0,
           "q3": 5.0,
-          "std_dev": 0.7572286103112974
+          "std_dev": 0.7562306295292193
         },
         "course_id": "PSY100",
         "delay": {
           "max": 3.0,
-          "mean": 2.8520020273694904,
-          "median": 2.8520020273694904,
+          "mean": 2.8454457364341126,
+          "median": 3.0,
           "min": 2.0,
-          "q1": 2.4969040511322693,
+          "q1": 3.0,
           "q3": 3.0,
-          "std_dev": 0.35509797623722117
+          "std_dev": 0.36147924308249907
         },
-        "plan_count": 1973
+        "plan_count": 2064
       },
       "name": "General Psychology",
       "number": "100",
@@ -8506,21 +8510,21 @@
       "metrics": {
         "blocking": {
           "max": 2.0,
-          "mean": 0.8966041561074513,
-          "median": 0.8966041561074513,
+          "mean": 0.8764534883720926,
+          "median": 1.0,
           "min": 0.0,
-          "q1": 0.47009577303131334,
-          "q3": 1.3231125391835892,
-          "std_dev": 0.4265083830761379
+          "q1": 1.0,
+          "q3": 1.0,
+          "std_dev": 0.41267211556931166
         },
         "centrality": {
           "max": 6.0,
-          "mean": 2.68981246832235,
-          "median": 2.68981246832235,
+          "mean": 2.6293604651162785,
+          "median": 3.0,
           "min": 0.0,
-          "q1": 1.4102873190939347,
-          "q3": 3.9693376175507655,
-          "std_dev": 1.2795251492284154
+          "q1": 3.0,
+          "q3": 3.0,
+          "std_dev": 1.238016346707934
         },
         "chain_length": {
           "max": 2.0,
@@ -8533,24 +8537,24 @@
         },
         "complexity": {
           "max": 5.0,
-          "mean": 3.748606183476939,
+          "mean": 3.721899224806195,
           "median": 4.0,
           "min": 2.0,
           "q1": 4.0,
           "q3": 4.0,
-          "std_dev": 0.7572286103112973
+          "std_dev": 0.7562306295292192
         },
         "course_id": "PSY252",
         "delay": {
           "max": 3.0,
-          "mean": 2.8520020273694904,
-          "median": 2.8520020273694904,
+          "mean": 2.8454457364341126,
+          "median": 3.0,
           "min": 2.0,
-          "q1": 2.4969040511322693,
+          "q1": 3.0,
           "q3": 3.0,
-          "std_dev": 0.35509797623722117
+          "std_dev": 0.36147924308249907
         },
-        "plan_count": 1973
+        "plan_count": 2064
       },
       "name": "Mind, Brain, and Behavior",
       "number": "252",
@@ -8615,7 +8619,7 @@
           "q3": 3.0,
           "std_dev": 0.0
         },
-        "plan_count": 352
+        "plan_count": 359
       },
       "name": "Learning and Memory",
       "number": "352",
@@ -8680,7 +8684,7 @@
           "q3": 3.0,
           "std_dev": 0.0
         },
-        "plan_count": 350
+        "plan_count": 374
       },
       "name": "Cognitive Psychology",
       "number": "452",
@@ -8745,7 +8749,7 @@
           "q3": 3.0,
           "std_dev": 0.0
         },
-        "plan_count": 359
+        "plan_count": 355
       },
       "name": "Biological Psychology",
       "number": "454",
@@ -8810,7 +8814,7 @@
           "q3": 3.0,
           "std_dev": 0.0
         },
-        "plan_count": 349
+        "plan_count": 359
       },
       "name": "Sensation and Perception",
       "number": "456",
@@ -8875,7 +8879,7 @@
           "q3": 3.0,
           "std_dev": 0.0
         },
-        "plan_count": 359
+        "plan_count": 362
       },
       "name": "Cognitive Neuroscience",
       "number": "458",
@@ -8956,49 +8960,49 @@
       "metrics": {
         "blocking": {
           "max": 5.0,
-          "mean": 1.6652665266526692,
-          "median": 1.6652665266526692,
+          "mean": 1.6666666666666685,
+          "median": 2.0,
           "min": 0.0,
-          "q1": 0.6415627103947672,
-          "q3": 2.6889703429105714,
-          "std_dev": 1.023703816257902
+          "q1": 1.0,
+          "q3": 2.0,
+          "std_dev": 1.0298087446730413
         },
         "centrality": {
           "max": 36.0,
-          "mean": 4.934993499349925,
-          "median": 4.934993499349925,
+          "mean": 4.930993099309961,
+          "median": 4.0,
           "min": 0.0,
-          "q1": 0.6831253904242391,
-          "q3": 9.186861608275612,
-          "std_dev": 4.251868108925686
+          "q1": 3.0,
+          "q3": 7.0,
+          "std_dev": 4.305890452985499
         },
         "chain_length": {
           "max": 5.0,
-          "mean": 2.309930993099301,
-          "median": 2.309930993099301,
+          "mean": 2.300030003000296,
+          "median": 2.0,
           "min": 2.0,
           "q1": 2.0,
-          "q3": 3.2230223131842117,
-          "std_dev": 0.9130913200849108
+          "q3": 2.0,
+          "std_dev": 0.9000400026112948
         },
         "complexity": {
           "max": 11.0,
-          "mean": 5.341234123412365,
+          "mean": 5.334133413341352,
           "median": 6.0,
           "min": 2.0,
           "q1": 4.0,
           "q3": 7.0,
-          "std_dev": 1.9409141227408535
+          "std_dev": 1.9493706756812008
         },
         "course_id": "STAT301",
         "delay": {
           "max": 7.0,
-          "mean": 3.675967596759679,
-          "median": 3.675967596759679,
+          "mean": 3.6674667466746667,
+          "median": 4.0,
           "min": 2.0,
-          "q1": 2.493870630908823,
-          "q3": 4.858064562610535,
-          "std_dev": 1.182096965850856
+          "q1": 3.0,
+          "q3": 4.0,
+          "std_dev": 1.1770604234249675
         },
         "plan_count": 9999
       },
@@ -9101,7 +9105,7 @@
           "q3": 6.0,
           "std_dev": 0.0
         },
-        "plan_count": 384
+        "plan_count": 344
       },
       "name": "Probability and Statistics for Engineers",
       "number": "303",
@@ -9195,33 +9199,33 @@
         },
         "chain_length": {
           "max": 6.0,
-          "mean": 3.1246537396121883,
-          "median": 3.1246537396121883,
-          "min": 3.0,
-          "q1": 3.0,
-          "q3": 3.723337850005359,
-          "std_dev": 0.5986841103931707
-        },
-        "complexity": {
-          "max": 6.0,
-          "mean": 3.1246537396121883,
+          "mean": 3.210242587601078,
           "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
           "q3": 3.0,
-          "std_dev": 0.5986841103931707
+          "std_dev": 0.7658497353672173
+        },
+        "complexity": {
+          "max": 6.0,
+          "mean": 3.210242587601078,
+          "median": 3.0,
+          "min": 3.0,
+          "q1": 3.0,
+          "q3": 3.0,
+          "std_dev": 0.7658497353672173
         },
         "course_id": "STAT341",
         "delay": {
           "max": 6.0,
-          "mean": 3.1246537396121883,
-          "median": 3.1246537396121883,
+          "mean": 3.210242587601078,
+          "median": 3.0,
           "min": 3.0,
           "q1": 3.0,
-          "q3": 3.723337850005359,
-          "std_dev": 0.5986841103931707
+          "q3": 3.0,
+          "std_dev": 0.7658497353672173
         },
-        "plan_count": 361
+        "plan_count": 371
       },
       "name": "Statistical Data Analysis I",
       "number": "341",

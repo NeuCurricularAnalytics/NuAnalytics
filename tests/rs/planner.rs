@@ -77,14 +77,6 @@ fn test_parse_colostate_cs_curriculum() {
         0,
         "MATH156 should have no prerequisites"
     );
-
-    // Verify course dependency validation passes
-    let validation = school.validate_course_dependencies();
-    assert!(
-        validation.is_ok(),
-        "Course dependencies should be valid: {:?}",
-        validation.err()
-    );
 }
 
 #[test]

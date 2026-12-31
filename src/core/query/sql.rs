@@ -416,8 +416,8 @@ impl SqlError {
     /// The next step, when the failure says what it is.
     ///
     /// Surface-neutral on purpose — the same text reaches every surface, so it names no
-    /// CLI flag and no tool. `None` for a [`Self::Database`] failure: its remediation is
-    /// [`DatabaseError::next_steps`], which needs the endpoint only the surface knows.
+    /// CLI flag and no tool. `None` for a [`Self::Database`] failure, whose remediation is
+    /// [`DatabaseError::next_steps`].
     #[must_use]
     pub fn tip(&self) -> Option<String> {
         match self {
@@ -429,10 +429,14 @@ impl SqlError {
         }
     }
 
-    /// Render as the JSON object every surface returns.
+    /// Render as the JSON object every surface returns, for a query of the backend at
+    /// `endpoint`.
     #[must_use]
-    pub fn to_json_value(&self) -> serde_json::Value {
+    pub fn to_json_value(&self, endpoint: &str) -> serde_json::Value {
         let mut out = serde_json::json!({ "error": self.to_string(), "kind": self.kind() });
+        if let Self::Database(e) = self {
+            out["next_steps"] = e.next_steps(endpoint).into();
+        }
         if let Self::Backend {
             code, hint, detail, ..
         } = self
@@ -604,7 +608,7 @@ pub async fn execute_json(client: &Arc<DbClient>, sql: &str, max_rows: Option<us
     };
     match execute_request(client, &req, RowLimits::CLI).await {
         Ok(rows) => to_json_pretty(&rows),
-        Err(e) => e.to_json_value().to_string(),
+        Err(e) => e.to_json_value(client.endpoint()).to_string(),
     }
 }
 
@@ -866,7 +870,7 @@ mod tests {
         assert_eq!(message, "relation \"x\" does not exist");
         assert_eq!(hint, &None);
         assert_eq!(detail.as_deref(), Some("d"));
-        let json = e.to_json_value();
+        let json = e.to_json_value("https://db.example.org");
         assert_eq!(json["kind"], "sql_backend");
         assert_eq!(json["code"], "42P01");
         assert!(json["tip"].as_str().unwrap().contains("No such table"));
@@ -950,10 +954,11 @@ mod tests {
                 if c == codes::FUNCTION_NOT_FOUND && message == raw),
             "{e:?}"
         );
-        let db = SqlError::Database(DatabaseError::ConnectionError("down".into())).to_json_value();
+        let db = SqlError::Database(DatabaseError::ConnectionError("down".into()))
+            .to_json_value("https://db.example.org");
         assert_eq!(db["kind"], "unreachable");
         assert!(db.get("tip").is_none() && db.get("code").is_none(), "{db}");
-        let shape = SqlError::Shape("got null".into()).to_json_value();
+        let shape = SqlError::Shape("got null".into()).to_json_value("");
         assert_eq!(shape["kind"], "bad_response");
         assert!(shape["error"].as_str().unwrap().contains("got null"));
     }
@@ -1019,7 +1024,7 @@ mod tests {
 
     #[test]
     fn a_rejection_renders_without_a_round_trip_and_names_no_surface() {
-        let json = SqlError::Rejected(SqlRejection::MultipleStatements).to_json_value();
+        let json = SqlError::Rejected(SqlRejection::MultipleStatements).to_json_value("");
         assert_eq!(json["kind"], "sql_rejected");
         let tip = json["tip"].as_str().unwrap();
         assert!(

@@ -11,14 +11,13 @@
 use crate::core::degree::analysis::{analyze, AnalysisConfig, DegreeAnalysis};
 use crate::core::degree::document_metrics::{DocumentMetrics, DEFAULT_ELECTIVE_MIN_OPTIONS};
 use crate::core::degree::plan_selector::PlanCategory;
-use crate::core::degree::{
-    is_placeholder_course, parse_degree_auto, DegreeParseError, SamplingStrategy,
-};
+use crate::core::degree::{is_placeholder_course, parse_degree_auto, SamplingStrategy};
 use crate::core::metrics::{ComplexityParts, ComplexityPartsReport};
 use crate::core::statistics::aggregator::HighestBlockingCourse;
 use crate::core::statistics::MetricStats;
 use crate::mcp::tools::shared::{
-    DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_AUDIT_DEGREE, TOOL_VALIDATE_DEGREE,
+    format_degree_parse_error, DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE,
+    TOOL_AUDIT_DEGREE, TOOL_VALIDATE_DEGREE,
 };
 use crate::mcp::tools::view::{AnalysisView, Run};
 use rmcp::schemars;
@@ -64,7 +63,7 @@ pub struct AnalyzeDegreeRequest {
     /// with the standard 5-number summary for
     /// complexity, centrality, delay, and blocking.
     #[schemars(
-        description = "Include per-course metric medians (complexity, centrality, delay, blocking) for every tracked course in the response. Default false. Adds ~50 entries for a typical CS degree."
+        description = "Include the metrics of every course over the plans (complexity, centrality, delay, blocking, chain length). In a run stored before 0.9 only complexity has a true median and quartiles: for the others `median` is the mean, and `q1` and `q3` one standard deviation from it. Default false. Adds ~50 entries for a typical CS degree."
     )]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_bool")]
     pub include_per_course_metrics: Option<bool>,
@@ -189,10 +188,8 @@ pub struct PlanSummaryJson {
 /// Per-course aggregate metrics for one tracked course.
 ///
 /// Surfaced on `analyze_degree` responses when
-/// `include_per_course_metrics=true`. Each metric uses the same 5-number
-/// summary shape as the degree-level [`MetricStatsJson`] so callers can
-/// reuse the same boxplot-rendering code path. Entries are sorted
-/// lexicographically by `course_id`.
+/// `include_per_course_metrics=true`, sorted by `course_id`. In a run stored before 0.9 only
+/// `complexity` has a true median and quartiles: see `MetricStats::has_median`.
 #[derive(Debug, Serialize)]
 pub struct CourseMetricsJson {
     /// Course identifier (matches the keys in `program.courses`).
@@ -201,13 +198,13 @@ pub struct CourseMetricsJson {
     /// caller weight metric reliability — a course that appeared in 3 of
     /// 500 plans has noisier numbers than one in 480.
     pub plan_count: usize,
-    /// Structural complexity metric.
+    /// Complexity: delay plus blocking.
     pub complexity: MetricStatsJson,
-    /// Centrality metric (how often the course sits on a critical path).
+    /// Centrality: the total length of the full prerequisite paths through the course.
     pub centrality: MetricStatsJson,
-    /// Delay factor — terms separating the course from the degree end.
+    /// Delay: the number of courses on the longest prerequisite path through the course.
     pub delay: MetricStatsJson,
-    /// Blocking factor — number of downstream courses gated by this one.
+    /// Blocking: the number of courses that cannot be taken until this one is passed.
     pub blocking: MetricStatsJson,
     /// Chain length — longest incoming prerequisite chain including this course.
     pub chain_length: MetricStatsJson,
@@ -236,7 +233,7 @@ pub struct TermJson {
 // that callers inspect independently; replacing with a state enum would
 // force the caller to pattern-match for the same information.
 #[allow(clippy::struct_excessive_bools)]
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct AnalysisResponse {
     /// Whether analysis completed successfully
     pub success: bool,
@@ -442,7 +439,7 @@ pub(crate) fn build_artifacts(
     // Accept YAML or unified/ai-landscape JSON (auto-detected). Conversion
     // warnings are surfaced by validate_degree / convert_degree, not here.
     let (program, _conversion_warnings) =
-        parse_degree_auto(yaml_content).map_err(|e| format_parse_error(&e))?;
+        parse_degree_auto(yaml_content).map_err(|e| format_degree_parse_error(&e))?;
     let timeout_secs = analysis_timeout_seconds
         .unwrap_or(DEFAULT_ANALYSIS_TIMEOUT_SECS)
         .clamp(MIN_ANALYSIS_TIMEOUT_SECS, MAX_ANALYSIS_TIMEOUT_SECS);
@@ -462,39 +459,14 @@ pub(crate) fn build_artifacts(
 /// Build the parse-error escape hatch for the analyze response.
 fn parse_error_response(error: &str) -> AnalysisResponse {
     AnalysisResponse {
-        success: false,
         error: Some(error.to_string()),
-        degree_name: None,
-        institution: None,
-        total_courses: 0,
-        total_requirements: 0,
-        plans_analyzed: 0,
-        was_truncated: false,
-        population_size: 0,
-        is_full_population: false,
         sampling_method: "none",
-        seed_used: 0,
-        complexity: None,
-        longest_delay: None,
-        total_credits: None,
-        avg_chain_length: None,
-        total_delay: None,
-        total_blocking: None,
-        blocking_share: None,
-        highest_blocking_course: None,
-        document_metrics: None,
-        selected_plans: vec![],
-        per_course_metrics: vec![],
-        target_course_stats: None,
         tool_followups: vec![ToolFollowup {
             tool: TOOL_VALIDATE_DEGREE,
             reason: "analyze_degree couldn't parse the YAML; validate_degree surfaces the parse error in a more structured form.".to_string(),
             suggested_args: serde_json::json!({}),
         }],
-        notes: vec![],
-        time_limit_reached: false,
-        time_elapsed_ms: 0,
-        recommended_max_plans: None,
+        ..AnalysisResponse::default()
     }
 }
 
@@ -845,10 +817,10 @@ fn finalize_followups(
             followups.push(ToolFollowup {
                 tool: TOOL_AUDIT_DEGREE,
                 reason: format!(
-                    "Shortest path's critical chain is {} courses long; rerunning audit_degree with a stricter chain_threshold surfaces every chain at that depth.",
+                    "Shortest path's critical chain is {} courses long; audit_degree with this chain_threshold lists every course with a chain at least as long.",
                     shortest.critical_path.len(),
                 ),
-                suggested_args: serde_json::json!({ "chain_threshold": 4 }),
+                suggested_args: serde_json::json!({ "chain_threshold": shortest.critical_path.len() }),
             });
         }
     }
@@ -865,10 +837,6 @@ pub fn execute_json(yaml_content: &str, opts: &AnalyzeOptions<'_>) -> String {
 // ============================================================================
 // Helpers
 // ============================================================================
-
-fn format_parse_error(e: &DegreeParseError) -> String {
-    crate::mcp::tools::shared::format_degree_parse_error(e)
-}
 
 pub(super) const fn metric_stats_json(s: &MetricStats) -> MetricStatsJson {
     MetricStatsJson {

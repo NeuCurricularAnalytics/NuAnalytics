@@ -2,6 +2,8 @@
 
 /// What the eight Colorado State calculus-ready fixtures promise the tests that use them.
 pub mod calc_ready_fixtures;
+#[cfg(feature = "database")]
+pub mod cli_database;
 pub mod cli_degree;
 #[cfg(feature = "database")]
 pub mod cli_graduates;
@@ -31,7 +33,9 @@ pub mod planner;
 #[cfg(feature = "mcp")]
 pub mod report_tool;
 pub mod smoke;
-pub mod statistics;
+/// A stand-in for the database, for the commands that read it.
+#[cfg(feature = "database")]
+pub mod stand_in;
 pub mod target_course_population;
 #[cfg(feature = "mcp")]
 pub mod target_course_selected_plans;

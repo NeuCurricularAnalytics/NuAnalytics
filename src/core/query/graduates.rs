@@ -52,12 +52,12 @@ impl std::fmt::Display for GraduatesError {
 impl std::error::Error for GraduatesError {}
 
 impl GraduatesError {
-    /// The error as a payload for a tool.
+    /// The error as a payload for a tool that asked the backend at `endpoint`.
     #[must_use]
-    pub fn to_json(&self) -> String {
+    pub fn to_json(&self, endpoint: &str) -> String {
         let code = match self {
             Self::NoSchool | Self::NoSuchSchool(_) => error_code::BAD_ARGUMENTS,
-            Self::Backend(error) => return error.to_json("reading the graduates"),
+            Self::Backend(error) => return error.to_json("reading the graduates", endpoint),
             Self::Refused(_) => {
                 return serde_json::json!({ "error": self.to_string() }).to_string();
             }

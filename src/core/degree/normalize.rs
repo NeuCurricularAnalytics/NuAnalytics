@@ -27,7 +27,7 @@
 //! Each alternative may be a compound `"A and B"` string when an AND clause
 //! appeared inside an OR branch.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 
 use serde::Serialize;
 
@@ -61,8 +61,9 @@ pub struct NormalizedProgram {
     pub institution: String,
     /// Program / degree name (empty string if unknown).
     pub program: String,
-    /// Courses keyed by normalized course code (no spaces, e.g. `"CS3000"`).
-    pub courses: HashMap<String, NormalizedCourse>,
+    /// Courses keyed by normalized course code (no spaces, e.g. `"CS3000"`), in that order: the
+    /// list is for comparing two versions.
+    pub courses: BTreeMap<String, NormalizedCourse>,
 }
 
 // ---------------------------------------------------------------------------

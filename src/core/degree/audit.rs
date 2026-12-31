@@ -5,13 +5,69 @@
 //! avoid duplicating prerequisite-chain analysis, course-level detection, and
 //! requirement-course collection across the two entry points.
 
+use super::audit_score::{AuditScore, LIKELY_WRONG};
 use super::course_reference::for_each_course;
 use super::document_metrics::RecordedPrerequisites;
+use super::validation::{validate_degree_program, ValidationResult};
 use crate::core::models::degree::Requirement;
-use crate::core::models::CourseGraphResult;
+use crate::core::models::{CourseGraph, CourseGraphResult};
 use crate::core::DegreeProgram;
 use serde::Serialize;
 use std::collections::HashSet;
+
+/// Everything the audit of one document finds. The command and the MCP tool both show it.
+#[derive(Debug, Clone)]
+pub struct Audit {
+    /// What validation says.
+    pub validation: ValidationResult,
+    /// The level of the document's first courses, which the next field leaves out.
+    pub lowest_level: u32,
+    /// The courses above that level without a prerequisite, each with its level.
+    pub missing_prerequisites: Vec<(String, u32)>,
+    /// The courses at the end of a long prerequisite chain.
+    pub deep_chains: DeepChains,
+    /// How many courses have a prerequisite recorded.
+    pub recorded: RecordedPrerequisites,
+    /// What to say of it when that is few.
+    pub remark: Option<Remark>,
+    /// What looks like a mistake in the document.
+    pub score: AuditScore,
+}
+
+impl Audit {
+    /// Audit `program`, taking a chain of `chain_threshold` courses or more for a long one.
+    #[must_use]
+    pub fn of(
+        program: &DegreeProgram,
+        chain_threshold: usize,
+        limits: PrerequisiteShareLimits,
+    ) -> Self {
+        let validation = validate_degree_program(program);
+        let graph = CourseGraph::from_degree_program(program);
+        let lowest_level = detect_lowest_course_level(program);
+        let recorded = RecordedPrerequisites::of(&program.courses);
+        let remark = prerequisite_remark(recorded, limits);
+        Self {
+            missing_prerequisites: find_upper_level_without_prereqs(&graph, lowest_level),
+            deep_chains: find_deep_chains(program, &graph, chain_threshold),
+            score: AuditScore::of(program, &validation, remark.clone()),
+            validation,
+            lowest_level,
+            recorded,
+            remark,
+        }
+    }
+
+    /// Whether nothing in it is a serious problem. A finding that only needs a look is none.
+    #[must_use]
+    pub const fn passed(&self) -> bool {
+        self.validation.errors.is_empty()
+            && self.missing_prerequisites.is_empty()
+            && self.deep_chains.found.is_empty()
+            && self.deep_chains.not_checked == 0
+            && self.score.worst_severity < LIKELY_WRONG
+    }
+}
 
 /// Up to which part of a degree's courses having a prerequisite recorded is worth a remark.
 /// Rules of thumb: some fields have few prerequisites by design.
@@ -185,6 +241,14 @@ pub struct DeepChainResult {
     pub branches: Vec<Vec<String>>,
 }
 
+impl DeepChainResult {
+    /// The courses of the longest branch.
+    #[must_use]
+    pub fn max_depth(&self) -> usize {
+        self.branches.iter().map(Vec::len).max().unwrap_or(0)
+    }
+}
+
 /// What [`find_deep_chains`] found.
 #[derive(Debug, Clone, Default)]
 pub struct DeepChains {
@@ -201,16 +265,14 @@ const MOST_CHAIN_STEPS: usize = 400_000;
 
 /// Find courses with deep prerequisite chains (at or above `threshold`).
 ///
-/// Only courses that are "in scope" (matching major subjects or appearing in
-/// requirements) are considered. The list is ordered by maximum chain length
-/// descending then course key alphabetically.
+/// Only the courses of the major are considered, or those that a requirement names where the
+/// degree does not say what its major is. The longest chain comes first, then by course key.
 #[must_use]
 pub fn find_deep_chains(
     program: &DegreeProgram,
     graph_result: &CourseGraphResult,
     threshold: usize,
 ) -> DeepChains {
-    let major_subjects = program.degree.major_subjects.as_ref();
     let requirement_courses = collect_requirement_courses(program);
     let mut deep = Vec::new();
     let mut steps_left = MOST_CHAIN_STEPS;
@@ -220,7 +282,8 @@ pub fn find_deep_chains(
     let mut keys = graph_result.graph.course_keys();
     keys.sort_unstable();
     for key in keys {
-        if !is_course_in_scope(key, major_subjects, &requirement_courses) {
+        let is_of_major = program.is_of_major(key);
+        if !is_of_major.unwrap_or_else(|| requirement_courses.contains(key)) {
             continue;
         }
         if steps_left == 0 {
@@ -242,11 +305,8 @@ pub fn find_deep_chains(
         }
     }
 
-    deep.sort_by(|a, b| {
-        let a_max = parse_max_chain_length(&a.branch_lengths);
-        let b_max = parse_max_chain_length(&b.branch_lengths);
-        b_max.cmp(&a_max).then_with(|| a.course.cmp(&b.course))
-    });
+    // By key already, which a stable sort keeps among equals.
+    deep.sort_by_key(|of| std::cmp::Reverse(of.max_depth()));
     DeepChains {
         found: deep,
         not_checked,
@@ -275,45 +335,6 @@ pub fn collect_from_requirement<S: ::std::hash::BuildHasher>(
     for_each_course(req, &mut |course| {
         courses.insert(course.to_string());
     });
-}
-
-/// Check whether a course is in scope for audit analysis.
-///
-/// A course is in scope if:
-/// - `major_subjects` is `Some` and the course's subject prefix matches one of
-///   the listed subjects (case-insensitive), **or**
-/// - `major_subjects` is `None` and the course key appears in
-///   `requirement_courses`.
-#[must_use]
-pub fn is_course_in_scope<S: ::std::hash::BuildHasher>(
-    course_key: &str,
-    major_subjects: Option<&Vec<String>>,
-    requirement_courses: &HashSet<String, S>,
-) -> bool {
-    if let Some(subjects) = major_subjects {
-        let digit_pos = course_key.find(|c: char| c.is_ascii_digit()).unwrap_or(0);
-        if digit_pos > 0 {
-            let subject = &course_key[..digit_pos];
-            if subjects.iter().any(|s| s.eq_ignore_ascii_case(subject)) {
-                return true;
-            }
-        }
-    }
-
-    if major_subjects.is_none() {
-        return requirement_courses.contains(course_key);
-    }
-
-    false
-}
-
-/// Parse the maximum chain length from a formatted length string (e.g., "5, 3" -> 5).
-fn parse_max_chain_length(lengths_str: &str) -> usize {
-    lengths_str
-        .split(", ")
-        .filter_map(|n| n.parse::<usize>().ok())
-        .max()
-        .unwrap_or(0)
 }
 
 /// Split a course key like `"CS150B"` into `("CS", 150)`.
@@ -462,7 +483,6 @@ pub fn find_missing_intermediate_prereqs(
 mod tests {
     use super::*;
     use crate::core::degree::parse_degree_yaml;
-    use crate::core::models::CourseGraph;
 
     #[test]
     fn a_limit_that_is_no_part_is_refused() {
@@ -579,29 +599,48 @@ courses: {}
         assert_eq!(detect_lowest_course_level(&program), 100);
     }
 
+    /// The rule for "passed" is one: a finding that needs a look does not fail an audit, and one
+    /// that is likely a mistake does, as does a chain the search did not get to.
     #[test]
-    fn test_is_course_in_scope_with_major_subjects() {
-        let subjects = vec!["CS".to_string(), "DS".to_string()];
-        let req_courses = HashSet::new();
-
-        assert!(is_course_in_scope("CS2500", Some(&subjects), &req_courses));
-        assert!(is_course_in_scope("DS3000", Some(&subjects), &req_courses));
-        assert!(!is_course_in_scope(
-            "MATH1341",
-            Some(&subjects),
-            &req_courses
-        ));
+    fn only_a_serious_problem_fails_an_audit() {
+        let audit = |total: u32| {
+            let yaml = format!(
+                "degree: {{id: t, name: T, degree_type: BS, system_type: semester, \
+                 total_credits: {total}, major_subjects: [CS]}}\n\
+                 requirements:\n  core: {{type: all, category: major, courses: [CS100, CS200]}}\n\
+                 courses:\n  CS100: {{title: A, prefix: CS, number: \"100\", credits: 50}}\n  \
+                 CS200: {{title: B, prefix: CS, number: \"200\", credits: 50, \
+                 prerequisites_raw: CS100}}\n"
+            );
+            let program = parse_degree_yaml(&yaml).expect("reads");
+            Audit::of(&program, 4, PrerequisiteShareLimits::default())
+        };
+        // 10 credits off needs a look, and 40 are likely a mistake.
+        let (look, wrong) = (audit(110), audit(140));
+        assert_eq!(look.score.worst_severity, 2, "{:?}", look.score);
+        assert!(look.passed());
+        assert_eq!(wrong.score.worst_severity, 3, "{:?}", wrong.score);
+        assert!(!wrong.passed());
+        let mut unchecked = look;
+        unchecked.deep_chains.not_checked = 1;
+        assert!(!unchecked.passed());
     }
 
+    /// `CSCIA125` states the prefix `CSCI`. Read from its key alone, no course of such a degree
+    /// was of the major, and none was looked at.
     #[test]
-    fn test_is_course_in_scope_without_major_subjects() {
-        let mut req_courses = HashSet::new();
-        req_courses.insert("CS2500".to_string());
-        req_courses.insert("MATH1341".to_string());
-
-        assert!(is_course_in_scope("CS2500", None, &req_courses));
-        assert!(is_course_in_scope("MATH1341", None, &req_courses));
-        assert!(!is_course_in_scope("PHYS1000", None, &req_courses));
+    fn a_course_is_of_the_major_by_the_prefix_it_states() {
+        let yaml = "degree: {id: t, name: T, degree_type: BS, system_type: semester, \
+                    major_subjects: [CSCI]}\nrequirements: {}\ncourses:\n  \
+                    CSCIA100: {title: A, prefix: CSCI, number: A100, credits: 3}\n  \
+                    CSCIA125: {title: B, prefix: CSCI, number: A125, credits: 3, \
+                    prerequisites_raw: CSCIA100}\n  \
+                    MATH200: {title: C, prefix: MATH, number: \"200\", credits: 3, \
+                    prerequisites_raw: CSCIA100}\n";
+        let program = parse_degree_yaml(yaml).expect("reads");
+        let deep = find_deep_chains(&program, &CourseGraph::from_degree_program(&program), 1);
+        let found: Vec<&str> = deep.found.iter().map(|of| of.course.as_str()).collect();
+        assert_eq!(found, ["CSCIA125"]);
     }
 
     #[test]

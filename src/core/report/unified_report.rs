@@ -14,7 +14,7 @@ use serde::Serialize;
 use serde_json::{json, Value};
 
 use crate::core::degree::document_metrics::DocumentMetrics;
-use crate::core::degree::json_parser::to_unified_value;
+use crate::core::degree::json_parser::{to_unified_value, unified_value_to_string};
 use crate::core::metrics::{ComplexityParts, ComplexityPartsReport};
 use crate::core::models::DegreeProgram;
 use crate::core::report::plan_export::sanitize_filename;
@@ -236,45 +236,11 @@ pub fn write_degree_report(value: &Value, path: &Path) -> Result<(), Box<dyn Err
         std::fs::create_dir_all(dir)
             .map_err(|e| format!("cannot create directory {}: {e}", dir.display()))?;
     }
-    let text = report_value_to_pretty(value)?;
+    let text = unified_value_to_string(value, true)?;
     refuse_link(path)
         .and_then(|()| std::fs::write(path, text))
         .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
     Ok(())
-}
-
-/// Serialize a built report `Value` to pretty JSON with `degree` first, then the
-/// analysis summary, requirements, and selected plans, with the large `courses`
-/// block last. Nested objects keep `serde_json`'s deterministic sorted key order.
-///
-/// This struct is the report's field list: a key absent from it is dropped, whatever the
-/// model carries. `conversion_warnings` and `corrections_applied` are listed for that
-/// reason — `db import` reads this file, so anything missing here can never reach the
-/// database.
-fn report_value_to_pretty(value: &Value) -> Result<String, serde_json::Error> {
-    #[derive(Serialize)]
-    struct Ordered<'a> {
-        degree: &'a Value,
-        analysis: &'a Value,
-        requirements: &'a Value,
-        selected_plans: &'a Value,
-        courses: &'a Value,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        conversion_warnings: Option<&'a Value>,
-        #[serde(skip_serializing_if = "Option::is_none")]
-        corrections_applied: Option<&'a Value>,
-    }
-    let null = Value::Null;
-    let ordered = Ordered {
-        degree: value.get("degree").unwrap_or(&null),
-        analysis: value.get("analysis").unwrap_or(&null),
-        requirements: value.get("requirements").unwrap_or(&null),
-        selected_plans: value.get("selected_plans").unwrap_or(&null),
-        courses: value.get("courses").unwrap_or(&null),
-        conversion_warnings: value.get("conversion_warnings"),
-        corrections_applied: value.get("corrections_applied"),
-    };
-    serde_json::to_string_pretty(&ordered)
 }
 
 /// Degree-level rollup for one program, used to build a school-level report.
@@ -372,26 +338,9 @@ pub fn export_school_report_json(
     Ok(path)
 }
 
-/// Summary statistics over a set of values (the per-program medians).
-///
-/// Returns `Null` for an empty set; otherwise the full quartile / mean /
-/// standard-deviation block from [`DescriptiveStats`] (shared, correct
-/// percentile median).
+/// Summary statistics over a set of values (the per-program medians), or `Null` for no values.
 fn aggregate(values: &[f64]) -> Value {
-    if values.is_empty() {
-        return Value::Null;
-    }
-    let s = DescriptiveStats::from_values(values);
-    json!({
-        "count": s.count,
-        "mean": s.mean,
-        "median": s.median,
-        "std_dev": s.std_dev,
-        "min": s.min,
-        "max": s.max,
-        "q1": s.q1,
-        "q3": s.q3,
-    })
+    json!((!values.is_empty()).then(|| DescriptiveStats::from_values(values)))
 }
 
 #[cfg(test)]
@@ -468,7 +417,7 @@ mod tests {
 
     #[test]
     fn the_written_report_keeps_the_provenance_blocks() {
-        // `report_value_to_pretty`'s struct is the report's field list, and `db import`
+        // `unified_value_to_string`'s struct is the report's field list, and `db import`
         // reads this file — a key missing there can never reach the database. Nothing
         // else exercises it: the CLI tests only count report files, and the fidelity
         // guard stops at `to_unified_value`, one hop short.
@@ -486,7 +435,8 @@ mod tests {
         )
         .expect("report builds");
         let written: Value =
-            serde_json::from_str(&report_value_to_pretty(&value).expect("serializes")).unwrap();
+            serde_json::from_str(&unified_value_to_string(&value, true).expect("serializes"))
+                .unwrap();
 
         assert_eq!(
             written["conversion_warnings"][0],
@@ -511,7 +461,7 @@ mod tests {
             &DocumentMetrics::of(&sample_program(), 7),
         )
         .expect("report builds");
-        let out = report_value_to_pretty(&value).expect("serializes");
+        let out = unified_value_to_string(&value, true).expect("serializes");
         assert!(!out.contains("conversion_warnings"), "{out}");
         assert!(!out.contains("corrections_applied"), "{out}");
     }

@@ -47,7 +47,7 @@ mod wording;
 
 use serde::Serialize;
 
-use crate::core::models::degree::Requirement;
+use crate::core::models::degree::{is_category, Requirement};
 use crate::core::models::DegreeProgram;
 use choice::Ways;
 pub use choice::{ways_in_words, RequirementChoice};
@@ -326,11 +326,7 @@ const MAJOR: [&str; 2] = ["major", "supporting"];
 /// Whether a requirement is in one of `categories`. What is nested in a requirement belongs
 /// where it does.
 fn in_category(req: &Requirement, categories: &[&str]) -> bool {
-    req.category.as_deref().is_some_and(|own| {
-        categories
-            .iter()
-            .any(|category| own.eq_ignore_ascii_case(category))
-    })
+    is_category(req.category.as_deref(), categories)
 }
 
 /// Whether any course can fill a requirement, outside general education and the major.

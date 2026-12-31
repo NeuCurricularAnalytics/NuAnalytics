@@ -288,7 +288,7 @@ fn longest_chain(courses: &HashMap<String, Course>) -> Option<(String, usize)> {
     for (key, expression) in &needs {
         let mut named = HashSet::new();
         if let Some(expression) = expression {
-            add_courses(expression, &mut named);
+            named.extend(expression.courses());
         }
         named.retain(|course| *course != *key && needs.contains_key(course));
         waits_for.insert(key, named.len());
@@ -344,37 +344,9 @@ fn longest_chain(courses: &HashMap<String, Course>) -> Option<(String, usize)> {
 
 /// How many courses in a row end with one that needs `expression`.
 fn chain_to(expression: Option<&PrereqExpr>, chains: &HashMap<&str, usize>) -> usize {
-    1 + expression.map_or(0, |expression| chain_before(expression, chains))
-}
-
-/// How many courses in a row are needed for `expression`.
-fn chain_before(expression: &PrereqExpr, chains: &HashMap<&str, usize>) -> usize {
-    match expression {
-        // One the document does not define is at least one course.
-        PrereqExpr::Course(course) => chains.get(course.as_str()).copied().unwrap_or(1),
-        PrereqExpr::All(parts) => {
-            let parts = parts.iter().map(|part| chain_before(part, chains));
-            parts.max().unwrap_or(0)
-        }
-        PrereqExpr::Any(parts) => {
-            let parts = parts.iter().map(|part| chain_before(part, chains));
-            parts.min().unwrap_or(0)
-        }
-    }
-}
-
-/// Add the courses that `expression` names to `named`.
-fn add_courses<'e>(expression: &'e PrereqExpr, named: &mut HashSet<&'e str>) {
-    match expression {
-        PrereqExpr::Course(course) => {
-            named.insert(course);
-        }
-        PrereqExpr::All(parts) | PrereqExpr::Any(parts) => {
-            for part in parts {
-                add_courses(part, named);
-            }
-        }
-    }
+    // One the document does not define is at least one course.
+    let mut chain_of = |course: &str| chains.get(course).copied().unwrap_or(1);
+    1 + expression.map_or(0, |expression| expression.length(&mut chain_of))
 }
 
 /// Each name once, in order.

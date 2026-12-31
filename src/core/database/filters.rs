@@ -149,6 +149,13 @@ impl QueryFilters {
         self
     }
 
+    /// Sort by `col`, the smallest first. Last call wins, as with [`Self::order_desc`].
+    #[must_use]
+    pub fn order_asc(mut self, col: &'static str) -> Self {
+        self.order = Some(format!("{col}.asc"));
+        self
+    }
+
     /// Returns `true` if no filters have been added.
     ///
     /// Deliberately ignores `order`: this guards `DbClient::delete_where`, which refuses

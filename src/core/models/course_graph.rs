@@ -187,8 +187,6 @@ impl PrerequisiteChain {
 pub struct CourseNode {
     /// Course key (e.g., "CS2510")
     pub key: String,
-    /// Reference to the course data (if available in the degree)
-    pub has_course_data: bool,
     /// Incoming edges (prerequisites of this course) - flat list for graph traversal
     pub prerequisites: Vec<PrerequisiteEdge>,
     /// Prerequisite paths in DNF form (OR of ANDs)
@@ -217,7 +215,6 @@ impl CourseNode {
     fn new(key: String, course: Option<&Course>) -> Self {
         Self {
             key,
-            has_course_data: course.is_some(),
             prerequisites: Vec::new(),
             prerequisite_paths: Vec::new(),
             or_branches: BTreeMap::new(),
@@ -226,14 +223,6 @@ impl CourseNode {
             title: course.map_or_else(String::new, |c| c.name.clone()),
             prerequisites_raw: course.and_then(|c| c.prerequisites_raw.clone()),
         }
-    }
-
-    /// Check if this course has any required prerequisites
-    #[must_use]
-    pub fn has_required_prerequisites(&self) -> bool {
-        self.prerequisites
-            .iter()
-            .any(|e| e.prereq_type == PrerequisiteType::Required)
     }
 
     /// Get all required prerequisites
@@ -344,8 +333,8 @@ impl CourseGraphResult {
 pub struct CourseGraph {
     /// All nodes in the graph, keyed by course key
     nodes: HashMap<String, CourseNode>,
-    /// Cached topological order (if no cycles), from leaves to roots
-    topo_order: Option<Vec<String>>,
+    /// Whether no course needs itself, however far back.
+    is_acyclic: bool,
 }
 
 /// A search through prerequisites: where it is, and what it has found.
@@ -422,7 +411,7 @@ impl CourseGraph {
     pub fn from_degree_program(program: &DegreeProgram) -> CourseGraphResult {
         let mut graph = Self {
             nodes: HashMap::new(),
-            topo_order: None,
+            is_acyclic: false,
         };
         let mut missing_courses = HashSet::new();
 
@@ -433,11 +422,8 @@ impl CourseGraph {
         add_missing_nodes(&mut graph, &missing_courses);
         build_reverse_edges(&mut graph);
 
-        // Detect cycles and compute topological order
         let cycles = graph.detect_cycles();
-        if cycles.is_empty() {
-            graph.topo_order = Some(graph.compute_topological_order());
-        }
+        graph.is_acyclic = cycles.is_empty();
 
         CourseGraphResult {
             graph,
@@ -481,11 +467,7 @@ impl CourseGraph {
             }
         }
 
-        // Recompute topological order after breaking cycles
-        if remaining.is_empty() {
-            self.topo_order = Some(self.compute_topological_order());
-        }
-
+        self.is_acyclic = remaining.is_empty();
         removed_edges
     }
 
@@ -558,8 +540,7 @@ impl CourseGraph {
     /// test of graph traversal should have to construct. It also runs
     /// `build_reverse_edges`, so this does too — a graph whose `dependents` were empty
     /// would let a test pass against an index production always populates. Parity stops
-    /// there: `detect_cycles` and `compute_topological_order` are not run, so `topo_order`
-    /// stays `None`. Crate-visible and `#[cfg(test)]`-only; production code builds graphs
+    /// there: `detect_cycles` is not run, so `has_cycles` says yes. Crate-visible and `#[cfg(test)]`-only; production code builds graphs
     /// from a degree.
     #[cfg(test)]
     pub(crate) fn from_nodes(nodes: Vec<CourseNode>) -> Self {
@@ -598,15 +579,7 @@ impl CourseGraph {
     /// Check if the graph has cycles
     #[must_use]
     pub const fn has_cycles(&self) -> bool {
-        self.topo_order.is_none()
-    }
-
-    /// Get the topological order (if no cycles)
-    ///
-    /// Returns courses in order from leaves (no prerequisites) to roots (no dependents)
-    #[must_use]
-    pub fn topological_order(&self) -> Option<&[String]> {
-        self.topo_order.as_deref()
+        !self.is_acyclic
     }
 
     /// Get all courses that have no prerequisites (entry points)
@@ -680,17 +653,11 @@ impl CourseGraph {
         Some(chain)
     }
 
-    /// Get the minimum prerequisite chain depth for a course
+    /// How deep a course lies, to order the courses whose prerequisites a plan is given: 0 without
+    /// prerequisites, else 1 more than the deepest it requires, plus the shallowest option of each
+    /// choice. `None` when it is not there, or needs itself.
     ///
-    /// This considers OR groups and finds the shortest path through prerequisites.
-    /// For courses with multiple prerequisite options (A | B), it takes the minimum.
-    /// For courses with required prerequisites (A & B), it takes the maximum of the group.
-    ///
-    /// # Arguments
-    /// * `course_key` - The course to get the chain depth for
-    ///
-    /// # Returns
-    /// The minimum chain depth, or None if the course doesn't exist or has cycles
+    /// Choices are added up, so this is a weight and no length. Stored runs depend on the order.
     #[must_use]
     pub fn min_prerequisite_depth(&self, course_key: &str) -> Option<usize> {
         self.min_depth_recursive(course_key, &mut Walk::default())
@@ -767,11 +734,7 @@ impl CourseGraph {
         answer
     }
 
-    /// Calculate minimum depth from prerequisite edges
-    ///
-    /// Groups edges by type and computes:
-    /// - Required: max depth (all must be satisfied)
-    /// - OR-groups: min depth per group (only one needed), summed
+    /// [`Self::min_prerequisite_depth`] from a course's edges.
     fn calculate_min_depth_from_edges(
         &self,
         prereq_edges: &[&PrerequisiteEdge],
@@ -1245,68 +1208,6 @@ impl CourseGraph {
         Some(required_branches)
     }
 
-    /// Get the full dependent chain for a course (all courses that transitively depend on it)
-    ///
-    /// # Arguments
-    /// * `course_key` - The course to get dependents for
-    ///
-    /// # Returns
-    /// A set of all dependent course keys, or None if the course doesn't exist
-    #[must_use]
-    pub fn dependent_chain(&self, course_key: &str) -> Option<HashSet<String>> {
-        let node = self.nodes.get(course_key)?;
-        let mut chain = HashSet::new();
-        let mut visited = HashSet::new();
-        let mut queue: VecDeque<String> = node.dependents.iter().cloned().collect();
-
-        while let Some(dep) = queue.pop_front() {
-            if visited.contains(&dep) {
-                continue;
-            }
-            visited.insert(dep.clone());
-            chain.insert(dep.clone());
-
-            if let Some(dep_node) = self.nodes.get(&dep) {
-                for next_dep in &dep_node.dependents {
-                    if !visited.contains(next_dep) {
-                        queue.push_back(next_dep.clone());
-                    }
-                }
-            }
-        }
-
-        Some(chain)
-    }
-
-    /// Compute the depth of a course (longest path from any leaf)
-    ///
-    /// Depth 0 = leaf courses (no prerequisites)
-    /// Depth 1 = courses with only leaf prerequisites
-    /// etc.
-    ///
-    /// Returns None if the course doesn't exist or if there are cycles
-    /// Note: Corequisites are not counted for depth calculation
-    #[must_use]
-    pub fn course_depth(&self, course_key: &str) -> Option<usize> {
-        if self.has_cycles() {
-            return None;
-        }
-
-        let node = self.nodes.get(course_key)?;
-        let prereq_edges = filter_true_prerequisites(&node.prerequisites);
-
-        if prereq_edges.is_empty() {
-            return Some(0);
-        }
-
-        // Find max depth among all prerequisites
-        prereq_edges
-            .iter()
-            .filter_map(|edge| self.course_depth(&edge.prerequisite))
-            .max()
-            .map(|max| max + 1)
-    }
-
     /// Detect all cycles in the graph (only prerequisite edges, not corequisites)
     ///
     /// Corequisites are intentionally bidirectional (A requires B concurrently, B requires A concurrently)
@@ -1374,56 +1275,6 @@ impl CourseGraph {
 
         rec_stack.pop();
         on_stack.remove(key);
-    }
-
-    /// Compute topological order using Kahn's algorithm
-    ///
-    /// Only considers prerequisite edges (not corequisites).
-    fn compute_topological_order(&self) -> Vec<String> {
-        // Initialize in-degrees (only counting true prerequisites)
-        let in_degree: HashMap<&str, usize> = self
-            .nodes
-            .iter()
-            .map(|(key, node)| {
-                let prereq_count = filter_true_prerequisites(&node.prerequisites).len();
-                (key.as_str(), prereq_count)
-            })
-            .collect();
-
-        self.kahn_topological_sort(in_degree)
-    }
-
-    /// Perform Kahn's algorithm for topological sorting
-    ///
-    /// Starting from nodes with zero in-degree, iteratively process nodes
-    /// and decrement the in-degrees of their dependents.
-    fn kahn_topological_sort(&self, mut in_degree: HashMap<&str, usize>) -> Vec<String> {
-        let mut order = Vec::new();
-        let mut queue: VecDeque<&str> = in_degree
-            .iter()
-            .filter(|(_, &deg)| deg == 0)
-            .map(|(&key, _)| key)
-            .collect();
-
-        while let Some(key) = queue.pop_front() {
-            order.push(key.to_string());
-
-            if let Some(node) = self.nodes.get(key) {
-                for dep in &node.dependents {
-                    // Only decrement if this dependent has us as a true prereq
-                    if self.is_true_prerequisite_of(key, dep) {
-                        if let Some(degree) = in_degree.get_mut(dep.as_str()) {
-                            *degree -= 1;
-                            if *degree == 0 {
-                                queue.push_back(dep.as_str());
-                            }
-                        }
-                    }
-                }
-            }
-        }
-
-        order
     }
 
     /// Check if `prereq` is a true prerequisite (not corequisite) of `course`
@@ -2029,7 +1880,6 @@ mod tests {
             or_group: Some(0),
         });
 
-        assert!(node.has_required_prerequisites());
         assert_eq!(node.required_prerequisites(), vec!["CS200"]);
 
         let opt_groups = node.optional_prerequisite_groups();
@@ -2095,7 +1945,6 @@ mod tests {
     #[test]
     fn test_course_node_no_prerequisites() {
         let node = CourseNode::new("CS100".to_string(), None);
-        assert!(!node.has_required_prerequisites());
         crate::test_util::assert_empty(&node.required_prerequisites());
         assert!(node.optional_prerequisite_groups().is_empty());
         crate::test_util::assert_empty(&node.corequisites());

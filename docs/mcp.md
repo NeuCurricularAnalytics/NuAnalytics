@@ -46,8 +46,8 @@ server. It also writes `.claude/settings.json`, which approves the server throug
 so accept the trust prompt the first time you open the project. `/mcp` lists the
 connected servers.
 
-The `command` in that file is the full path of the program that ran `init`, which can hold the name of
-your home folder. Before you share the project, change it to `nuanalytics`.
+The `command` in that file is the full path of the program that ran `init`, which can hold the
+name of your home folder. Before you share the project, change it to `nuanalytics`.
 
 To add the server to an existing project, write `.mcp.json` yourself:
 
@@ -81,10 +81,9 @@ the `args` of `.mcp.json`, where it is visible. No other tool changes the databa
 Some tools can write a file. They refuse to replace one unless passed `overwrite=true`, and
 the file's extension must be the tool's own: `.html` for a report or a graph, for example.
 For `render_degree_report`, `overwrite=true` also covers the plan CSVs and the summary it
-writes beside the report. [What the report has](degree.md#the-html-report) is the same as from the command line.
-`include_demographics=true`, here and on `render_stored_report`, adds [who graduates from the
-program](degree.md#graduates), at the school with the IPEDS code `demographics_unitid` when the
-degree names none.
+writes beside [the report](degree-report.md). `include_demographics=true`, here and on
+`render_stored_report`, adds [who graduates from the program](degree-report.md#graduates), at the
+school with the IPEDS code `demographics_unitid` when the degree names none.
 
 ## How the tools work
 
@@ -123,6 +122,10 @@ read stored programs differ: `get_stored_analysis` and `render_stored_report` ta
 
 Every response says where its degree came from, in `source`.
 
+`convert_degree` marks free electives that only fill the degree to its total, as
+[`degree convert`](degree.md#free-electives-that-fill-to-the-total-fills_to_total) does, and names them
+in `fills_to_total_set_on`. A stored program is given as it is stored.
+
 ### Stored or fresh
 
 A **run** is one analysis of a degree: its plans, their statistics, and a few plans in full.
@@ -137,17 +140,16 @@ without `variant` it takes the newest run of any, so pass `variant="full"` for t
 
 - **`document_metrics`** in `analyze_degree` and `compare_degrees` are read from the degree's
   requirements each time, so a stored program has them whatever version analyzed it.
-  [What the requirements leave open](degree.md#what-the-requirements-leave-open) explains
-  each. `elective_min_options` changes where a small choice ends and an elective begins.
+  [Requirement metrics](requirement-metrics.md) explains each. `elective_min_options` changes where a small choice ends and an elective begins.
   What is said of each requirement (`nominal_choice_by_requirement`, `usable_options`) is only
   in `analyze_degree`. That tool reads the degree it reports on, so with `variant="trimmed"`
   they describe the trimmed degree, which has fewer options. `compare_degrees` always reads
   the program's full degree.
 - **`cv`** under `complexity`, `longest_delay` and `total_credits` is the
-  [coefficient of variation](degree.md#output) over the plans, null for fewer than two. A
+  [coefficient of variation](degree.md#coefficient-of-variation) over the plans, null for fewer than two. A
   stored program in `compare_degrees` has `complexity_cv`, `delay_cv` and `credits_cv`.
 - **`blocking_share`, `total_delay` and `total_blocking`** say
-  [what complexity is made of](degree.md#output), over the plans, and for each selected plan of
+  [what complexity is made of](degree.md#blocking-share-of-complexity), over the plans, and for each selected plan of
   a fresh analysis. `highest_blocking_course` is the course that holds up the most others in the
   most plans. A run stored before 0.9 does not have them. For a stored program,
   `compare_degrees` has `blocking_share_mean`.
@@ -160,8 +162,9 @@ without `variant` it takes the newest run of any, so pass `variant="full"` for t
 - **Files, inline content and samples** are always analyzed fresh.
 - **The tools do not read your configuration.** A fresh analysis takes up to 500 plans unless
   `max_plans` says otherwise, and three random ones in full, where the command takes 1,000 and five.
-  `audit_degree` counts a chain of 3 courses as deep, and the command one of 4. Pass the same numbers
-  to compare the two.
+  Pass the same numbers to compare the two.
+- **In runs stored before 0.9, some `median`s are means:** those of credits, chain length, and a
+  single course's centrality, delay and blocking. [Which, and why](degree.md#median-and-mean).
 
 The same degree, settings and analyzer version give the same figures every time. A fresh
 run can differ from a stored one that used other settings or an older version.
@@ -213,6 +216,8 @@ returns at most 2,000 rows (200 by default), says when it left some out, and sto
 statement after 30 seconds. Its inputs go in `params`, read in the SQL as `$1`.
 `get_reference(topic="database")` describes the tables and how they join.
 
+A search that stops at its `limit` says so with `truncated: true`. Without it, `count` is all there is.
+
 ## Skills
 
 `nuanalytics init` ships five skills in `.claude/skills/`. Each loads when a request
@@ -262,7 +267,6 @@ cargo test mcp::                                      # unit tests
 | Type | Meaning |
 |---|---|
 | `UnreferencedCourse` | A course no requirement or prerequisite uses |
-| `IsolatedCourse` | A course with no prerequisites and no dependents |
 | `BroadPattern` | A pattern that matches very many courses |
 | `HiddenRequirement` | A course required only through a prerequisite chain |
 | `HiddenRequirementOption` | A prerequisite choice none of whose options the degree lists |

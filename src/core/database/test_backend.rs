@@ -13,7 +13,8 @@ use super::DbClient;
 
 /// A stub backend. `GET`s and function calls (`/rpc/`) answer with the body of the first
 /// route whose text appears in the request line (else `[]`); every other request is a
-/// write, answered with an empty body and `Content-Range: */1`.
+/// write, answered with an empty body and `Content-Range: */1`. A count is that of the rows it
+/// would answer with, or the body of the route [`COUNT`].
 pub struct Backend {
     /// The client pointed at it.
     pub client: DbClient,
@@ -47,6 +48,9 @@ impl Backend {
         calls.iter().map(sql).collect()
     }
 }
+
+/// Route for a backend that has more rows than it sends: its body is the count.
+pub const COUNT: &str = "a count";
 
 async fn read_request(stream: &mut tokio::net::TcpStream) -> String {
     let mut buf = Vec::new();
@@ -86,7 +90,7 @@ fn respond(
     compute: Option<Compute>,
     writes: &Mutex<Vec<String>>,
     calls: &Mutex<Vec<serde_json::Value>>,
-) -> (&'static str, String) {
+) -> (String, String) {
     let line = request.lines().next().unwrap_or("");
     let is_call = line.contains("/rpc/");
     if is_call {
@@ -96,7 +100,7 @@ fn respond(
         let answer = compute.map(|compute| compute(&body["params"]).to_string());
         calls.lock().expect("no panic while held").push(body);
         if let Some(answer) = answer {
-            return ("", answer);
+            return (String::new(), answer);
         }
     }
     if is_call || line.starts_with("GET ") {
@@ -104,13 +108,24 @@ fn respond(
             .iter()
             .find(|(path, _)| line.contains(path))
             .map_or_else(|| "[]".to_string(), |(_, b)| b.clone());
-        ("", body)
+        if !request.contains("count=exact") {
+            return (String::new(), body);
+        }
+        let stated = routes.iter().find(|(path, _)| *path == COUNT);
+        let count = stated.map_or_else(
+            || {
+                let rows: serde_json::Value = serde_json::from_str(&body).unwrap_or_default();
+                rows.as_array().map_or(0, Vec::len).to_string()
+            },
+            |(_, count)| count.clone(),
+        );
+        (format!("Content-Range: 0-0/{count}\r\n"), body)
     } else {
         writes
             .lock()
             .expect("no panic while held")
             .push(line.to_string());
-        ("Content-Range: */1\r\n", String::new())
+        ("Content-Range: */1\r\n".to_string(), String::new())
     }
 }
 

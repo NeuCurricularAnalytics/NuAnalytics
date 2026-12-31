@@ -12,9 +12,10 @@ use super::course_pattern::{self, is_unrestricted, ExactNumber};
 use super::course_reference::{
     courses_named, expand_course_list, for_each_course, for_each_pattern, CourseReference,
 };
+use super::placeholder::placeholder_credits;
 use crate::core::degree::{FromClause, Requirement, RequirementType};
 use crate::core::models::DegreeProgram;
-use crate::core::prerequisite_parser::{extract_all_courses, parse_to_ast, PrereqExpr};
+use crate::core::prerequisite_parser::{parse_to_ast, PrereqExpr};
 
 /// Options governing how [`trim_program`] rewrites a degree.
 #[derive(Debug, Clone, Default)]
@@ -289,33 +290,12 @@ fn course_depth(
     };
 
     visiting.insert(key.to_string());
-    let prereq_depth = ast_depth(&ast, program, depths, visiting);
+    let prereq_depth = ast.length(&mut |course| course_depth(course, program, depths, visiting));
     visiting.remove(key);
 
     let depth = prereq_depth + 1;
     depths.insert(key.to_string(), depth);
     depth
-}
-
-fn ast_depth(
-    ast: &PrereqExpr,
-    program: &DegreeProgram,
-    depths: &mut HashMap<String, usize>,
-    visiting: &mut HashSet<String>,
-) -> usize {
-    match ast {
-        PrereqExpr::Course(c) => course_depth(c, program, depths, visiting),
-        PrereqExpr::All(xs) => xs
-            .iter()
-            .map(|x| ast_depth(x, program, depths, visiting))
-            .max()
-            .unwrap_or(0),
-        PrereqExpr::Any(xs) => xs
-            .iter()
-            .map(|x| ast_depth(x, program, depths, visiting))
-            .min()
-            .unwrap_or(0),
-    }
 }
 
 // ---------------------------------------------------------------------------
@@ -403,66 +383,28 @@ fn collapse(expr: PrereqExpr) -> PrereqExpr {
     }
 }
 
-fn disjunct_courses(expr: &PrereqExpr) -> Vec<String> {
-    let mut out = Vec::new();
-    walk_courses(expr, &mut out);
-    out
-}
-
-fn walk_courses(e: &PrereqExpr, out: &mut Vec<String>) {
-    match e {
-        PrereqExpr::Course(c) => out.push(c.clone()),
-        PrereqExpr::All(xs) | PrereqExpr::Any(xs) => {
-            for x in xs {
-                walk_courses(x, out);
-            }
-        }
-    }
-}
-
 fn disjunct_all_protected(expr: &PrereqExpr, protected: &HashSet<String>) -> bool {
-    let courses = disjunct_courses(expr);
+    let courses = expr.courses();
     !courses.is_empty() && courses.iter().all(|c| is_protected(c, protected))
 }
 
 fn disjunct_has_protected(expr: &PrereqExpr, protected: &HashSet<String>) -> bool {
-    disjunct_courses(expr)
-        .iter()
-        .any(|c| is_protected(c, protected))
+    expr.courses().iter().any(|c| is_protected(c, protected))
 }
 
 fn disjunct_mentions_any(expr: &PrereqExpr, target: &HashSet<String>) -> bool {
-    disjunct_courses(expr).iter().any(|c| target.contains(c))
+    expr.courses().iter().any(|c| target.contains(*c))
 }
 
-/// Structural prereq depth carried along if this disjunct is chosen.
-///
-/// Mirrors [`ast_depth`] one level up — leaves use the precomputed
-/// per-course depth map, `All` children take the max (every branch
-/// required), `Any` children take the min (only the easiest branch
-/// needed). Flattening into `disjunct_courses` is wrong here because it
-/// loses the structural distinction between OR-alternatives and
-/// AND-conjunctions inside the disjunct.
+/// How long the prerequisite chain is that this disjunct brings along.
 fn disjunct_cost(expr: &PrereqExpr, depths: &HashMap<String, usize>) -> usize {
-    match expr {
-        PrereqExpr::Course(c) => depths.get(c).copied().unwrap_or(0),
-        PrereqExpr::All(xs) => xs
-            .iter()
-            .map(|x| disjunct_cost(x, depths))
-            .max()
-            .unwrap_or(0),
-        PrereqExpr::Any(xs) => xs
-            .iter()
-            .map(|x| disjunct_cost(x, depths))
-            .min()
-            .unwrap_or(0),
-    }
+    expr.length(&mut |course| depths.get(course).copied().unwrap_or(0))
 }
 
 /// Lexicographic tiebreak — sorted concatenation of the disjunct's courses.
 fn disjunct_sort_key(expr: &PrereqExpr) -> String {
-    let mut keys = disjunct_courses(expr);
-    keys.sort();
+    let mut keys = expr.courses();
+    keys.sort_unstable();
     keys.join("|")
 }
 
@@ -705,6 +647,11 @@ fn trim_select_from(
             .then_with(|| a.cmp(b))
     });
 
+    let carries = |entry: &String| entry_credits(entry, credit_lookup) > 0.0;
+    if matches!(size, PoolSize::Credits(_)) && !courses.iter().any(carries) {
+        // No course says more about the credits than another.
+        return;
+    }
     let mut credits: f32 = chosen.iter().map(|c| entry_credits(c, credit_lookup)).sum();
     for entry in remaining {
         let enough = match size {
@@ -714,23 +661,23 @@ fn trim_select_from(
         if enough {
             break;
         }
-        credits += entry_credits(&entry, credit_lookup);
-        chosen.push(entry);
+        let own = entry_credits(&entry, credit_lookup);
+        // One that carries nothing brings a number of credits no nearer.
+        if own > 0.0 || matches!(size, PoolSize::Count(_)) {
+            credits += own;
+            chosen.push(entry);
+        }
     }
 
     *courses = chosen;
 }
 
+/// The credits of a course, or for one the document does not define those of a placeholder.
 fn credit_of(key: &str, lookup: &HashMap<String, f32>) -> f32 {
-    let val = lookup.get(key).copied().unwrap_or(0.0);
-    if val > 0.0 {
-        val
-    } else {
-        // Missing credits would stall the credit-greedy loop; assume 1 so
-        // the loop terminates. Caller-side credit totals on trimmed output
-        // will reflect whatever is actually in Course.credit_hours.
-        1.0
-    }
+    lookup
+        .get(key)
+        .copied()
+        .unwrap_or_else(|| placeholder_credits(key))
 }
 
 fn build_credit_lookup(program: &DegreeProgram) -> HashMap<String, f32> {
@@ -777,7 +724,7 @@ fn prune_orphan_courses(program: &mut DegreeProgram) -> Vec<String> {
     while let Some(key) = frontier.pop() {
         if let Some(course) = program.courses.get(&key) {
             if let Some(raw) = &course.prerequisites_raw {
-                for prereq in extract_all_courses(raw) {
+                for prereq in unique_courses(raw) {
                     if referenced.insert(prereq.clone()) {
                         frontier.push(prereq);
                     }
@@ -809,15 +756,13 @@ fn prune_orphan_courses(program: &mut DegreeProgram) -> Vec<String> {
     sorted
 }
 
+/// The courses a prerequisite names, each once, in order.
 fn unique_courses(raw: &str) -> Vec<String> {
     let mut seen = HashSet::new();
-    let mut out = Vec::new();
-    for c in extract_all_courses(raw) {
-        if seen.insert(c.clone()) {
-            out.push(c);
-        }
-    }
-    out
+    let expression = parse_to_ast(raw);
+    let courses = expression.iter().flat_map(PrereqExpr::courses);
+    let first = courses.filter(|course| seen.insert((*course).to_string()));
+    first.map(str::to_string).collect()
 }
 
 // ---------------------------------------------------------------------------
@@ -1719,6 +1664,34 @@ mod tests {
             .and_then(|f| f.courses.as_ref())
             .unwrap();
         assert_eq!(trimmed, &vec!["MATH100".to_string(), "MATH200".to_string()]);
+    }
+
+    /// A list to take credits from keeps the courses that carry some, and all of its courses when
+    /// none does: an empty list would leave nothing to choose.
+    #[test]
+    fn a_list_for_credits_keeps_what_carries_credits_or_all_of_it() {
+        let kept = |credits: [f32; 3]| {
+            let of = |at: usize| {
+                format!(
+                    "{{name: C, prefix: HU, number: '{at}', credits: {}}}",
+                    credits[at]
+                )
+            };
+            let text = format!(
+                "degree: {{id: t, institution: T, name: T, major_subjects: [CS]}}\n\
+                 requirements:\n  req: {{type: select, credits: 3, from: {{courses: [HU0, HU1, HU2]}}}}\n\
+                 courses: {{HU0: {}, HU1: {}, HU2: {}}}\n",
+                of(0),
+                of(1),
+                of(2)
+            );
+            let program = crate::core::degree::parse_degree_yaml(&text).expect("a degree");
+            let (out, _) = trim_program(&program, &TrimOptions::default());
+            let from = out.requirements["req"].from.clone().expect("a pool");
+            from.courses.expect("courses")
+        };
+        assert_eq!(kept([0.0, 3.0, 3.0]), ["HU1"]);
+        assert_eq!(kept([0.0, 0.0, 0.0]), ["HU0", "HU1", "HU2"]);
     }
 
     #[test]

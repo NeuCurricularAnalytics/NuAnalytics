@@ -35,7 +35,7 @@ impl Extent {
             DEFAULT_ELECTIVE_MIN_OPTIONS,
         );
         let whole: Credits = parts.iter().map(|part| part.credits).sum();
-        let is_quarter = program.degree.system_type.eq_ignore_ascii_case("quarter");
+        let is_quarter = program.degree.is_quarter_system();
         let unfillable = parts.iter().filter(|part| {
             let is_major = in_category(part.req, &MAJOR);
             !can_be_filled(program, &reader, part.req, is_major)

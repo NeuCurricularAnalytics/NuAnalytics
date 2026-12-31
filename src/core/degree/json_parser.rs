@@ -11,10 +11,12 @@ use std::path::Path;
 use serde::Serialize;
 use serde_json::Value;
 
-use super::landscape_convert::convert_landscape_str;
+use super::fill_electives::mark_fill_to_total;
+use super::landscape_convert::{convert_landscape, convert_landscape_str, LandscapeProgram};
 use super::yaml_parser::{parse_degree_yaml, ready_to_use, DegreeParseError};
 use crate::core::models::DegreeProgram;
 use crate::core::prerequisite_parser::parse_to_ast;
+use crate::core::untrusted::{is_steering, write_result};
 
 /// Parse a unified degree JSON string (auto-converting ai-landscape files).
 ///
@@ -22,10 +24,16 @@ use crate::core::prerequisite_parser::parse_to_ast;
 /// Returns an error if the JSON is invalid or matches neither shape.
 pub fn parse_degree_json(json: &str) -> Result<DegreeProgram, DegreeParseError> {
     let (program, warnings) = parse_degree_json_with_warnings(json)?;
-    for w in &warnings {
-        eprintln!("warning: {w}");
-    }
+    print_warnings("warning", &warnings);
     Ok(program)
+}
+
+/// Print what conversion has to say. It names what the document does, whose text could steer a
+/// terminal.
+fn print_warnings(label: &str, warnings: &[String]) {
+    for warning in warnings {
+        eprintln!("{label}: {}", warning.replace(is_steering, "\u{fffd}"));
+    }
 }
 
 /// Parse a unified degree JSON string, returning conversion warnings (if any).
@@ -103,9 +111,7 @@ pub fn load_degree_from_json<P: AsRef<Path>>(path: P) -> Result<DegreeProgram, D
         DegreeParseError::IoError(format!("Failed to read {}: {e}", path.display()))
     })?;
     let (program, warnings) = parse_degree_json_with_warnings(&contents)?;
-    for w in &warnings {
-        eprintln!("warning ({}): {w}", path.display());
-    }
+    print_warnings(&format!("warning ({})", path.display()), &warnings);
     Ok(program)
 }
 
@@ -123,9 +129,13 @@ pub fn serialize_degree_json(
         .map_err(|e| DegreeParseError::json_message(format!("Failed to serialize JSON: {e}")))
 }
 
-/// Serialize a unified-degree `Value` to a JSON string with `degree` first
-/// (then `requirements`, `courses`, and any `conversion_warnings` /
-/// `corrections_applied`).
+/// Serialize a unified-degree `Value` to a JSON string with `degree` first.
+///
+/// Then come `requirements`, `courses`, and any `conversion_warnings` / `corrections_applied`.
+/// A degree report has its `analysis` and `selected_plans` too.
+///
+/// A key that is not here is dropped, whatever the model carries: `db import` reads these
+/// files, so what is missing can never reach the database.
 ///
 /// The file then opens to the program's identity. Nested objects keep
 /// `serde_json`'s deterministic sorted key order; this only fixes the top-level
@@ -137,7 +147,11 @@ pub fn unified_value_to_string(value: &Value, pretty: bool) -> Result<String, se
     #[derive(Serialize)]
     struct Ordered<'a> {
         degree: &'a Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        analysis: Option<&'a Value>,
         requirements: &'a Value,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        selected_plans: Option<&'a Value>,
         courses: &'a Value,
         #[serde(skip_serializing_if = "Option::is_none")]
         conversion_warnings: Option<&'a Value>,
@@ -147,7 +161,9 @@ pub fn unified_value_to_string(value: &Value, pretty: bool) -> Result<String, se
     let null = Value::Null;
     let ordered = Ordered {
         degree: value.get("degree").unwrap_or(&null),
+        analysis: value.get("analysis"),
         requirements: value.get("requirements").unwrap_or(&null),
+        selected_plans: value.get("selected_plans"),
         courses: value.get("courses").unwrap_or(&null),
         conversion_warnings: value.get("conversion_warnings"),
         corrections_applied: value.get("corrections_applied"),
@@ -190,6 +206,55 @@ pub fn to_unified_value(program: &DegreeProgram) -> Result<Value, DegreeParseErr
     Ok(value)
 }
 
+/// A degree about to be written in another format.
+///
+/// `degree convert` and `convert_degree` both write this one, so that a degree converted by
+/// either is the same document, with the same hash and the same plans.
+#[derive(Debug, Clone)]
+pub struct Conversion {
+    /// The degree, with the marks and the warnings in it.
+    pub program: DegreeProgram,
+    /// What reading it had to assume or leave out.
+    pub warnings: Vec<String>,
+    /// The requirements marked as there only to fill the degree to its total
+    /// ([`mark_fill_to_total`]).
+    pub marked: Vec<String>,
+}
+
+impl Conversion {
+    /// Of a degree as the parsers give it, with their warnings.
+    #[must_use]
+    pub fn of((program, warnings): (DegreeProgram, Vec<String>)) -> Self {
+        let mut conversion = Self::of_stored((program, warnings));
+        conversion.marked = mark_fill_to_total(&mut conversion.program);
+        conversion
+    }
+
+    /// Of a program of the database. Nothing is marked in it: a record is exported as it is
+    /// stored.
+    #[must_use]
+    pub fn of_stored((mut program, warnings): (DegreeProgram, Vec<String>)) -> Self {
+        if !warnings.is_empty() {
+            program.conversion_warnings.clone_from(&warnings);
+        }
+        Self {
+            program,
+            warnings,
+            marked: Vec::new(),
+        }
+    }
+
+    /// Of one program in a file of several, which no parser has read.
+    ///
+    /// # Errors
+    /// It states what no degree has, as when a file of one program does.
+    pub fn of_cluster_program(source: &LandscapeProgram) -> Result<Self, DegreeParseError> {
+        let read = convert_landscape(source);
+        let program = ready_to_use(read.program).map_err(DegreeParseError::json_message)?;
+        Ok(Self::of((program, read.warnings)))
+    }
+}
+
 /// Replace each course's `prerequisites_raw` string with the structured tagged
 /// `prerequisites` object. Courses without a parseable expression are left
 /// without a prerequisites field.
@@ -221,7 +286,7 @@ pub fn save_degree_to_json<P: AsRef<Path>>(
 ) -> Result<(), DegreeParseError> {
     let path = path.as_ref();
     let json = serialize_degree_json(program, true)?;
-    std::fs::write(path, json)
+    write_result(path, json)
         .map_err(|e| DegreeParseError::IoError(format!("Failed to write {}: {e}", path.display())))
 }
 
@@ -277,6 +342,40 @@ mod tests {
     }
 
     use super::*;
+
+    /// Converted over MCP, a degree had no marks, so its longest plan went past the total.
+    #[test]
+    fn conversion_marks_the_blocks_that_fill_the_total_except_in_a_stored_record() {
+        let yaml = "degree: {name: T, degree_type: BS, system_type: semester, total_credits: 120}\n\
+                    requirements:\n  free: {name: Free Electives, type: select, category: elective, \
+                    from: {include: [\"*:*\"]}, credits: 20}\ncourses: {}\n";
+        let read = || parse_degree_auto(yaml).expect("reads");
+        let is_fill = |of: &Conversion| of.program.requirements["free"].fills_to_total;
+        let converted = Conversion::of(read());
+        assert_eq!(converted.marked, ["free"]);
+        assert_eq!(is_fill(&converted), Some(true));
+        let stored = Conversion::of_stored(read());
+        crate::test_util::assert_empty(&stored.marked);
+        assert_eq!(is_fill(&stored), None);
+    }
+
+    /// A program of a cluster file is read like any other, and its warnings are in the degree
+    /// whatever format that is written in.
+    #[test]
+    fn a_program_of_a_cluster_file_is_made_ready_and_keeps_its_warnings() {
+        let source: LandscapeProgram = serde_json::from_str(
+            r#"{"university": "U", "degree": "BS CS", "ai_program": null, "courses": {
+                "cs_course_core": [
+                    {"course_code": "CS 101", "title": "A", "prerequisites": []},
+                    {"course_code": "CS 201", "title": "B", "course_hours": "4",
+                     "prerequisites": [["CS 101"]]}]}}"#,
+        )
+        .expect("a program");
+        let converted = Conversion::of_cluster_program(&source).expect("reads");
+        assert_eq!(converted.program.courses["CS201"].prerequisites, ["CS101"]);
+        assert!(!converted.warnings.is_empty(), "no hours are stated");
+        assert_eq!(converted.program.conversion_warnings, converted.warnings);
+    }
 
     #[test]
     fn test_unified_value_to_string_keeps_corrections_applied() {

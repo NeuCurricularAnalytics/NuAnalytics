@@ -35,18 +35,6 @@ pub struct Institution {
     pub updated_year: Option<i32>,
 }
 
-/// CIP code lookup record
-///
-/// Prefix queries (e.g. all `11.*` codes) are done via `starts_with` on the
-/// `cip_code` field itself — no separate family columns needed.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct CipCode {
-    /// Full CIP code in dot notation (e.g. `"11.0101"`)
-    pub cip_code: String,
-    /// Human-readable program title
-    pub title: String,
-}
-
 /// Completion record from IPEDS C survey (all CIP codes, primary and secondary majors)
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Completion {
@@ -167,25 +155,6 @@ pub struct InstitutionCompletionTotal {
     pub unknown_race_men: Option<i32>,
     /// Race/ethnicity unknown women
     pub unknown_race_women: Option<i32>,
-}
-
-/// Stored degree program record
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct StoredDegree {
-    /// Auto-generated record ID
-    pub id: Option<i64>,
-    /// Unique degree identifier (e.g. "neu-khoury-bscs-2024")
-    pub degree_id: String,
-    /// IPEDS Unit ID of the institution
-    pub unitid: Option<i32>,
-    /// CIP code for this degree program
-    pub cip_code: Option<String>,
-    /// Catalog year (e.g. "2024-2025")
-    pub catalog_year: Option<String>,
-    /// Full degree YAML content
-    pub yaml_content: String,
-    /// Creation timestamp (ISO 8601)
-    pub created_at: Option<String>,
 }
 
 /// Representation metrics for a demographic group

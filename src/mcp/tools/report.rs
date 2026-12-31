@@ -25,7 +25,6 @@ use crate::core::report::degree_report::{DegreeReportContext, DegreeReportGenera
 use crate::core::report::graduates_section::GraduatesAnswer;
 use crate::core::report::plan_export::{
     export_degree_summary_jsonl, export_index_csv, export_selected_plans, sanitize_filename,
-    PlanExportConfig, PlanGraphSource,
 };
 use crate::mcp::tools::shared::{
     deliver_output, write_output, DegreeSourceArgs, FileKind, WriteRefusal,
@@ -121,7 +120,7 @@ pub struct RenderDegreeReportRequest {
 }
 
 /// Response for `render_degree_report`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct RenderDegreeReportResponse {
     /// Whether the report was rendered successfully.
     pub success: bool,
@@ -430,7 +429,7 @@ fn render_html(
         &document,
         view.stats,
         view.selected,
-        view.equivalences,
+        view.plan_graphs(),
     )
     .with_graduates(graduates);
     if let Run::Stored { run, .. } = view.run {
@@ -468,9 +467,7 @@ fn write_artifacts_to_disk(
     } = companions;
     let dir = PathBuf::from(output_dir);
     let degree_id = view.program.degree.degree_id();
-    // The id is the degree's own text: a separator in it would lead out of `output_dir`.
-    let html_filename = crate::core::report::report_file_name(&degree_id.replace(['/', '\\'], "_"));
-    let html_path = dir.join(html_filename);
+    let html_path = dir.join(crate::core::report::report_file_name(&degree_id));
     let plans_dir = dir.join("plans");
     // As `export_selected_plans` and `export_degree_summary_jsonl` name them.
     let file_id = sanitize_filename(&degree_id);
@@ -503,19 +500,15 @@ fn write_artifacts_to_disk(
     out.report_html = Some(html_path.to_string_lossy().into_owned());
 
     if write_csvs {
-        let cfg = PlanExportConfig {
-            base_dir: plans_dir.to_string_lossy().into_owned(),
-            create_dirs: true,
-        };
-        let fresh = view.fresh_run();
-        let graph = PlanGraphSource {
-            graph: view.graph,
-            equivalences: view.equivalences,
-            include_courses: fresh.map_or(&[], |run| &run.gen_config.include_courses),
-        };
         let degree = &view.program.degree;
-        let csvs = export_selected_plans(view.school, degree, view.selected, graph, &cfg)
-            .map_err(failed)?;
+        let csvs = export_selected_plans(
+            view.school,
+            degree,
+            view.selected,
+            view.plan_graphs(),
+            &plans_dir,
+        )
+        .map_err(failed)?;
         out.plan_csvs = csvs;
     }
 
@@ -548,24 +541,8 @@ fn write_artifacts_to_disk(
 
 fn error_response(error: &str) -> RenderDegreeReportResponse {
     RenderDegreeReportResponse {
-        success: false,
         error: Some(error.to_string()),
-        code: None,
-        degree_id: None,
-        degree_name: None,
-        institution: None,
-        plans_analyzed: 0,
-        population_size: 0,
-        is_full_population: false,
-        selected_plans_count: 0,
-        html_bytes: 0,
-        html_content: None,
-        output_dir: None,
-        report_html_path: None,
-        plan_csv_paths: Vec::new(),
-        jsonl_summary_path: None,
-        index_csv_path: None,
-        demographics_warning: None,
+        ..RenderDegreeReportResponse::default()
     }
 }
 

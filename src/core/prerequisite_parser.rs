@@ -108,6 +108,25 @@ impl PrereqExpr {
         }
     }
 
+    /// The courses it names, in order, one as often as it is named.
+    #[must_use]
+    pub fn courses(&self) -> Vec<&str> {
+        match self {
+            Self::Course(course) => vec![course],
+            Self::All(parts) | Self::Any(parts) => parts.iter().flat_map(Self::courses).collect(),
+        }
+    }
+
+    /// What it takes to meet it, where a course takes `of` and an expression as much as its
+    /// longest part, or its shortest when one part is enough.
+    pub fn length(&self, of: &mut dyn FnMut(&str) -> usize) -> usize {
+        match self {
+            Self::Course(course) => of(course),
+            Self::All(parts) => parts.iter().map(|part| part.length(of)).max().unwrap_or(0),
+            Self::Any(parts) => parts.iter().map(|part| part.length(of)).min().unwrap_or(0),
+        }
+    }
+
     /// Returns true if this expression is empty (no courses referenced).
     #[must_use]
     pub fn is_empty(&self) -> bool {
@@ -418,8 +437,9 @@ fn push_or_group(result: &mut ParsedPrerequisites, expr: &str, group: usize) {
             continue;
         }
         if contains_at_level(unwrapped, '&') || contains_at_level(unwrapped, '|') {
-            for course in extract_all_courses(unwrapped) {
-                result.edges.push((course, true, Some(group)));
+            let courses = parse_ast_recursive(unwrapped);
+            for course in courses.iter().flat_map(PrereqExpr::courses) {
+                result.edges.push((course.to_string(), true, Some(group)));
             }
         } else {
             let course = clean_course_key(unwrapped);
@@ -476,36 +496,10 @@ pub fn extract_strict_prerequisites(raw: &str) -> HashSet<String> {
     strict
 }
 
-/// Extract all course keys mentioned in a prerequisite expression
-///
-/// This returns all courses, regardless of AND/OR logic.
-///
-/// # Arguments
-/// * `raw` - The raw prerequisite expression string
-///
-/// # Returns
-/// A set of all course keys found in the expression
-#[must_use]
-pub fn extract_all_courses(raw: &str) -> Vec<String> {
-    let mut courses = Vec::new();
-    let cleaned = raw.replace(['(', ')', '&', '|', '[', ']'], " ");
-
-    for part in cleaned.split_whitespace() {
-        let key = part.trim();
-        // Filter out grade requirements (single letters)
-        if !key.is_empty() && key.len() > 1 {
-            courses.push(key.to_string());
-        }
-    }
-
-    courses
-}
-
 // ============================================================================
 // Private Helper Functions
 // ============================================================================
 
-/// Recursively parse prerequisite expression into DNF
 /// Hard cap on the number of DNF paths produced for a single prerequisite
 /// expression. DNF is an OR-of-ANDs, so an `(A|B) & (C|D) & …` expression with
 /// `n` two-way OR groups expands to `2^n` paths — a pathological scrape (~30
@@ -584,6 +578,7 @@ fn paths_of_all(parts: &[Vec<Vec<String>>]) -> Vec<Vec<String>> {
     written
 }
 
+/// The ways to meet an expression, each as the courses it takes.
 fn parse_dnf_recursive(s: &str) -> Vec<Vec<String>> {
     let trimmed = s.trim();
     if trimmed.is_empty() {
@@ -1020,13 +1015,43 @@ mod tests {
         assert!(!result.contains("CS103"));
     }
 
+    /// A name can hold a space or a point, and is one course in the edges and the branches alike.
     #[test]
-    fn test_extract_all() {
-        let result = extract_all_courses("(CS101 & CS102) | CS103");
-        assert_eq!(result.len(), 3);
-        assert!(result.contains(&"CS101".to_string()));
-        assert!(result.contains(&"CS102".to_string()));
-        assert!(result.contains(&"CS103".to_string()));
+    fn test_the_courses_of_an_expression_are_its_names_as_written() {
+        let courses = |raw: &str| {
+            let expression = parse_to_ast(raw).expect("parses");
+            let courses = expression.courses().into_iter().map(str::to_string);
+            courses.collect::<Vec<_>>()
+        };
+        assert_eq!(
+            courses("(CS101 & CS102) | CS101"),
+            ["CS101", "CS102", "CS101"]
+        );
+        assert_eq!(
+            courses("CS-101 & CS_102[A] | CS.103"),
+            ["CS-101", "CS_102", "CS.103"]
+        );
+
+        let parsed = parse_prerequisites("(CS 101 & CS 102) | CS 103");
+        let edges: Vec<&str> = parsed
+            .edges
+            .iter()
+            .map(|(course, ..)| course.as_str())
+            .collect();
+        assert_eq!(edges, ["CS 101", "CS 102", "CS 103"]);
+        let branches: Vec<_> = parsed.branches.values().flatten().flatten().collect();
+        assert_eq!(branches, edges.iter().collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn test_an_expression_is_as_long_as_its_longest_part_or_its_shortest_alternative() {
+        let length = |raw: &str| {
+            let expression = parse_to_ast(raw).expect("parses");
+            expression.length(&mut |course| course.len())
+        };
+        assert_eq!(length("A & BB & CCC"), 3);
+        assert_eq!(length("AA | B | CCC"), 1);
+        assert_eq!(length("AAAA & (BB | C)"), 4);
     }
 
     // Edge case tests
@@ -1453,13 +1478,6 @@ mod tests {
             String::new(),
         )])]);
         assert!(nested_empty.is_empty());
-    }
-
-    #[test]
-    fn test_extract_all_with_special_chars() {
-        let result = extract_all_courses("CS-101 & CS_102[A] | CS.103");
-        // Should extract courses even with special chars
-        assert!(!result.is_empty(), "expected at least one entry");
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Tests for cross-listing validation and helper methods
+//! Tests for cross-listing validation
 
 use nu_analytics::core::degree::{load_degree_from_yaml, parse_degree_yaml, DegreeProgram};
 use nu_analytics::core::{validate_degree_program, ValidationError, ValidationWarning};
@@ -21,62 +21,6 @@ fn test_cross_listing_validation_csu_degree() {
     assert!(
         cross_listing_errors.is_empty(),
         "Should not have cross-listing errors in CSU degree: {cross_listing_errors:?}"
-    );
-}
-
-#[test]
-fn test_course_is_cross_listed() {
-    let program = load_degree_from_yaml("samples/degrees/csu-cs-bscs-general.yaml")
-        .expect("Failed to load CSU degree");
-
-    // CS201 should be cross-listed with PHIL201
-    let cs201 = program.courses.get("CS201").expect("CS201 should exist");
-    assert!(cs201.is_cross_listed(), "CS201 should be cross-listed");
-    assert!(
-        cs201.is_cross_listed_with("PHIL201"),
-        "CS201 should be cross-listed with PHIL201"
-    );
-
-    let cross_listed = cs201.cross_listed_courses();
-    assert_eq!(cross_listed, vec!["PHIL201"]);
-}
-
-#[test]
-fn test_degree_program_cross_listing_helpers() {
-    let program = load_degree_from_yaml("samples/degrees/csu-cs-bscs-general.yaml")
-        .expect("Failed to load CSU degree");
-
-    // Test get_cross_listed_courses
-    let cs201_equivalents = program.get_cross_listed_courses("CS201");
-    assert_eq!(
-        cs201_equivalents,
-        vec!["PHIL201"],
-        "CS201 should be cross-listed with PHIL201"
-    );
-
-    // Test are_cross_listed
-    assert!(
-        program.are_cross_listed("CS201", "PHIL201"),
-        "CS201 and PHIL201 should be cross-listed"
-    );
-    assert!(
-        program.are_cross_listed("PHIL201", "CS201"),
-        "Cross-listing check should be symmetric"
-    );
-    assert!(
-        !program.are_cross_listed("CS201", "CS165"),
-        "CS201 and CS165 should not be cross-listed"
-    );
-
-    // Test get_equivalent_course_set
-    let cs201_set = program.get_equivalent_course_set("CS201");
-    assert!(
-        cs201_set.contains(&"CS201".to_string()),
-        "Set should include the original course"
-    );
-    assert!(
-        cs201_set.contains(&"PHIL201".to_string()),
-        "Set should include cross-listed courses"
     );
 }
 

@@ -22,7 +22,7 @@
 
 ### Longest Delay Path (Critical Path)
 
-(Engineering101+Math115) → EECS280 → EECS281 → EECS445
+(Math115+Engineering101) → EECS280 → EECS370 → EECS482
 
 ---
 
@@ -187,32 +187,32 @@ flowchart LR
     term10 ~~~ term11
     term11 ~~~ term12
 
-    EECS281 --> EECS445
-    Math214 --> EECS445
-    Math116 --> Math214
-    EECS281 --> EECS484
-    Engineering101 --> EECS280
-    Physics140 --> Physics240
-    Math116 --> Physics240
-    EECS281 --> EECS482
-    EECS370 --> EECS482
-    Engineering100 --> TCHNCLCM300
-    Math115 --> Math116
-    EECS281 --> EECS485
     Math115 --> EECS203
-    EECS203 --> EECS376
-    EECS280 --> EECS376
+    Engineering101 --> EECS280
     EECS203 --> EECS281
     EECS280 --> EECS281
-    Math115 --> Physics140
-    TCHNCLCM300 --> TCHNCLCM497
-    Math116 --> Math215
     EECS203 --> EECS370
     EECS280 --> EECS370
-    Math115 -.-> Engineering101
+    EECS203 --> EECS376
+    EECS280 --> EECS376
+    EECS281 --> EECS445
+    Math214 --> EECS445
+    EECS281 --> EECS482
+    EECS370 --> EECS482
+    EECS281 --> EECS484
+    EECS281 --> EECS485
+    Math115 --> Math116
+    Math116 --> Math214
+    Math116 --> Math215
+    Math115 --> Physics140
+    Physics140 --> Physics240
+    Math116 --> Physics240
+    Engineering100 --> TCHNCLCM300
+    TCHNCLCM300 --> TCHNCLCM497
+    Chemistry126 -.-> Chemistry125
     Chemistry125 -.-> Chemistry130
     TCHNCLCM497 -.-> EECSXX
-    Chemistry126 -.-> Chemistry125
+    Math115 -.-> Engineering101
     Physics141 -.-> Physics140
     Physics241 -.-> Physics240
 ```

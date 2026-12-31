@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet};
 
 use crate::core::degree::course_pattern::{is_unrestricted, ExactNumber, PatternSet, StatedCourse};
 use crate::core::degree::course_reference::{courses_named, CourseReference};
+use crate::core::degree::placeholder::{usual_credits, PlaceholderSize};
 use crate::core::models::course::Course;
 use crate::core::models::degree::{FromClause, Requirement, RequirementType};
 use crate::core::statistics::median;
@@ -54,8 +55,7 @@ pub(super) struct PoolReader<'a> {
     required: HashSet<String>,
     /// Every course as it states itself, in key order.
     stated: Vec<(&'a str, StatedCourse)>,
-    /// Credits of a course nothing is known about: [`USUAL_CREDITS`], or 1 in a degree that
-    /// counts courses and not credits, where the usual course carries 1.
+    /// Credits of a course nothing is known about: those of a placeholder in the plans.
     unknown_credits: f64,
     /// Credits of the median course, or [`USUAL_CREDITS`] when none has any.
     usual_credits: f64,
@@ -73,12 +73,7 @@ impl<'a> PoolReader<'a> {
             .filter(|entry| !entry.trim_start().starts_with('{'))
             .flat_map(|entry| courses_named(entry))
             .collect();
-        let carrying: Vec<f64> = courses
-            .values()
-            .map(credits_of)
-            .filter(|&credits| credits > 0.0)
-            .collect();
-        let usual_credits = median(&carrying).unwrap_or(USUAL_CREDITS);
+        let usual_credits = usual_credits(courses);
         let mut stated: Vec<(&str, StatedCourse)> = courses
             .iter()
             .map(|(key, course)| (key.as_str(), StatedCourse::new(key, course)))
@@ -88,12 +83,8 @@ impl<'a> PoolReader<'a> {
             courses,
             required,
             stated,
-            unknown_credits: if usual_credits <= 1.0 {
-                1.0
-            } else {
-                USUAL_CREDITS
-            },
-            usual_credits,
+            unknown_credits: f64::from(PlaceholderSize::of(courses).credits()),
+            usual_credits: usual_credits.unwrap_or(USUAL_CREDITS),
         }
     }
 
@@ -166,7 +157,7 @@ impl<'a> PoolReader<'a> {
     /// ask for, as there are no more credits to fill, is a pool without groups.
     pub(super) fn groups(&self, req: &Requirement, pool: &Pool) -> Option<Groups> {
         let from = req.from.as_ref()?;
-        let (required, per_group) = groups_asked(from)?;
+        let (required, per_group) = from.groups_asked()?;
         if pool.picks < required.saturating_mul(per_group) {
             return None;
         }
@@ -197,8 +188,7 @@ impl<'a> PoolReader<'a> {
         req: &Requirement,
         options: impl Iterator<Item = CourseReference>,
     ) -> Vec<CourseReference> {
-        let constraints = req.constraints.as_ref();
-        if !constraints.and_then(|c| c.exclude_used).unwrap_or(false) {
+        if !req.excludes_used() {
             return options.collect();
         }
         let is_left = |key: &str| !self.required.contains(key);
@@ -271,7 +261,7 @@ impl<'a> PoolReader<'a> {
     /// How many options a `select` takes: its count, else what its credits come to, a plan
     /// having to reach them. Never fewer than its groups ask for.
     fn picks(&self, req: &Requirement, options: &[CourseReference]) -> usize {
-        let from_groups = req.from.as_ref().and_then(groups_asked);
+        let from_groups = req.from.as_ref().and_then(FromClause::groups_asked);
         let from_groups = from_groups.map(|(required, each)| required.saturating_mul(each));
         let from_credits =
             super::credits::stated(req).and_then(|credits| self.picks_worth(credits, options));
@@ -287,14 +277,6 @@ impl<'a> PoolReader<'a> {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
         (each > 0.0).then(|| (credits / each).round() as usize)
     }
-}
-
-/// How many of a pool's groups are taken from, all unless it says, and how many options each,
-/// 1 unless it says. `None` for a pool without groups.
-fn groups_asked(from: &FromClause) -> Option<(usize, usize)> {
-    let groups = from.groups.as_ref()?;
-    let required = from.groups_required.map_or(groups.len(), |n| n as usize);
-    Some((required, from.per_group.unwrap_or(1) as usize))
 }
 
 /// Whether a requirement can be filled with any course, or outside the program. An external

@@ -84,6 +84,17 @@ fn a_group_has_a_dot_for_the_field_and_one_for_the_school() {
     assert!(html.contains("<th>School, 2025</th>"));
 }
 
+/// One woman of 3,069 is not none of them, and the table beside it says 0.03%.
+#[test]
+fn a_share_too_small_to_show_is_not_none() {
+    let html = render(&GraduatesAnswer::Known(graduates(vec![year(
+        2025, 1, 275, 35,
+    )])));
+    let title = "<h3>under 0.1% of women and 11.3% of men graduates earned a degree";
+    assert!(html.contains(title), "{html}");
+    assert!(html.contains("<td>0.03%</td>") && !html.contains(">0.0%"));
+}
+
 #[test]
 fn the_section_says_who_is_counted() {
     let html = render(&GraduatesAnswer::Known(example()));

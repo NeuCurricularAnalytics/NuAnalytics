@@ -38,28 +38,21 @@ changes.
     each from a course with no prerequisites to a course nothing depends on.
   - **Chain length**: the number of courses in the longest prerequisite chain ending at
     the course.
-- **Statistics of a degree's plans** for complexity, longest delay and credits: range, mean and
-  standard deviation, for the first two the median and quartiles, and the **coefficient of
-  variation**, which says how much a student's choices change the figure and compares between
-  degrees. The **blocking share** says how much of the complexity is courses holding up others,
-  and which course holds up the most.
-- **Metrics of a degree's requirements**, which need no plans
-  ([explained here](docs/degree.md#what-the-requirements-leave-open)):
-  - **Elective share**, of the whole degree and of the major: the part of the credits a
-    student chooses from a list of at least five courses or an open slot.
-  - **Free elective share**: the part any course can fill, such as those of a minor.
-  - **Nominal and effective choice**: the number of ways a student can fill the major, and how
-    many of them need no course from outside it. For every elective, whether its prerequisites
-    fit: with every other choice, with some, or never.
+- **Statistics of a degree's plans** for complexity, longest delay and credits, with the
+  **coefficient of variation** (how much a student's choices change the figure) and the
+  **blocking share** (how much of the complexity is courses holding up others).
+- **[Metrics of a degree's requirements](docs/requirement-metrics.md)**, which need no plans:
+  - **Elective share** and **credit composition**: how much of the degree and of the major a
+    student chooses, and how much of it any course can fill.
+  - **Nominal and effective choice**: the number of ways to fill the major, and how many of
+    them need no course from outside it. For every elective, whether its prerequisites fit.
   - **Prerequisite share**: how many courses have a prerequisite recorded, a sign of how
     complete the document is.
-  - **Credit composition**: how the degree divides into required and elective credits,
-    inside and outside the major.
 - **Reports**: HTML, PDF (through headless Chrome or Chromium) and Markdown. The HTML report of a
-  degree has [charts](docs/degree.md#the-html-report) of what it requires and leaves to choose,
+  degree has [charts](docs/degree-report.md) of what it requires and leaves to choose,
   which electives need a course from elsewhere, how much the plans differ and why they are
   complex, and each plan's term-by-term schedule and curriculum graph. With a database,
-  `--include-demographics` adds [who graduates from the program](docs/degree.md#graduates).
+  `--include-demographics` adds [who graduates from the program](docs/degree-report.md#graduates).
 - **Database** (optional): a Supabase backend, cloud or self-hosted. It holds IPEDS data
   (the U.S. Department of Education's college data: institutions, and who earns which
   degrees) and a store of degree programs with their analysis. `db import` stores analyzed
@@ -73,7 +66,7 @@ changes.
   same schools. It gives each group's representation ratio and its uptake (the percentage of
   the group's graduates who took the field), a pooled row for underrepresented minorities,
   and a normalized percentage for comparing schools with different gender mixes. See
-  [Reading the database](docs/design/CLI.md#db-query).
+  [Reading the database](docs/database/reading.md#who-earns-the-degrees).
 - **MCP server** (optional): tools that let a model author, validate, analyze and render
   degrees, read stored programs and their analysis, and query completion demographics or
   run read-only SQL. Tools that write to the database are served only with
@@ -103,9 +96,12 @@ cargo build --release      # the binary is target/release/nuanalytics
 
 ### Upgrading to 0.9.0
 
-- **A few degree results change.** A bundle in a prerequisite (`[CHEM111, CHEM111L]`) and an
-  expression inside a list (`{"and": ["A", "B | C"]}`) were read wrongly. Analyze and import again
-  any degree that has one; the figures of all others stay the same.
+- **Some degree results change.** A requirement with `groups` ("one course from each of two areas")
+  could put every course of the groups in a plan. A bundle in a prerequisite (`[CHEM111, CHEM111L]`)
+  and an expression inside a list (`{"and": ["A", "B | C"]}`) were read wrongly. Analyze and import
+  again any degree that has one of these; the figures of all others stay the same.
+- **The longest prerequisite path** of a plan could leave courses out. Its length was right. Run
+  `degree analyze` again to get the whole path in a report or a plan CSV.
 - **Demographics with `major_num`** compare with the same majors of the school now, so ratios saved
   from an older version can differ.
 - **The database needs no change.** Runs stored before 0.9 lack the blocking share of their plans.
@@ -204,38 +200,20 @@ See [docs/config.md](docs/config.md) for every setting.
 
 - [Degree command](docs/degree.md): the degree format, and validating, auditing,
   trimming and analyzing degrees.
+- [Requirement metrics](docs/requirement-metrics.md): how much of a degree a student chooses,
+  and how it is worked out.
+- [The degree report](docs/degree-report.md): what each chart of the HTML report shows.
 - [Planner command](docs/planner.md): analyzing a curriculum CSV.
 - [Config command](docs/config.md): settings and where they are read from.
 - [MCP server](docs/mcp.md): the tools a model can call.
 - [Database setup](docs/database/setup.md): setting up a Supabase backend, cloud or
   self-hosted, and the stored-program tables.
-- [Reading the database](docs/design/CLI.md#db-query): the `db query`, `db report` and
+- [Reading the database](docs/database/reading.md): the `db query`, `db report` and
   `db prune` commands.
 - [IPEDS data](docs/database/ipeds-data.md): the yearly survey files, the script that downloads
   them, and how to import them.
-- [Development.md](Development.md): building, testing and running from a checkout.
-
-## Project structure
-
-```
-src/
-├── cli/                  command-line interface (clap arguments, command handlers)
-├── core/
-│   ├── degree/           degree parsing, validation, plan generation and the one
-│   │                     analysis pipeline (analysis.rs)
-│   ├── models/           courses, degrees, plans, prerequisite graphs
-│   ├── metrics.rs        delay, blocking, complexity, centrality, chain length
-│   ├── planner/          Curricular Analytics CSV input
-│   ├── report/           HTML, PDF and Markdown reports; term scheduling
-│   ├── database/         Supabase client, auth, IPEDS import, degree import
-│   ├── query/            database queries shared by the CLI and the MCP server
-│   ├── statistics/       streaming summary statistics
-│   └── config.rs         configuration
-├── mcp/                  MCP server and its tools
-└── lib.rs
-tests/                    integration tests and fixtures
-docs/                     documentation
-```
+- [Development.md](Development.md): building, testing and running from a checkout, and how the
+  code is laid out.
 
 ## License
 

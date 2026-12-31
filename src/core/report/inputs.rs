@@ -7,6 +7,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use crate::core::degree::course_reference::for_each_entry;
 use crate::core::degree::CourseReference;
 use crate::core::models::degree::Requirement;
 use crate::core::models::School;
@@ -69,22 +70,11 @@ pub fn equivalence_groups<S: std::hash::BuildHasher>(
 ) -> Vec<HashSet<String>> {
     let mut groups = Vec::new();
     for req in requirements.values() {
-        collect_equivalences(req, &mut groups);
+        for_each_entry(req, &mut |entry| {
+            groups.extend(parse_equivalent_courses(entry));
+        });
     }
     groups
-}
-
-/// Add the equivalence groups `req` names, recursing into its options.
-fn collect_equivalences(req: &Requirement, out: &mut Vec<HashSet<String>>) {
-    let pool = req.from.as_ref().and_then(|f| f.courses.as_ref());
-    for course_ref in req.courses.iter().chain(pool).flatten() {
-        out.extend(parse_equivalent_courses(course_ref));
-    }
-    for option in req.options.iter().flatten() {
-        for nested in &option.requirements {
-            collect_equivalences(nested, out);
-        }
-    }
 }
 
 /// The courses as a [`School`] and the equivalence map, from a degree alone.
@@ -120,9 +110,6 @@ pub fn build_school_from_program(program: &crate::core::DegreeProgram) -> School
         school_course
             .prerequisites_raw
             .clone_from(&course.prerequisites_raw);
-        if let Some(raw) = &course.prerequisites_raw {
-            school_course.prerequisites = parse_prerequisites_from_raw(raw);
-        }
         school_course.corequisites.clone_from(&course.corequisites);
         school_course
             .typically_offered
@@ -140,40 +127,6 @@ pub fn build_school_from_program(program: &crate::core::DegreeProgram) -> School
     }
 
     school
-}
-
-/// The course keys a raw prerequisite expression names, in order, each once.
-///
-/// Operators, grouping and grade suffixes are dropped; a key is letters, digits and `_`
-/// (`CS1_HONORS`, `CSE_12`). Examples:
-/// - `"CS165[C]"` → `["CS165"]`
-/// - `"(CS220[C] & CS165[C])"` → `["CS220", "CS165"]`
-/// - `"CS162[C] | CS163[C] | CS164[C]"` → `["CS162", "CS163", "CS164"]`
-pub fn parse_prerequisites_from_raw(raw: &str) -> Vec<String> {
-    let mut prereqs = Vec::new();
-    let cleaned = raw.replace(['(', ')', '&', '|', '[', ']'], " ");
-
-    for part in cleaned.split_whitespace() {
-        // A grade left by the bracket removal: `B`, `C+`, `B-`.
-        if part.len() <= 2
-            && part
-                .chars()
-                .all(|c| c.is_alphabetic() || c == '-' || c == '+')
-        {
-            continue;
-        }
-
-        if part.chars().next().is_some_and(char::is_alphabetic) {
-            let key = part
-                .find(|c: char| !(c.is_alphanumeric() || c == '_'))
-                .map_or(part, |idx| &part[..idx]);
-            if !key.is_empty() && !prereqs.contains(&key.to_string()) {
-                prereqs.push(key.to_string());
-            }
-        }
-    }
-
-    prereqs
 }
 
 /// Parse equivalent courses from `{A, B, C}` syntax
@@ -196,32 +149,20 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_prerequisites_from_raw_extracts_every_expression_form() {
-        let cases: &[(&str, &[&str])] = &[
-            ("CS165[C]", &["CS165"]),
-            ("(CS220[C] & CS165[C])", &["CS220", "CS165"]),
-            (
-                "CS162[C] | CS163[C] | CS164[C]",
-                &["CS162", "CS163", "CS164"],
+    fn test_interchangeable_courses_are_found_in_every_list_of_a_requirement() {
+        let entry = r#"["{A1, A2}", "A3"]"#;
+        for requirement in [
+            format!("{{type: all, courses: {entry}}}"),
+            format!("{{type: select, count: 1, from: {{courses: {entry}}}}}"),
+            format!("{{type: select, from: {{groups: [{{id: g, courses: {entry}}}]}}}}"),
+            format!(
+                "{{type: one_of, options: [{{id: o, name: O, requirements: \
+                 [{{type: all, courses: {entry}}}]}}]}}"
             ),
-            (
-                "(MATH215 | MATH241) & ICS111[B-]",
-                &["MATH215", "MATH241", "ICS111"],
-            ),
-            ("CS101&CS102|CS103", &["CS101", "CS102", "CS103"]),
-            ("CS101 | (CS101 & CS102)", &["CS101", "CS102"]),
-            ("MATH1310G[C+]", &["MATH1310G"]),
-            ("CSE_12 & CS1_HONORS", &["CSE_12", "CS1_HONORS"]),
-            ("", &[]),
-            ("   ", &[]),
-            ("[C] & ()", &[]),
-        ];
-        for (raw, expected) in cases {
-            assert_eq!(
-                parse_prerequisites_from_raw(raw),
-                *expected,
-                "raw = {raw:?}"
-            );
+        ] {
+            let requirement: Requirement = serde_yaml::from_str(&requirement).expect("parses");
+            let requirements = HashMap::from([("r".to_string(), requirement)]);
+            assert_eq!(equivalence_groups(&requirements), [set(&["A1", "A2"])]);
         }
     }
 

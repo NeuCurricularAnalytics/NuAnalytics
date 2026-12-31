@@ -14,7 +14,7 @@ from:
 from:
   courses: [BZ350, MGT340]      # Specific courses
   pattern: "CS:300-479"          # Plus pattern matches
-  exclude: [CS314]               # Exclusions apply to pattern only
+  exclude: [CS314]               # Leaves out pattern matches
 ```
 
 ## Requirement Types
@@ -63,7 +63,7 @@ from:
     - MGT340
     - PHIL410
   pattern: "CS:300-479"
-  exclude: [CS314]        # Only affects pattern, not explicit courses
+  exclude: [CS314]        # A course the pattern matches, never one listed above
 credits: 6
 
 # Multiple patterns with specific courses
@@ -84,9 +84,10 @@ credits: 9
 ```
 
 **Key Rules:**
-- `exclude` only removes from pattern matches, NOT from explicit `courses`
+- `exclude` is for pattern matches. Do not exclude a course listed in `courses`: the plans leave
+  it out
 - Use `pattern` for single pattern, `include` for multiple patterns
-- If both `pattern` and `include` exist, `include` takes precedence
+- `pattern` and `include` can both be there: the pool has what matches either
 
 ## Select from Groups
 
@@ -208,7 +209,7 @@ CS499:
 - [ ] Course numbers verified against current catalog
 - [ ] "Pick from" vs "all required" correctly interpreted
 - [ ] Elective lists are complete (not truncated)
-- [ ] **NEW:** When using `courses` + `pattern`, verify `exclude` logic
+- [ ] No course is both listed in `courses` and in `exclude`
 
 ## Migration from v5.1
 

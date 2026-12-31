@@ -19,7 +19,7 @@ pub mod validate;
 pub(crate) mod view;
 
 // The database tools' engines live in `crate::core::query`, shared with the CLI. These two
-// stay here: `compare_degrees` computes fresh metrics with the analysis in this module, and
+// stay here: `compare_degrees` reads fresh metrics from this module's cache of analyses, and
 // `import_degree` parses MCP-shaped input.
 pub mod degrees;
 pub mod import;

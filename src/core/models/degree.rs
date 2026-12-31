@@ -255,6 +255,32 @@ pub struct FromClause {
     pub per_group: Option<u32>,
 }
 
+impl Requirement {
+    /// Whether its pool leaves out the courses that other requirements use.
+    #[must_use]
+    pub fn excludes_used(&self) -> bool {
+        let constraints = self.constraints.as_ref();
+        constraints.and_then(|c| c.exclude_used).unwrap_or(false)
+    }
+}
+
+/// Whether a requirement's `category` is one of `among`. A document may write `Major`.
+#[must_use]
+pub fn is_category(category: Option<&str>, among: &[&str]) -> bool {
+    category.is_some_and(|own| among.iter().any(|name| own.eq_ignore_ascii_case(name)))
+}
+
+impl FromClause {
+    /// How many of the pool's groups are taken from, all unless it says, and how many options
+    /// each, 1 unless it says. `None` for a pool without groups.
+    #[must_use]
+    pub fn groups_asked(&self) -> Option<(usize, usize)> {
+        let groups = self.groups.as_ref()?;
+        let required = self.groups_required.map_or(groups.len(), |n| n as usize);
+        Some((required, self.per_group.unwrap_or(1) as usize))
+    }
+}
+
 /// A group of courses within a select requirement
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CourseGroup {
@@ -376,47 +402,6 @@ impl Degree {
             grade_minimum_note: None,
             major_subjects: None,
             allow_double_counting: None,
-            tags: None,
-            source_url_final: None,
-            needs_review: None,
-            gpa_minimum_note: None,
-        }
-    }
-
-    /// Create a degree with full metadata (for YAML loading)
-    #[must_use]
-    #[allow(clippy::too_many_arguments)]
-    #[allow(clippy::missing_const_for_fn)]
-    pub fn with_metadata(
-        id: String,
-        institution: String,
-        program: String,
-        catalog_year: String,
-        system_type: String,
-        total_credits: u32,
-        gpa_minimum: f32,
-        allow_double_counting: bool,
-    ) -> Self {
-        Self {
-            name: program,
-            degree_type: String::new(), // Will be parsed from program name if needed
-            cip_code: None,
-            system_type,
-            id: Some(id),
-            institution: Some(institution),
-            unitid: None,
-            institution_ref: None,
-            catalog_year: Some(catalog_year),
-            source_url: None,
-            total_credits: Some(total_credits),
-            upper_division_credits: None,
-            in_major_credits: None,
-            gpa_minimum: Some(gpa_minimum),
-            gpa_major: None,
-            grade_minimum: None,
-            grade_minimum_note: None,
-            major_subjects: None,
-            allow_double_counting: Some(allow_double_counting),
             tags: None,
             source_url_final: None,
             needs_review: None,

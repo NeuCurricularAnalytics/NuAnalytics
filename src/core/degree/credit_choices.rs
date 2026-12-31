@@ -9,6 +9,11 @@ use std::collections::HashSet;
 
 use fastrand::Rng;
 
+use super::pool_groups::{Budget, GroupRule, Placed};
+
+/// How many orders of a pool are tried to find a choice that covers its groups.
+const MOST_TRIES: usize = 100;
+
 /// Fractions of a credit told apart: twelfths, so halves, thirds and quarters are exact.
 const UNITS_PER_CREDIT: f32 = 12.0;
 
@@ -66,15 +71,50 @@ impl<'a> CreditPool<'a> {
     /// A sample is drawn as a student might choose: courses at random until the credits are
     /// met, leaving out any that turn out not to be needed. Weighing every combination the
     /// same would fill it with handfuls of 1-credit courses, which combine in the most ways.
-    pub(super) fn choices(&self, cap: usize) -> (Vec<Vec<String>>, bool) {
-        let preferred = self.take_until_met(0..self.items.len());
+    ///
+    /// With `groups` they are those that also cover the groups. Where the credits are too few for
+    /// that they come first, and the groups are left aside.
+    pub(super) fn choices(
+        &self,
+        cap: usize,
+        groups: Option<&GroupRule>,
+        budget: &mut Budget,
+    ) -> (Vec<Vec<String>>, bool) {
         let mut found = Vec::new();
         self.enumerate(cap, &mut found);
-        let sampled = found.len() > cap;
-        if sampled {
-            found = self.sample(cap, &preferred);
-        } else {
-            found.sort_unstable();
+        let mut sampled = found.len() > cap;
+        let mut preferred = self.take_until_met(0..self.items.len());
+        let covering = groups.map(|rule| {
+            let groups = rule.placed(self.items.iter());
+            if sampled {
+                return self.sample_covering(cap, &groups, budget);
+            }
+            let mut covering = Vec::new();
+            for choice in &found {
+                // One is looked for below when there is no budget at all.
+                if !budget.spend(groups.a_draw()) {
+                    sampled = true;
+                    break;
+                }
+                if groups.is_met_by(choice) {
+                    covering.push(choice.clone());
+                }
+            }
+            if sampled && covering.is_empty() {
+                covering.extend(self.take_covering(&groups, 0));
+            }
+            covering.sort_unstable();
+            covering
+        });
+        match covering.filter(|covering| !covering.is_empty()) {
+            Some(covering) => {
+                if !covering.contains(&preferred) {
+                    preferred.clone_from(&covering[0]);
+                }
+                found = covering;
+            }
+            None if sampled => found = self.sample(cap, &preferred),
+            None => found.sort_unstable(),
         }
         let rest = found.into_iter().filter(|choice| *choice != preferred);
         let choices = std::iter::once(preferred.clone())
@@ -93,6 +133,97 @@ impl<'a> CreditPool<'a> {
             .collect()
     }
 
+    /// Items that meet the target and cover `groups`, those of the first `kept` items before
+    /// others, or `None` when the credits seem too few for the groups.
+    pub(super) fn first_covering(&self, groups: &GroupRule, kept: usize) -> Option<Vec<String>> {
+        let choice = self.take_covering(&groups.placed(self.items.iter()), kept)?;
+        Some(choice.iter().map(|&i| self.items[i].clone()).collect())
+    }
+
+    /// [`Self::cover_and_meet`] in the order of the pool, or in the first of some orders at random
+    /// that gives a choice.
+    fn take_covering(&self, groups: &Placed, kept: usize) -> Option<Vec<usize>> {
+        let mut items: Vec<usize> = (0..self.items.len()).collect();
+        let mut order = groups.groups_by_first(kept);
+        let mut rng = self.rng(0x6EED_0000);
+        (0..MOST_TRIES).find_map(|_| {
+            let choice = self.cover_and_meet(groups, &order, &items);
+            rng.shuffle(&mut order);
+            rng.shuffle(&mut items);
+            choice
+        })
+    }
+
+    /// Take items that cover `groups`, more in the order `items` until the target is met, and
+    /// then drop those that neither needs. `None` when an item is there for the groups alone: the
+    /// target is met without it. In pool order.
+    fn cover_and_meet(
+        &self,
+        groups: &Placed,
+        order: &[usize],
+        items: &[usize],
+    ) -> Option<Vec<usize>> {
+        let (mut taken, _) = groups.cover(order, items, items.len());
+        if !groups.is_met_by(&taken) {
+            return None;
+        }
+        let mut total: u32 = taken.iter().map(|&i| self.units[i]).sum();
+        let has: HashSet<usize> = taken.iter().copied().collect();
+        for &item in items.iter().filter(|item| !has.contains(item)) {
+            if total >= self.target {
+                break;
+            }
+            total += self.units[item];
+            taken.push(item);
+        }
+        for item in self.smallest_first(&taken) {
+            if total - self.units[item] >= self.target {
+                taken.retain(|&i| i != item);
+                if !groups.is_met_by(&taken) {
+                    return None;
+                }
+                total -= self.units[item];
+            }
+        }
+        taken.sort_unstable();
+        Some(taken)
+    }
+
+    /// Up to `cap` different choices at random that cover `groups`, the preferred one first. None
+    /// when the credits seem too few for them.
+    fn sample_covering(&self, cap: usize, groups: &Placed, budget: &mut Budget) -> Vec<Vec<usize>> {
+        let mut found: Vec<Vec<usize>> = self.take_covering(groups, 0).into_iter().collect();
+        let mut seen: HashSet<Vec<usize>> = found.iter().cloned().collect();
+        let mut items: Vec<usize> = (0..self.items.len()).collect();
+        let mut order = groups.groups_by_first(0);
+        let mut rng = self.rng(0x6EED_0000);
+        // Bounded: a few choices can be far likelier than the rest.
+        for _ in 0..cap.saturating_mul(20) {
+            if found.is_empty() || found.len() >= cap || !budget.spend(groups.a_draw()) {
+                break;
+            }
+            rng.shuffle(&mut order);
+            rng.shuffle(&mut items);
+            let choice = self.cover_and_meet(groups, &order, &items);
+            if let Some(choice) = choice.filter(|choice| seen.insert(choice.clone())) {
+                found.push(choice);
+            }
+        }
+        found
+    }
+
+    /// Seeded from the pool's shape, so a degree is analyzed the same way every time.
+    fn rng(&self, seed: u64) -> Rng {
+        Rng::with_seed(seed ^ ((self.items.len() as u64) << 16) ^ u64::from(self.target))
+    }
+
+    /// The items by their credits, and of the same credits the last of the pool first.
+    fn smallest_first(&self, items: &[usize]) -> Vec<usize> {
+        let mut sorted = items.to_vec();
+        sorted.sort_by_key(|&i| (self.units[i], std::cmp::Reverse(i)));
+        sorted
+    }
+
     /// Take items in `order` until the target is met, then drop those it is met without,
     /// smallest first. In pool order.
     fn take_until_met(&self, order: impl Iterator<Item = usize>) -> Vec<usize> {
@@ -105,9 +236,7 @@ impl<'a> CreditPool<'a> {
             total += self.units[item];
             taken.push(item);
         }
-        let mut smallest_first = taken.clone();
-        smallest_first.sort_by_key(|&i| (self.units[i], std::cmp::Reverse(i)));
-        for item in smallest_first {
+        for item in self.smallest_first(&taken) {
             if total - self.units[item] >= self.target {
                 total -= self.units[item];
                 taken.retain(|&i| i != item);
@@ -170,11 +299,10 @@ impl<'a> CreditPool<'a> {
         }
     }
 
-    /// Up to `cap` different choices at random, `preferred` among them. Seeded from the
-    /// pool's shape, so a degree is analyzed the same way every time.
+    /// Up to `cap` different choices at random, `preferred` among them.
     fn sample(&self, cap: usize, preferred: &[usize]) -> Vec<Vec<usize>> {
         let n = self.items.len();
-        let mut rng = Rng::with_seed(0x5EED_0000 ^ ((n as u64) << 16) ^ u64::from(self.target));
+        let mut rng = self.rng(0x5EED_0000);
         let mut order: Vec<usize> = (0..n).collect();
         let mut seen: HashSet<Vec<usize>> = HashSet::from([preferred.to_vec()]);
         let mut out = vec![preferred.to_vec()];
@@ -215,7 +343,7 @@ mod tests {
 
     fn choices(items: &[String], target: f32) -> Vec<String> {
         CreditPool::new(items, target, credits_of)
-            .choices(2_000)
+            .choices(2_000, None, &mut Budget::default())
             .0
             .iter()
             .map(|c| c.join(" "))
@@ -289,7 +417,8 @@ mod tests {
             .collect::<Vec<_>>()
             .join(" ");
         let items = pool(&text);
-        let run = || CreditPool::new(&items, 12.0, credits_of).choices(500);
+        let run =
+            || CreditPool::new(&items, 12.0, credits_of).choices(500, None, &mut Budget::default());
         let (found, sampled) = run();
         assert!(sampled);
         assert_eq!(found.len(), 500);

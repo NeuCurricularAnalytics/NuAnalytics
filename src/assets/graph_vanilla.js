@@ -283,7 +283,7 @@ if (!window.nuGraphs) {
         }
 
         // Render one row of the metrics table.
-        function metricRow(label, value, median) {
+        function metricRow(label, value, overall) {
             var fmt = function (v) {
                 if (v === null || v === undefined) return '—';
                 // Integers render plain; floats render with one decimal.
@@ -291,7 +291,7 @@ if (!window.nuGraphs) {
             };
             return '<tr><td>' + label + '</td>' +
                    '<td>' + fmt(value)  + '</td>' +
-                   '<td>' + fmt(median) + '</td></tr>';
+                   '<td>' + (overall ? fmt(overall.value) + ' (' + overall.kind + ')' : fmt(null)) + '</td></tr>';
         }
 
         function openModal(graphId, courseId) {
@@ -319,11 +319,11 @@ if (!window.nuGraphs) {
                 ' — ' + escapeHtml(n.name || '') + '</h3>' +
                 '<p class="nu-graph-modal-subtitle">' + escapeHtml(subtitle) + '</p>' +
                 '<table class="nu-graph-modal-table">' +
-                '<thead><tr><th>Metric</th><th>This plan</th><th>Median</th></tr></thead>' +
+                '<thead><tr><th>Metric</th><th>This plan</th><th>All plans</th></tr></thead>' +
                 '<tbody>' +
-                metricRow('Complexity', n.complexity, n.medianComplexity) +
-                metricRow('Delay',      n.delay,      n.medianDelay) +
-                metricRow('Blocking',   n.blocking,   n.medianBlocking) +
+                metricRow('Complexity', n.complexity, n.overallComplexity) +
+                metricRow('Delay',      n.delay,      n.overallDelay) +
+                metricRow('Blocking',   n.blocking,   n.overallBlocking) +
                 '</tbody></table>';
 
             backdrop.appendChild(card);

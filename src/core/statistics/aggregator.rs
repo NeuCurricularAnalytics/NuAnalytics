@@ -1,108 +1,33 @@
 //! Metrics aggregation for degree analysis
 //!
-//! Collects and aggregates curriculum metrics across multiple degree plans,
-//! supporting both streaming (memory-efficient) and batch processing modes.
-//!
-//! # Exact vs Streaming Mode
-//!
-//! By default, exact mode is used which stores all values for precise quantile
-//! computation. For very large plan counts (>100k), consider disabling `exact_mode`
-//! to use reservoir sampling (note: reservoir sampling may give biased results
-//! if plans are not processed in random order).
+//! Collects curriculum metrics across the plans of a degree. Every metric has its mean and its
+//! median, both exact however many plans there are.
 
 // Allow precision loss for metrics-to-f64 conversions - metrics fit in f64 mantissa
 #![allow(clippy::cast_precision_loss)]
 
-use super::streaming::{ExactQuantileAccumulator, QuantileReservoir, WelfordAccumulator};
+use super::streaming::{Tally, WelfordAccumulator};
 use crate::core::metrics::{ComplexityParts, CourseMetrics};
 use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
 
-/// Configuration for metrics aggregation
-#[derive(Debug, Clone)]
-pub struct AggregatorConfig {
-    /// Reservoir size for approximate quantiles (used when `exact_mode` is false)
-    pub reservoir_size: usize,
-    /// Whether to track per-course metrics
-    pub track_per_course: bool,
-    /// Whether to compute exact statistics (stores all values)
-    /// Defaults to true for accurate quantile computation
-    pub exact_mode: bool,
-}
-
-impl Default for AggregatorConfig {
-    fn default() -> Self {
-        Self {
-            reservoir_size: 10000,
-            track_per_course: true,
-            exact_mode: true, // Default to exact for accurate quantiles
-        }
-    }
-}
-
-/// Per-course streaming statistics
-#[derive(Debug, Clone)]
-pub struct CourseAggregator {
-    /// Complexity accumulator
-    pub complexity: WelfordAccumulator,
-    /// Centrality accumulator
-    pub centrality: WelfordAccumulator,
-    /// Delay accumulator
-    pub delay: WelfordAccumulator,
-    /// Blocking factor accumulator
-    pub blocking: WelfordAccumulator,
-    /// Chain length accumulator
-    pub chain_length: WelfordAccumulator,
-    /// Reservoir for complexity quantiles
-    pub complexity_reservoir: QuantileReservoir,
+/// The metrics of one course over the plans it is in
+#[derive(Debug, Default)]
+struct CourseAggregator {
+    complexity: Spread,
+    centrality: Spread,
+    delay: Spread,
+    blocking: Spread,
+    chain_length: Spread,
 }
 
 impl CourseAggregator {
-    /// Create a new course aggregator
-    #[must_use]
-    pub fn new(reservoir_size: usize) -> Self {
-        Self {
-            complexity: WelfordAccumulator::new(),
-            centrality: WelfordAccumulator::new(),
-            delay: WelfordAccumulator::new(),
-            blocking: WelfordAccumulator::new(),
-            chain_length: WelfordAccumulator::new(),
-            complexity_reservoir: QuantileReservoir::new(reservoir_size),
-        }
-    }
-
     /// Add metrics from a plan
-    #[allow(clippy::cast_precision_loss)] // Metrics values fit in f64 mantissa
-    pub fn add(&mut self, metrics: &CourseMetrics) {
+    fn add(&mut self, metrics: &CourseMetrics) {
         self.complexity.push(metrics.complexity as f64);
         self.centrality.push(metrics.centrality as f64);
         self.delay.push(metrics.delay as f64);
         self.blocking.push(metrics.blocking as f64);
         self.chain_length.push(metrics.chain_length as f64);
-        self.complexity_reservoir.push(metrics.complexity as f64);
-    }
-
-    /// Get the number of plans this course appeared in
-    #[must_use]
-    #[allow(clippy::missing_const_for_fn)] // WelfordAccumulator::count() is not const
-    pub fn plan_count(&self) -> usize {
-        self.complexity.count()
-    }
-
-    /// Merge another aggregator into this one
-    pub fn merge(&mut self, other: &Self) {
-        self.complexity.merge(&other.complexity);
-        self.centrality.merge(&other.centrality);
-        self.delay.merge(&other.delay);
-        self.blocking.merge(&other.blocking);
-        self.chain_length.merge(&other.chain_length);
-        self.complexity_reservoir.merge(&other.complexity_reservoir);
-    }
-}
-
-impl Default for CourseAggregator {
-    fn default() -> Self {
-        Self::new(1000)
     }
 }
 
@@ -154,63 +79,80 @@ impl MetricStats {
         (plans >= 2 && self.mean.abs() > f64::EPSILON).then(|| self.std_dev / self.mean.abs())
     }
 
-    /// Create from Welford accumulator and quantile reservoir (streaming mode)
+    /// Whether the median and quartiles are those of the values. A run stored before 0.9 has, for
+    /// most metrics, the mean in the place of the median, and the values a standard deviation
+    /// from it, or the range where that is nearer, in the place of the quartiles.
+    ///
+    /// Judged from the numbers, so it also doubts the few true ones that come to the same: half
+    /// of the plans with one value and half with another. Their median is their mean.
     #[must_use]
-    fn from_accumulators(welford: &WelfordAccumulator, reservoir: &QuantileReservoir) -> Self {
-        Self {
-            min: welford.min(),
-            max: welford.max(),
-            mean: welford.mean(),
-            std_dev: welford.std_dev(),
-            median: reservoir.median(),
-            q1: reservoir.q1(),
-            q3: reservoir.q3(),
+    pub fn has_median(&self) -> bool {
+        let near = |a: f64, b: f64| (a - b).abs() <= 1e-9 * b.abs().max(1.0);
+        let is_stand_in = near(self.median, self.mean)
+            && near(self.q1, (self.mean - self.std_dev).max(self.min))
+            && near(self.q3, (self.mean + self.std_dev).min(self.max));
+        !is_stand_in || near(self.std_dev, 0.0)
+    }
+}
+
+/// The figure that stands for a metric where only one is shown: the setting `calc_strategy`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Typical {
+    /// The median.
+    #[default]
+    Median,
+    /// The mean.
+    Mean,
+}
+
+impl Typical {
+    /// The one that `calc_strategy` names: `mean`, and the median for anything else.
+    #[must_use]
+    pub const fn from_setting(calc_strategy: &str) -> Self {
+        if calc_strategy.eq_ignore_ascii_case("mean") {
+            Self::Mean
+        } else {
+            Self::Median
         }
     }
 
-    /// Create from Welford accumulator and quantile storage (supports exact or streaming)
+    /// This one, or the mean when these metrics of one kind have no median: see
+    /// [`MetricStats::has_median`]. One that has it says that the others do.
     #[must_use]
-    fn from_welford_and_quantile_storage(
-        welford: &WelfordAccumulator,
-        storage: &QuantileStorage,
-    ) -> Self {
-        Self {
-            min: welford.min(),
-            max: welford.max(),
-            mean: welford.mean(),
-            std_dev: welford.std_dev(),
-            median: storage.median(),
-            q1: storage.q1(),
-            q3: storage.q3(),
+    pub fn known_for<'a>(self, metrics: impl IntoIterator<Item = &'a MetricStats>) -> Self {
+        let vary = |stats: &&MetricStats| stats.std_dev > 0.0;
+        let mut varying = metrics.into_iter().filter(vary).peekable();
+        if varying.peek().is_some() && !varying.any(MetricStats::has_median) {
+            Self::Mean
+        } else {
+            self
         }
     }
 
-    /// Create from Welford accumulator only (uses mean as median estimate)
-    ///
-    /// The `mean ± std_dev` quartile estimate is a normal-distribution
-    /// approximation: when `std_dev > mean` (sparse courses present in only
-    /// a few plans) the raw formula yields negative Q1 values for naturally
-    /// non-negative metrics. Clamp Q1 to `welford.min()` and Q3 to
-    /// `welford.max()` so the surfaced quartiles never escape the actual
-    /// observed range — accuracy is still degraded vs. the reservoir path
-    /// but at least the values are no longer impossible.
-    ///
-    /// TODO: investigate why centrality lands in the Welford-only path —
-    /// the reservoir path produces exact quartiles and would also fix this.
+    /// The figure of a metric.
     #[must_use]
-    fn from_welford_only(welford: &WelfordAccumulator) -> Self {
-        let mean = welford.mean();
-        let std_dev = welford.std_dev();
-        let min = welford.min();
-        let max = welford.max();
-        Self {
-            min,
-            max,
-            mean,
-            std_dev,
-            median: mean,
-            q1: (mean - std_dev).max(min),
-            q3: (mean + std_dev).min(max),
+    pub const fn of(self, stats: &MetricStats) -> f64 {
+        match self {
+            Self::Median => stats.median,
+            Self::Mean => stats.mean,
+        }
+    }
+
+    /// Its name, in small letters.
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Median => "median",
+            Self::Mean => "mean",
+        }
+    }
+
+    /// Its name as a heading.
+    #[must_use]
+    pub const fn heading(self) -> &'static str {
+        match self {
+            Self::Median => "Median",
+            Self::Mean => "Mean",
         }
     }
 }
@@ -281,117 +223,45 @@ impl AggregatedDegreeStats {
     }
 }
 
-/// One degree-level metric over the plans, with its quartiles.
-#[derive(Debug)]
+/// One metric over the plans.
+#[derive(Debug, Default)]
 struct Spread {
     moments: WelfordAccumulator,
-    quantiles: QuantileStorage,
+    values: Tally,
 }
 
 impl Spread {
-    fn new(config: &AggregatorConfig) -> Self {
-        Self {
-            moments: WelfordAccumulator::new(),
-            quantiles: QuantileStorage::new(config.exact_mode, config.reservoir_size),
-        }
-    }
-
     fn push(&mut self, value: f64) {
         self.moments.push(value);
-        self.quantiles.push(value);
-    }
-
-    fn merge(&mut self, other: &Self) {
-        self.moments.merge(&other.moments);
-        self.quantiles.merge(&other.quantiles);
+        self.values.push(value);
     }
 
     fn stats(&self) -> MetricStats {
-        MetricStats::from_welford_and_quantile_storage(&self.moments, &self.quantiles)
-    }
-}
-
-/// Quantile storage mode - either exact or approximate
-#[derive(Debug)]
-enum QuantileStorage {
-    /// Exact mode stores all values
-    Exact(ExactQuantileAccumulator),
-    /// Streaming mode uses reservoir sampling
-    Streaming(QuantileReservoir),
-}
-
-impl QuantileStorage {
-    /// Create new storage based on exact mode setting
-    fn new(exact_mode: bool, reservoir_size: usize) -> Self {
-        if exact_mode {
-            Self::Exact(ExactQuantileAccumulator::new())
-        } else {
-            Self::Streaming(QuantileReservoir::new(reservoir_size))
-        }
-    }
-
-    /// Add a value
-    fn push(&mut self, value: f64) {
-        match self {
-            Self::Exact(acc) => acc.push(value),
-            Self::Streaming(res) => res.push(value),
-        }
-    }
-
-    /// Get median
-    fn median(&self) -> f64 {
-        match self {
-            Self::Exact(acc) => acc.median(),
-            Self::Streaming(res) => res.median(),
-        }
-    }
-
-    /// Get Q1
-    fn q1(&self) -> f64 {
-        match self {
-            Self::Exact(acc) => acc.q1(),
-            Self::Streaming(res) => res.q1(),
-        }
-    }
-
-    /// Get Q3
-    fn q3(&self) -> f64 {
-        match self {
-            Self::Exact(acc) => acc.q3(),
-            Self::Streaming(res) => res.q3(),
-        }
-    }
-
-    /// Merge another storage into this one
-    fn merge(&mut self, other: &Self) {
-        match (self, other) {
-            (Self::Exact(acc), Self::Exact(other_acc)) => acc.merge(other_acc),
-            (Self::Streaming(res), Self::Streaming(other_res)) => res.merge(other_res),
-            _ => {
-                // Mismatched modes - this shouldn't happen in practice
-                // but we can handle it by converting streaming to exact
-            }
+        MetricStats {
+            min: self.moments.min(),
+            max: self.moments.max(),
+            mean: self.moments.mean(),
+            std_dev: self.moments.std_dev(),
+            median: self.values.percentile(50.0),
+            q1: self.values.percentile(25.0),
+            q3: self.values.percentile(75.0),
         }
     }
 }
 
 /// Main aggregator for collecting metrics across plans
-///
-/// Thread-safe when wrapped in Arc<Mutex<>>.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct MetricsAggregator {
-    /// Configuration
-    config: AggregatorConfig,
     /// Per-course aggregators
     course_stats: HashMap<String, CourseAggregator>,
     /// Complexity of each plan
     complexity: Spread,
     /// Longest delay of each plan
     longest_delay: Spread,
-    /// Degree-level credits accumulator
-    degree_credits: WelfordAccumulator,
-    /// Degree-level average chain length accumulator
-    degree_avg_chain_length: WelfordAccumulator,
+    /// Credits of each plan
+    credits: Spread,
+    /// Average chain length of each plan
+    avg_chain_length: Spread,
     /// Total delay of each plan
     total_delay: Spread,
     /// Total blocking of each plan
@@ -406,24 +276,6 @@ pub struct MetricsAggregator {
 }
 
 impl MetricsAggregator {
-    /// Create a new aggregator with the given configuration
-    #[must_use]
-    pub fn new(config: AggregatorConfig) -> Self {
-        Self {
-            complexity: Spread::new(&config),
-            longest_delay: Spread::new(&config),
-            total_delay: Spread::new(&config),
-            total_blocking: Spread::new(&config),
-            blocking_share: Spread::new(&config),
-            highest_blocking: BTreeMap::new(),
-            config,
-            course_stats: HashMap::new(),
-            degree_credits: WelfordAccumulator::new(),
-            degree_avg_chain_length: WelfordAccumulator::new(),
-            plan_count: 0,
-        }
-    }
-
     /// Add metrics from a single plan
     ///
     /// # Arguments
@@ -447,11 +299,10 @@ impl MetricsAggregator {
             0.0
         };
 
-        // Update Welford accumulators for mean/stddev
         self.complexity.push(total_complexity as f64);
         self.longest_delay.push(longest_delay as f64);
-        self.degree_credits.push(total_credits);
-        self.degree_avg_chain_length.push(avg_chain_length);
+        self.credits.push(total_credits);
+        self.avg_chain_length.push(avg_chain_length);
 
         let parts = ComplexityParts::of(course_metrics);
         self.total_delay.push(parts.total_delay as f64);
@@ -465,15 +316,9 @@ impl MetricsAggregator {
             *blocking += highest.blocking;
         }
 
-        // Track per-course metrics if configured
-        if self.config.track_per_course {
-            for (course_id, metrics) in course_metrics {
-                let aggregator = self
-                    .course_stats
-                    .entry(course_id.clone())
-                    .or_insert_with(|| CourseAggregator::new(self.config.reservoir_size));
-                aggregator.add(metrics);
-            }
+        for (course_id, metrics) in course_metrics {
+            let course = self.course_stats.entry(course_id.clone()).or_default();
+            course.add(metrics);
         }
     }
 
@@ -490,8 +335,8 @@ impl MetricsAggregator {
             plan_count: self.plan_count,
             total_complexity: self.complexity.stats(),
             longest_delay: self.longest_delay.stats(),
-            total_credits: MetricStats::from_welford_only(&self.degree_credits),
-            avg_chain_length: MetricStats::from_welford_only(&self.degree_avg_chain_length),
+            total_credits: self.credits.stats(),
+            avg_chain_length: self.avg_chain_length.stats(),
             parts: Some(ComplexityStats {
                 total_delay: self.total_delay.stats(),
                 total_blocking: self.total_blocking.stats(),
@@ -524,15 +369,12 @@ impl MetricsAggregator {
             .get(course_id)
             .map(|agg| AggregatedCourseStats {
                 course_id: course_id.to_string(),
-                plan_count: agg.plan_count(),
-                complexity: MetricStats::from_accumulators(
-                    &agg.complexity,
-                    &agg.complexity_reservoir,
-                ),
-                centrality: MetricStats::from_welford_only(&agg.centrality),
-                delay: MetricStats::from_welford_only(&agg.delay),
-                blocking: MetricStats::from_welford_only(&agg.blocking),
-                chain_length: MetricStats::from_welford_only(&agg.chain_length),
+                plan_count: agg.complexity.moments.count(),
+                complexity: agg.complexity.stats(),
+                centrality: agg.centrality.stats(),
+                delay: agg.delay.stats(),
+                blocking: agg.blocking.stats(),
+                chain_length: agg.chain_length.stats(),
             })
     }
 
@@ -541,49 +383,6 @@ impl MetricsAggregator {
     pub fn course_ids(&self) -> Vec<String> {
         self.course_stats.keys().cloned().collect()
     }
-
-    /// Merge another aggregator into this one
-    ///
-    /// Used for combining results from parallel processing.
-    pub fn merge(&mut self, other: &Self) {
-        self.plan_count += other.plan_count;
-        self.complexity.merge(&other.complexity);
-        self.longest_delay.merge(&other.longest_delay);
-        self.degree_credits.merge(&other.degree_credits);
-        self.degree_avg_chain_length
-            .merge(&other.degree_avg_chain_length);
-        self.total_delay.merge(&other.total_delay);
-        self.total_blocking.merge(&other.total_blocking);
-        self.blocking_share.merge(&other.blocking_share);
-        for (course, (plans, blocking)) in &other.highest_blocking {
-            let own = self.highest_blocking.entry(course.clone()).or_default();
-            own.0 += plans;
-            own.1 += blocking;
-        }
-
-        for (course_id, other_agg) in &other.course_stats {
-            let agg = self
-                .course_stats
-                .entry(course_id.clone())
-                .or_insert_with(|| CourseAggregator::new(self.config.reservoir_size));
-            agg.merge(other_agg);
-        }
-    }
-}
-
-impl Default for MetricsAggregator {
-    fn default() -> Self {
-        Self::new(AggregatorConfig::default())
-    }
-}
-
-/// Thread-safe wrapper for parallel aggregation
-pub type SharedAggregator = Arc<Mutex<MetricsAggregator>>;
-
-/// Create a new thread-safe aggregator
-#[must_use]
-pub fn new_shared_aggregator(config: AggregatorConfig) -> SharedAggregator {
-    Arc::new(Mutex::new(MetricsAggregator::new(config)))
 }
 
 #[cfg(test)]
@@ -592,7 +391,7 @@ mod tests {
 
     /// Plans of one course each, with these complexities.
     fn stats_of(complexities: &[usize]) -> AggregatedDegreeStats {
-        let mut aggregator = MetricsAggregator::new(AggregatorConfig::default());
+        let mut aggregator = MetricsAggregator::default();
         for &complexity in complexities {
             let course = CourseMetrics {
                 complexity,
@@ -628,8 +427,8 @@ mod tests {
     fn the_blocking_share_is_worked_out_for_each_plan_and_then_summarized() {
         // 1 of 4, 1 of 2 and 3 of 4: the median of the shares, and not the share of the sums.
         let plans = [(3, 1), (10, 10), (1, 3)];
-        let of = |plans: &[(usize, usize)], config: AggregatorConfig| {
-            let mut aggregator = MetricsAggregator::new(config);
+        let of = |plans: &[(usize, usize)]| {
+            let mut aggregator = MetricsAggregator::default();
             for &(delay, blocking) in plans {
                 let course = CourseMetrics {
                     delay,
@@ -641,24 +440,20 @@ mod tests {
             }
             aggregator
         };
-        let mut all = of(&plans[..1], AggregatorConfig::default());
-        all.merge(&of(&plans[1..], AggregatorConfig::default()));
-        for aggregator in [of(&plans, AggregatorConfig::default()), all] {
-            let parts = aggregator.degree_stats().parts.expect("a run of now");
-            let share = parts.blocking_share.expect("the plans have courses");
-            assert_eq!((share.min, share.max), (0.25, 0.75));
-            assert_eq!((share.median, share.mean), (0.5, 0.5));
-            assert_eq!(
-                (parts.total_delay.max, parts.total_blocking.max),
-                (10.0, 10.0)
-            );
-        }
+        let parts = of(&plans).degree_stats().parts.expect("a run of now");
+        let share = parts.blocking_share.expect("the plans have courses");
+        assert_eq!((share.min, share.max), (0.25, 0.75));
+        assert_eq!((share.median, share.mean), (0.5, 0.5));
+        assert_eq!(
+            (parts.total_delay.max, parts.total_blocking.max),
+            (10.0, 10.0)
+        );
         // A plan without courses has no share, and does not count as 0.
-        let mut with_empty = of(&plans[1..2], AggregatorConfig::default());
+        let mut with_empty = of(&plans[1..2]);
         with_empty.add_plan(&HashMap::new(), 0.0);
         let parts = with_empty.degree_stats().parts.expect("a run of now");
         assert_eq!(parts.blocking_share.expect("one has").min, 0.5);
-        let none = of(&[], AggregatorConfig::default());
+        let none = of(&[]);
         let parts = none.degree_stats().parts.expect("a run of now");
         assert!(parts.blocking_share.is_none() && parts.highest_blocking_course.is_none());
     }
@@ -666,7 +461,7 @@ mod tests {
     #[test]
     fn the_highest_blocking_course_is_the_top_one_of_the_most_plans() {
         let of = |plans: &[&[(&str, usize)]]| {
-            let mut aggregator = MetricsAggregator::new(AggregatorConfig::default());
+            let mut aggregator = MetricsAggregator::default();
             for plan in plans {
                 let courses = plan.iter().map(|(course, blocking)| {
                     let metrics = CourseMetrics {
@@ -691,10 +486,6 @@ mod tests {
             &[("A", 10), ("C", 8)],
         ];
         assert_eq!(highest(&of(&plans)), Some(("A".to_string(), 2, 9.5)));
-        // The same when the plans were counted apart.
-        let mut apart = of(&plans[..1]);
-        apart.merge(&of(&plans[1..]));
-        assert_eq!(highest(&apart), Some(("A".to_string(), 2, 9.5)));
         // In as many plans: the one that holds up more, and then the first by name.
         assert_eq!(highest(&of(&plans[..2])), Some(("B".to_string(), 1, 12.0)));
         let same = of(&[&[("Z", 4)], &[("Y", 4)]]);
@@ -710,22 +501,6 @@ mod tests {
             blocking: 7,
             chain_length: 2,
         }
-    }
-
-    #[test]
-    fn test_course_aggregator_basic() {
-        let mut agg = CourseAggregator::default();
-        agg.add(&sample_metrics());
-        agg.add(&CourseMetrics {
-            complexity: 20,
-            centrality: 10,
-            delay: 6,
-            blocking: 14,
-            chain_length: 3,
-        });
-
-        assert_eq!(agg.plan_count(), 2);
-        assert!((agg.complexity.mean() - 15.0).abs() < f64::EPSILON);
     }
 
     #[test]
@@ -768,22 +543,6 @@ mod tests {
     }
 
     #[test]
-    fn test_metrics_aggregator_merge() {
-        let mut agg1 = MetricsAggregator::default();
-        let mut agg2 = MetricsAggregator::default();
-
-        let mut course_metrics = HashMap::new();
-        course_metrics.insert("CS1000".to_string(), sample_metrics());
-
-        agg1.add_plan(&course_metrics, 4.0);
-        agg2.add_plan(&course_metrics, 4.0);
-
-        agg1.merge(&agg2);
-
-        assert_eq!(agg1.plan_count(), 2);
-    }
-
-    #[test]
     fn test_degree_stats_computation() {
         let mut agg = MetricsAggregator::default();
 
@@ -821,21 +580,6 @@ mod tests {
     }
 
     #[test]
-    fn test_shared_aggregator() {
-        let shared = new_shared_aggregator(AggregatorConfig::default());
-
-        {
-            let mut agg = shared.lock().unwrap();
-            let mut course_metrics = HashMap::new();
-            course_metrics.insert("CS1000".to_string(), sample_metrics());
-            agg.add_plan(&course_metrics, 4.0);
-        }
-
-        let plan_count = shared.lock().unwrap().plan_count();
-        assert_eq!(plan_count, 1);
-    }
-
-    #[test]
     fn test_course_ids() {
         let mut agg = MetricsAggregator::default();
         let mut course_metrics = HashMap::new();
@@ -850,37 +594,80 @@ mod tests {
     }
 
     #[test]
-    fn test_welford_only_q1_clamped_to_min_for_sparse_non_negative_metric() {
-        // Build a Welford accumulator with sparse non-negative samples whose
-        // std_dev exceeds the mean. Without the clamp Q1 would land below
-        // zero (the field report saw `-0.23` for CS314 centrality). Assert
-        // Q1 ≥ min and Q3 ≤ max so the displayed quartiles never escape the
-        // observed range.
-        let mut w = WelfordAccumulator::new();
-        // Mostly zeros with one big value — std_dev ≫ mean.
-        for _ in 0..9 {
-            w.push(0.0);
+    fn every_metric_has_a_true_median_and_its_mean() {
+        let mut aggregator = MetricsAggregator::default();
+        // Nine plans of 1 and one of 11: the mean is 2 and the median 1.
+        for value in [1, 1, 1, 1, 1, 1, 1, 1, 1, 11] {
+            let metrics = CourseMetrics {
+                complexity: value,
+                centrality: value,
+                delay: value,
+                blocking: value,
+                chain_length: value,
+            };
+            aggregator.add_plan(&HashMap::from([("CS1".to_string(), metrics)]), value as f64);
         }
-        w.push(10.0);
+        let (degree, course) = (aggregator.degree_stats(), aggregator.course_stats("CS1"));
+        let (course, parts) = (
+            course.expect("it is there"),
+            degree.parts.expect("a run of now"),
+        );
+        for stats in [
+            &degree.total_complexity,
+            &degree.longest_delay,
+            &degree.total_credits,
+            &degree.avg_chain_length,
+            &parts.total_delay,
+            &parts.total_blocking,
+            &course.complexity,
+            &course.centrality,
+            &course.delay,
+            &course.blocking,
+            &course.chain_length,
+        ] {
+            assert_eq!(
+                (stats.median, stats.q1, stats.q3),
+                (1.0, 1.0, 1.0),
+                "{stats:?}"
+            );
+            assert!((stats.mean - 2.0).abs() < 1e-12, "{stats:?}");
+            assert!(stats.has_median());
+            assert_eq!(Typical::Median.known_for([stats]).of(stats), 1.0);
+            assert_eq!(Typical::from_setting("mean").of(stats), stats.mean);
+        }
+    }
 
-        let stats = MetricStats::from_welford_only(&w);
-        assert!(
-            stats.mean - stats.std_dev < 0.0,
-            "test fixture must produce a raw Q1 below zero; got mean={} std_dev={}",
-            stats.mean,
-            stats.std_dev
-        );
-        assert!(
-            stats.q1 >= stats.min,
-            "Q1 ({}) must not drop below min ({})",
-            stats.q1,
-            stats.min
-        );
-        assert!(
-            stats.q3 <= stats.max,
-            "Q3 ({}) must not exceed max ({})",
-            stats.q3,
-            stats.max
-        );
+    #[test]
+    fn the_mean_is_shown_where_an_older_run_has_no_median() {
+        // As 0.8 stored a course's delay: the mean, and a deviation from it within the range.
+        let old = MetricStats {
+            min: 0.0,
+            max: 10.0,
+            mean: 1.0,
+            std_dev: 3.0,
+            median: 1.0,
+            q1: 0.0,
+            q3: 4.0,
+        };
+        let same = |value| MetricStats {
+            min: value,
+            max: value,
+            mean: value,
+            std_dev: 0.0,
+            median: value,
+            q1: value,
+            q3: value,
+        };
+        assert!(!old.has_median());
+        assert_eq!(Typical::Median.known_for([&same(1.0), &old]), Typical::Mean);
+        assert_eq!(Typical::Median.known_for([]), Typical::Median);
+        // Of one value, the mean is the median.
+        assert_eq!(Typical::Median.known_for([&same(4.0)]), Typical::Median);
+        assert_eq!(Typical::Mean.known_for([&same(4.0)]), Typical::Mean);
+        assert_eq!(Typical::from_setting("median"), Typical::Median);
+        // One course with a median says that the run has them.
+        let mut varied = old.clone();
+        varied.median = 0.5;
+        assert_eq!(Typical::Median.known_for([&old, &varied]), Typical::Median);
     }
 }

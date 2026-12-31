@@ -7,10 +7,10 @@
 //! the pool will contain before committing to the requirement definition.
 
 use crate::core::degree::audit::extract_course_level;
-use crate::core::degree::{parse_degree_auto, DegreeParseError, RequirementResolver};
+use crate::core::degree::{parse_degree_auto, RequirementResolver};
 use crate::core::json::error_code;
 use crate::core::models::degree::FromClause;
-use crate::mcp::tools::shared::DegreeSourceArgs;
+use crate::mcp::tools::shared::{format_degree_parse_error, DegreeSourceArgs};
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
 
@@ -56,7 +56,7 @@ pub struct MatchedCourse {
 }
 
 /// Response for `find_courses_matching`.
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct FindCoursesMatchingResponse {
     /// True when the YAML parsed and the pool was resolved (even if empty).
     pub success: bool,
@@ -105,7 +105,7 @@ pub fn execute(
     // document arrives as JSON.
     let program = match parse_degree_auto(yaml_content) {
         Ok((p, _warnings)) => p,
-        Err(e) => return error_response(patterns, exclude, format_parse_error(&e)),
+        Err(e) => return error_response(patterns, exclude, format_degree_parse_error(&e)),
     };
 
     // Drive the existing resolver via a synthesised FromClause; same path
@@ -173,19 +173,11 @@ fn error_response(
     error: impl Into<String>,
 ) -> FindCoursesMatchingResponse {
     FindCoursesMatchingResponse {
-        success: false,
         error: Some(error.into()),
-        code: None,
         patterns,
         exclude,
-        match_count: 0,
-        matched: Vec::new(),
-        note: None,
+        ..FindCoursesMatchingResponse::default()
     }
-}
-
-fn format_parse_error(e: &DegreeParseError) -> String {
-    crate::mcp::tools::shared::format_degree_parse_error(e)
 }
 
 // ============================================================================

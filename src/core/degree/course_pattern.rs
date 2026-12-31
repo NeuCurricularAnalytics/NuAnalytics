@@ -7,6 +7,7 @@
 use std::collections::HashMap;
 
 use crate::core::models::course::Course;
+use crate::core::models::DegreeProgram;
 
 /// What a pattern whose level is one number, such as `CS:3000`, matches. The callers differ
 /// on this, and on whether a course is read by its key or by what it states
@@ -60,6 +61,22 @@ impl StatedCourse {
                 number: first_number(&course.number).or_else(|| first_number(key)),
             }
         }
+    }
+}
+
+impl DegreeProgram {
+    /// Whether the course `key` is of the major: one of the degree's `major_subjects` is the
+    /// prefix it states, or that of its key. `None` when the degree names no subjects.
+    #[must_use]
+    pub fn is_of_major(&self, key: &str) -> Option<bool> {
+        let subjects = self.degree.major_subjects.as_ref()?;
+        let own = extract_subject(key).unwrap_or_default().to_uppercase();
+        let stated = self
+            .courses
+            .get(key)
+            .map(|course| plain_subject(&course.prefix));
+        let is_own = |subject: String| subject == own || Some(&subject) == stated.as_ref();
+        (!subjects.is_empty()).then(|| subjects.iter().any(|s| is_own(plain_subject(s))))
     }
 }
 
@@ -145,6 +162,11 @@ fn first_number(text: &str) -> Option<u32> {
 /// course look required.
 pub fn is_unrestricted(pattern: &str) -> bool {
     pattern.trim() == "*:*"
+}
+
+/// Whether `level` is one that a pattern can have: `300+`, `300-399`, `310` or `*`.
+pub fn is_level(level: &str) -> bool {
+    level_range(level, ExactNumber::Course).is_some()
 }
 
 /// Whether a course `number` is at `level`.

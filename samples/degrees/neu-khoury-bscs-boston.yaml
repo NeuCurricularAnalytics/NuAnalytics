@@ -10,6 +10,8 @@ degree:
   id: neu-khoury-bscs-boston
   institution: Northeastern University
   program: Bachelor of Science in Computer Science (Boston)
+  cip_code: "11.0101"
+  unitid: 167358
   catalog_year: "2025-2026"
   source_url: https://catalog.northeastern.edu/undergraduate/computer-information-science/computer-science/bscs/
   total_credits: 134

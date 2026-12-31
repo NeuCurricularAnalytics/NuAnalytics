@@ -4,20 +4,17 @@
 //! of a degree YAML: validation, missing prerequisites detection, and deep
 //! prerequisite chain analysis.
 
+use crate::core::config::AuditConfig;
 use crate::core::degree::audit::{
-    detect_lowest_course_level, find_deep_chains, find_missing_intermediate_prereqs,
-    find_upper_level_without_prereqs, prerequisite_remark, DeepChainResult,
-    MissingIntermediateFinding, PrerequisiteShareLimits, Remark,
+    find_missing_intermediate_prereqs, Audit, DeepChainResult, MissingIntermediateFinding,
+    PrerequisiteShareLimits, Remark,
 };
-use crate::core::degree::audit_score::{AuditScore, LIKELY_WRONG};
-use crate::core::degree::document_metrics::RecordedPrerequisites;
-use crate::core::degree::{parse_degree_auto, DegreeParseError};
-use crate::core::models::CourseGraph;
-use crate::core::validate_degree_program;
+use crate::core::degree::audit_score::AuditScore;
+use crate::core::degree::parse_degree_auto;
 use crate::core::DegreeProgram;
 use crate::mcp::tools::shared::{
-    in_major_subjects, DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE, TOOL_GET_COURSE_DETAIL,
-    TOOL_RENDER_PLAN_GRAPH, TOOL_VALIDATE_DEGREE,
+    format_degree_parse_error, DegreeSourceArgs, ToolFollowup, TOOL_ANALYZE_DEGREE,
+    TOOL_GET_COURSE_DETAIL, TOOL_RENDER_PLAN_GRAPH, TOOL_VALIDATE_DEGREE,
 };
 use rmcp::schemars;
 use serde::{Deserialize, Serialize};
@@ -36,8 +33,8 @@ pub struct AuditDegreeRequest {
     #[serde(flatten)]
     pub source: DegreeSourceArgs,
 
-    /// Prerequisite chain depth threshold (default: 3)
-    #[schemars(description = "Minimum chain length to flag as deep (default: 3)")]
+    /// Prerequisite chain depth threshold (default: 4, as for `degree audit`)
+    #[schemars(description = "Minimum chain length to flag as deep (default: 4)")]
     #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_usize")]
     pub chain_threshold: Option<usize>,
 
@@ -57,10 +54,12 @@ pub struct AuditDegreeRequest {
     #[schemars(
         description = "prerequisite_remark warns below this part of courses with a prerequisite recorded (default 0.15)"
     )]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_f64")]
     pub prerequisite_share_warning: Option<f64>,
 
     /// Up to which part it gets a note.
     #[schemars(description = "prerequisite_remark notes up to this part (default 0.25)")]
+    #[serde(default, deserialize_with = "crate::core::json::deserialize_opt_f64")]
     pub prerequisite_share_note: Option<f64>,
 }
 
@@ -121,17 +120,17 @@ pub struct MissingIntermediateInfo {
 
 impl From<DeepChainResult> for DeepChainInfo {
     fn from(entry: DeepChainResult) -> Self {
+        let max_depth = entry.max_depth();
         let branches = entry.branches.into_iter().map(|path| DeepChainBranch {
             length: path.len(),
             path,
         });
-        let branches: Vec<_> = branches.collect();
         Self {
             course: entry.course,
-            max_depth: branches.iter().map(|b| b.length).max().unwrap_or(0),
+            max_depth,
             branch_lengths: entry.branch_lengths,
             chain: entry.chain,
-            branches,
+            branches: branches.collect(),
         }
     }
 }
@@ -166,9 +165,9 @@ pub struct DeepChainInfo {
 }
 
 /// Complete audit response
-#[derive(Debug, Serialize)]
+#[derive(Debug, Default, Serialize)]
 pub struct AuditResponse {
-    /// Whether the degree has no critical issues
+    /// Whether the degree has no critical issues ([`Audit::passed`])
     pub passed: bool,
     /// What is likely wrong with the document, with a severity for each finding, and what
     /// they come to. It ranks documents by which to look at first. Not there for text that
@@ -227,8 +226,6 @@ pub struct AuditResponse {
 // Tool Implementation
 // ============================================================================
 
-const DEFAULT_CHAIN_THRESHOLD: usize = 3;
-
 /// Execute the `audit_degree` tool
 #[must_use]
 pub fn execute(
@@ -237,103 +234,67 @@ pub fn execute(
     include_missing_intermediate_prereqs: bool,
     limits: PrerequisiteShareLimits,
 ) -> AuditResponse {
-    let threshold = chain_threshold.unwrap_or(DEFAULT_CHAIN_THRESHOLD);
+    let threshold =
+        chain_threshold.unwrap_or_else(|| AuditConfig::default().prerequisite_chain_threshold);
 
     // Parse the degree (YAML or unified/ai-landscape JSON, auto-detected).
     let program = match parse_degree_auto(yaml_content) {
         Ok((p, _warnings)) => p,
         Err(e) => {
             return AuditResponse {
-                passed: false,
-                score: None,
-                parse_error: Some(format_parse_error(&e)),
-                validation_errors: 0,
-                validation_warnings: 0,
-                validation_report: String::new(),
-                missing_prerequisites: vec![],
-                missing_intermediate_prereqs: vec![],
-                deep_chains: vec![],
-                deep_chains_not_checked: None,
+                parse_error: Some(format_degree_parse_error(&e)),
                 chain_threshold: threshold,
-                degree_name: None,
-                institution: None,
-                total_courses: 0,
-                courses_with_prerequisites: 0,
-                prerequisite_share: None,
-                prerequisite_remark: None,
                 tool_followups: vec![ToolFollowup {
                     tool: TOOL_VALIDATE_DEGREE,
                     reason: "audit_degree couldn't parse the YAML; validate_degree surfaces the parse error in a more structured form.".to_string(),
                     suggested_args: serde_json::json!({}),
                 }],
+                ..AuditResponse::default()
             };
         }
     };
 
-    // Run validation
-    let validation = validate_degree_program(&program);
-
-    // Build course graph
-    let graph_result = CourseGraph::from_degree_program(&program);
-
-    // Find upper-level courses missing prerequisites
-    let lowest_level = detect_lowest_course_level(&program);
-    let missing_prereqs: Vec<MissingPrereqInfo> =
-        find_upper_level_without_prereqs(&graph_result, lowest_level)
-            .into_iter()
-            .map(|(course, level)| MissingPrereqInfo {
-                kind: classify_prereq_scope(&course, &program),
-                course,
-                level,
-            })
-            .collect();
-
-    // Find deep prerequisite chains
-    let deep = find_deep_chains(&program, &graph_result, threshold);
-    let deep_chains: Vec<DeepChainInfo> = deep.found.into_iter().map(DeepChainInfo::from).collect();
-
-    let missing_intermediate: Vec<MissingIntermediateInfo> = if include_missing_intermediate_prereqs
-    {
-        find_missing_intermediate_prereqs(&program)
-            .into_iter()
-            .map(MissingIntermediateInfo::from)
-            .collect()
+    let audit = Audit::of(&program, threshold, limits);
+    let passed = audit.passed();
+    let missing_prerequisites: Vec<MissingPrereqInfo> = audit
+        .missing_prerequisites
+        .into_iter()
+        .map(|(course, level)| MissingPrereqInfo {
+            kind: classify_prereq_scope(&course, &program),
+            course,
+            level,
+        })
+        .collect();
+    let chains = audit.deep_chains;
+    let deep_chains: Vec<DeepChainInfo> =
+        chains.found.into_iter().map(DeepChainInfo::from).collect();
+    // Heuristic, so they do not count in `passed`.
+    let missing_intermediate_prereqs = if include_missing_intermediate_prereqs {
+        let found = find_missing_intermediate_prereqs(&program).into_iter();
+        found.map(MissingIntermediateInfo::from).collect()
     } else {
         Vec::new()
     };
 
-    let recorded = RecordedPrerequisites::of(&program.courses);
-    let remark = prerequisite_remark(recorded, limits);
-    let score = AuditScore::of(&program, &validation, remark.clone());
-    // `passed` reflects hard problems only — missing-intermediate findings
-    // are heuristic warnings, so they don't flip `passed` to false.
-    let passed = validation.errors.is_empty()
-        && missing_prereqs.is_empty()
-        && deep_chains.is_empty()
-        && deep.not_checked == 0
-        && score.worst_severity < LIKELY_WRONG;
-
-    let tool_followups = build_audit_followups(passed, &missing_prereqs, &deep_chains);
-
     AuditResponse {
         passed,
-        score: Some(score),
+        score: Some(audit.score),
         parse_error: None,
-        validation_errors: validation.errors.len(),
-        validation_warnings: validation.warnings.len(),
-        validation_report: validation.format_report(),
-        missing_prerequisites: missing_prereqs,
-        missing_intermediate_prereqs: missing_intermediate,
+        validation_errors: audit.validation.errors.len(),
+        validation_warnings: audit.validation.warnings.len(),
+        validation_report: audit.validation.format_report(),
+        tool_followups: build_audit_followups(passed, &missing_prerequisites, &deep_chains),
+        missing_prerequisites,
+        missing_intermediate_prereqs,
         deep_chains,
-        deep_chains_not_checked: (deep.not_checked > 0).then_some(deep.not_checked),
+        deep_chains_not_checked: (chains.not_checked > 0).then_some(chains.not_checked),
         chain_threshold: threshold,
         degree_name: Some(program.degree.name.clone()),
         institution: program.degree.institution.clone(),
         total_courses: program.courses.len(),
-        courses_with_prerequisites: recorded.with,
-        prerequisite_share: recorded.share(),
-        prerequisite_remark: remark,
-        tool_followups,
+        courses_with_prerequisites: audit.recorded.with,
+        prerequisite_share: audit.recorded.share(),
+        prerequisite_remark: audit.remark,
     }
 }
 
@@ -398,17 +359,13 @@ pub fn execute_json(
 // Audit Helpers
 // ============================================================================
 
-fn format_parse_error(e: &DegreeParseError) -> String {
-    crate::mcp::tools::shared::format_degree_parse_error(e)
-}
-
 /// Tag a missing-prereq finding as internal (subject in `major_subjects`),
 /// external (subject not in `major_subjects`), or unknown when the program
 /// did not declare its `major_subjects`. Lets callers filter the noisy
 /// external-department findings (e.g. cross-listed JTC/MGT courses that
 /// legitimately don't carry CS prereqs) without losing internal coverage.
 fn classify_prereq_scope(course_key: &str, program: &DegreeProgram) -> &'static str {
-    match in_major_subjects(course_key, program) {
+    match program.is_of_major(course_key) {
         Some(true) => "internal_missing_prereq",
         Some(false) => "external_missing_prereq",
         None => "unknown_scope",
@@ -468,6 +425,44 @@ courses:
             "degree: {{ id: t, name: T }}\nrequirements: {{}}\ncourses:\n{}",
             courses.concat()
         )
+    }
+
+    /// By the prefix a course states: `CSCIA200` is a course of CSCI.
+    #[test]
+    fn a_missing_prerequisite_is_internal_when_the_course_is_of_the_major() {
+        let yaml = |subjects: &str| {
+            format!(
+                "degree: {{ id: t, name: T{subjects} }}\nrequirements: {{}}\ncourses:\n  \
+                 CSCIA100: {{ title: A, prefix: CSCI, number: A100, credits: 3 }}\n  \
+                 CSCIA200: {{ title: B, prefix: CSCI, number: A200, credits: 3 }}\n  \
+                 MATH300: {{ title: C, prefix: MATH, number: '300', credits: 3 }}\n"
+            )
+        };
+        let kinds = |subjects: &str| {
+            let usual = PrerequisiteShareLimits::default();
+            let missing = execute(&yaml(subjects), None, false, usual).missing_prerequisites;
+            missing.iter().map(|of| of.kind).collect::<Vec<_>>()
+        };
+        assert_eq!(
+            kinds(", major_subjects: [CSCI]"),
+            ["internal_missing_prereq", "external_missing_prereq"]
+        );
+        assert_eq!(kinds(""), ["unknown_scope", "unknown_scope"]);
+    }
+
+    /// Clients send numbers as text at times, and every other number was read as one.
+    #[test]
+    fn the_share_limits_are_read_from_text_too() {
+        let request: AuditDegreeRequest = serde_json::from_value(serde_json::json!({
+            "degree": "sample:csu",
+            "chain_threshold": "4",
+            "prerequisite_share_warning": "0.1",
+            "prerequisite_share_note": 0.2,
+        }))
+        .expect("reads");
+        let limits = request.prerequisite_share_limits();
+        assert_eq!((limits.warning, limits.note), (0.1, 0.2));
+        assert_eq!(request.chain_threshold, Some(4));
     }
 
     #[test]
@@ -549,6 +544,18 @@ courses:
         assert_eq!(extract_course_level("CS2510"), Some(2000));
         assert_eq!(extract_course_level("MATH156"), Some(100));
         assert_eq!(extract_course_level("CS101"), Some(100));
+    }
+
+    /// A degree passed on the command line and failed here, for a chain of three courses.
+    #[test]
+    fn a_chain_is_as_deep_here_as_for_the_command() {
+        let limits = PrerequisiteShareLimits::default();
+        let response = execute(VALID_YAML, None, false, limits);
+        let command = crate::core::config::Config::from_defaults().audit;
+        assert_eq!(
+            response.chain_threshold,
+            command.prerequisite_chain_threshold
+        );
     }
 
     #[test]

@@ -274,6 +274,13 @@ impl ArtifactCache {
 pub static ARTIFACT_CACHE: LazyLock<Mutex<ArtifactCache>> =
     LazyLock::new(|| Mutex::new(ArtifactCache::default()));
 
+/// The artifact cache, recovered as [`yaml_cache`] is when a panic poisoned its lock.
+fn artifact_cache() -> std::sync::MutexGuard<'static, ArtifactCache> {
+    ARTIFACT_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Fetch a cached `DegreeAnalysis` for the given inputs, building +
 /// inserting on miss. Returns the same `Arc` on subsequent calls so
 /// `render_plan_graph` + `analyze_degree` + `course_detail` on the same
@@ -303,10 +310,7 @@ pub(crate) fn cached_artifacts(
     );
 
     // Drop the lock guard before returning the Arc on a hit.
-    let hit = ARTIFACT_CACHE
-        .lock()
-        .expect("artifact cache mutex poisoned")
-        .get(key);
+    let hit = artifact_cache().get(key);
     if let Some(arc) = hit {
         return Ok(arc);
     }
@@ -320,10 +324,7 @@ pub(crate) fn cached_artifacts(
         target_course,
     )?;
     let arc = Arc::new(artifacts);
-    ARTIFACT_CACHE
-        .lock()
-        .expect("artifact cache mutex poisoned")
-        .insert(key, arc.clone());
+    artifact_cache().insert(key, arc.clone());
     Ok(arc)
 }
 

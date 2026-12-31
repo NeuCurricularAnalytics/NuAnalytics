@@ -23,9 +23,7 @@ pub fn of_files(
     school: AtSchool,
     config: &Config,
 ) -> HashMap<PathBuf, GraduatesAnswer> {
-    let Some(rt) = super::db::make_runtime() else {
-        process::exit(1);
-    };
+    let rt = super::db::runtime_or_exit();
     let client = super::db::connect_or_exit(&rt, config);
     let degrees = files.iter().filter_map(|file| {
         let program = super::degree::load_degree_auto(file).ok()?;
@@ -42,7 +40,7 @@ pub fn of_files(
     if !unplaced.is_empty() {
         eprintln!(
             "✗ {}\n{}",
-            explained(&GraduatesError::NoSchool),
+            explained(&GraduatesError::NoSchool, client.endpoint()),
             unplaced.join("\n")
         );
         process::exit(1);
@@ -113,16 +111,20 @@ fn look_up(
         }
         Err(error) => {
             let file = file.map_or_else(String::new, |file| format!("{file}: "));
-            eprintln!("✗ {file}{}", explained(&error));
-            process::exit(1);
+            let why = explained(&error, client.endpoint());
+            super::db::fail(&format!("{file}{why}"))
         }
     }
 }
 
-/// An error with what to do about it.
-fn explained(error: &GraduatesError) -> String {
+/// An error with what to do about it, from the backend at `endpoint`.
+fn explained(error: &GraduatesError, endpoint: &str) -> String {
     match error {
         GraduatesError::NoSchool => format!("{error}. {GIVE_A_CODE}"),
+        GraduatesError::Backend(e) => format!(
+            "reading the graduates: {}",
+            super::db::with_next_steps(e, endpoint)
+        ),
         other => super::one_line(&other.to_string()),
     }
 }
@@ -152,13 +154,13 @@ mod tests {
 
     #[test]
     fn a_missing_school_says_how_to_give_and_to_find_one() {
-        let said = explained(&GraduatesError::NoSchool);
+        let said = explained(&GraduatesError::NoSchool, "");
         assert!(said.contains("--include-demographics=UNITID"), "{said}");
         assert!(
             said.contains("nuanalytics db query schools --name"),
             "{said}"
         );
-        let said = explained(&GraduatesError::NoSuchSchool(7));
+        let said = explained(&GraduatesError::NoSuchSchool(7), "");
         assert!(
             said.contains("IPEDS code 7") && said.contains("db query schools"),
             "{said}"
