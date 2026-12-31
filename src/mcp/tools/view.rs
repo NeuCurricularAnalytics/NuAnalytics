@@ -223,12 +223,23 @@ mod tests {
 
     const CAP: usize = 40;
 
-    /// A stored run holding exactly what `fresh` computed.
+    /// A stored run holding what the database keeps of `fresh`: not what the complexity of
+    /// each plan is made of.
     fn stored_copy(fresh: &DegreeAnalysis) -> StoredReport {
+        let mut selected = fresh.selected.clone();
+        let named = [
+            selected.shortest.as_mut(),
+            selected.longest.as_mut(),
+            selected.calc_ready_shortest.as_mut(),
+        ];
+        let named = named.into_iter().flatten();
+        for plan in named.chain(&mut selected.random_samples) {
+            plan.score.parts = None;
+        }
         StoredReport {
             program: fresh.program.clone(),
             stats: fresh.report_stats.clone(),
-            selected: fresh.selected.clone(),
+            selected,
             run: StoredRun {
                 run_key: "run-1".to_string(),
                 variant: "full".to_string(),
@@ -239,6 +250,35 @@ mod tests {
                 random_seed: Some(fresh.seed_used.to_string()),
             },
         }
+    }
+
+    /// Take out of a fresh run's `plans` what the database does not keep of a plan.
+    fn drop_not_kept(plans: &mut serde_json::Value) {
+        for plan in plans.as_array_mut().expect("plans") {
+            let plan = plan.as_object_mut().expect("a plan");
+            for not_kept in [
+                "total_delay",
+                "total_blocking",
+                "blocking_share",
+                "highest_blocking_course",
+            ] {
+                assert!(plan.remove(not_kept).is_some(), "{not_kept}");
+            }
+        }
+    }
+
+    /// A report without what needs the delay and blocking of each plan, and the chart of them.
+    fn apart(page: &str) -> (String, String) {
+        let last = page.rfind("<figure class=\"chart\">").expect("charts");
+        let end = last + page[last..].find("</figure>").expect("a whole one");
+        let mut rest = [&page[..last], &page[end..]].concat();
+        let card = "<div class=\"stat-card\">\n    <div class=\"label\">Blocking Share</div>";
+        while let Some(start) = rest.find(card) {
+            let end = "</div>\n</div>\n";
+            let length = rest[start..].find(end).expect("a whole one") + end.len();
+            rest.replace_range(start..start + length, "");
+        }
+        (rest, page[last..end].to_string())
     }
 
     fn json(text: &str) -> serde_json::Value {
@@ -267,12 +307,17 @@ mod tests {
                 overwrite: false,
             };
             let page = report::present(&s, &inline).html_content;
-            assert!(page.is_some(), "{name}: renders");
-            assert_eq!(
-                page,
-                report::present(&f, &inline).html_content,
-                "{name}: report"
+            let fresh_page = report::present(&f, &inline).html_content;
+            // Only what the database does not keep of each plan is missing, and said to be.
+            let (stored_rest, stored_chart) = apart(page.as_ref().expect("renders"));
+            let (fresh_rest, fresh_chart) = apart(fresh_page.as_ref().expect("renders"));
+            assert!(
+                stored_rest == fresh_rest,
+                "{name}: the report but for one chart"
             );
+            assert!(fresh_chart.contains("of complexity in the shortest plan"));
+            let version = concat!("Version ", env!("CARGO_PKG_VERSION"), " made this one.");
+            assert!(stored_chart.contains(version), "{stored_chart}");
             assert_eq!(
                 page,
                 stored_copy(&fresh)
@@ -286,10 +331,11 @@ mod tests {
                 elective_min_options: Some(2),
                 ..Default::default()
             };
-            let (fa, sa) = (
+            let (mut fa, sa) = (
                 json(&analyze::view_json(&f, &options)),
                 json(&analyze::view_json(&s, &options)),
             );
+            drop_not_kept(&mut fa["selected_plans"]);
             for key in [
                 "complexity",
                 "longest_delay",

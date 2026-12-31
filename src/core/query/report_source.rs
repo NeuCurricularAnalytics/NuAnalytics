@@ -104,7 +104,8 @@ impl StoredReport {
             &self.stats,
             &self.selected,
             &equivalences,
-        );
+        )
+        .of_stored_run(self.run.analyzer_version.as_deref());
         DegreeReportGenerator::new()
             .render(&ctx)
             .map_err(|e| format!("could not render the report: {e}"))
