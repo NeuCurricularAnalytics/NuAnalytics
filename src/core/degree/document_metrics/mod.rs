@@ -102,7 +102,7 @@ impl DocumentMetrics {
         }
     }
 
-    /// The credits the shares are of: the stated total, or what the requirements lay out
+    /// The credits `elective_share` is of: the stated total, or what the requirements lay out
     /// when that is more.
     #[must_use]
     pub fn degree_credits(&self) -> f64 {

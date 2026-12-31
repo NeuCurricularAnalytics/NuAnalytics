@@ -2269,7 +2269,7 @@ fn print_analysis_summary(
     }
 }
 
-/// What the requirements leave open: the credits by class, then the elective share.
+/// What the requirements leave open: the credits by class, then the elective shares.
 fn document_summary(
     document: &nu_analytics::core::degree::document_metrics::DocumentMetrics,
 ) -> Vec<String> {
@@ -2289,7 +2289,7 @@ fn document_summary(
             elective * 100.0,
             document.degree_credits(),
             document.major_elective_share.map_or_else(
-                || "with none tagged for the major".to_string(),
+                || "and no credits tagged major or supporting".to_string(),
                 |share| format!(
                     "{:.1}% of the major's {}",
                     share * 100.0,
@@ -2783,7 +2783,7 @@ courses:
     }
 
     #[test]
-    fn test_document_summary_gives_the_classes_and_the_share() {
+    fn test_document_summary_gives_the_classes_and_the_shares() {
         use nu_analytics::core::degree::document_metrics::DocumentMetrics;
         let document = DocumentMetrics {
             elective_share: Some(73.0 / 120.0),
@@ -2807,11 +2807,13 @@ courses:
         );
         let untagged = DocumentMetrics {
             major_elective_share: None,
+            major_elective_credits: 0.0,
+            major_credits: 0.0,
             ..document
         };
         assert_eq!(
             document_summary(&untagged)[1],
-            "Elective: 60.8% of 120 credits, with none tagged for the major"
+            "Elective: 60.8% of 120 credits, and no credits tagged major or supporting"
         );
         let nothing = DocumentMetrics {
             elective_share: None,

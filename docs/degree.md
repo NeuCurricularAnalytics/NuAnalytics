@@ -98,7 +98,7 @@ the report JSON, under `analysis.metrics.document_metrics`. Over MCP they are
 | Field | Meaning |
 |---|---|
 | `elective_share` | the part of the degree's credits a student chooses from a pool or an open slot: `pool_credits` plus `open_credits`, over the stated total. When the requirements add up to more than the total, over what they add up to. Null when there are no credits at all |
-| `major_elective_share` | the same within the major: `major_elective_credits` over `major_credits`. Null when no requirement is tagged for the major |
+| `major_elective_share` | the same within the major: `major_elective_credits` over `major_credits`. Null when the major has no credits, as when no requirement is tagged for it |
 | `major_elective_credits` | credits of the major chosen from a pool or an open slot |
 | `major_credits` | credits of the requirements whose `category` is `major` or `supporting` |
 | `fixed_credits` | credits with nothing to choose |
@@ -113,8 +113,8 @@ An either/or is a choice, but one that rarely lets a student shape the degree, s
 counted apart from the electives. `--elective-min-options` moves the line between them.
 
 Read the two shares together. General education and free electives are often the same for
-every program at a school, so the whole-degree share says little about one program, and
-`major_elective_share` tells programs apart. It relies on the categories: a technical-elective
+every program at a school, so the whole-degree share can hide how its programs differ, and
+`major_elective_share` shows it. That one relies on the categories: a technical-elective
 requirement tagged `elective` counts outside the major.
 
 How the credits of a requirement are counted:

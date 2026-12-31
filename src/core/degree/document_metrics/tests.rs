@@ -623,25 +623,39 @@ fn a_major_is_measured_apart_from_the_rest_of_the_degree() {
 }
 
 #[test]
-fn an_open_slot_of_the_major_is_elective_and_its_options_take_its_category() {
+fn an_open_slot_of_the_major_is_elective() {
     let m = metrics(
         TOTAL_120,
         "  open: { type: select, category: major, credits: 6, from: { include: ['*:*'] } }
-  paths:
-    type: one_of
-    category: supporting
-    options:
-      - { id: a, name: A, requirements: [{ type: all, category: gen_ed, courses: [X1, X2] }] }
-",
+  core: { type: all, category: major, courses: [X1, X2] }\n",
     );
     assert_eq!((m.major_elective_credits, m.major_credits), (6.0, 12.0));
 }
 
 #[test]
-fn a_degree_with_no_major_requirement_has_no_major_share() {
+fn what_a_one_of_holds_belongs_to_the_one_ofs_category() {
     let m = metrics(
         TOTAL_120,
-        "  r: { type: all, category: gen_ed, courses: [X1] }\n",
+        "  paths:
+    type: one_of
+    category: supporting
+    options:
+      - { id: a, name: A, requirements: [{ type: all, category: gen_ed, courses: [X1, X2] }] }\n",
     );
-    assert_eq!((m.major_credits, m.major_elective_share), (0.0, None));
+    assert_eq!(m.major_credits, 6.0);
+}
+
+#[test]
+fn a_major_without_credits_has_no_share() {
+    for requirement in [
+        "{ type: all, category: gen_ed, courses: [X1] }",
+        "{ type: all, category: major, courses: [SEM1] }",
+    ] {
+        let m = metrics(TOTAL_120, &format!("  r: {requirement}\n"));
+        assert_eq!(
+            (m.major_credits, m.major_elective_share),
+            (0.0, None),
+            "{requirement}"
+        );
+    }
 }

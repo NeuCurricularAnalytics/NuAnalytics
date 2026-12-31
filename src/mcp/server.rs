@@ -205,7 +205,7 @@ impl NuAnalyticsMcpServer {
 
     /// Analyze a degree program YAML
     #[tool(
-        description = "A degree's plan metrics: complexity, delay and credits as five-number summaries, plus selected_plans (shortest, longest, random samples). A stored program is read from its stored run (variant, default full); any other source, or fresh=true, enumerates plans afresh, bounded by max_plans and analysis_timeout_seconds. is_full_population says whether every plan was seen; tool_followups suggest a stable cutoff. document_metrics (elective_share, …) come from the requirements, not the plans.",
+        description = "A degree's plan metrics: complexity, delay and credits as five-number summaries, plus selected_plans (shortest, longest, random samples). A stored program is read from its stored run (variant, default full); any other source, or fresh=true, enumerates plans afresh, bounded by max_plans and analysis_timeout_seconds. is_full_population says whether every plan was seen. document_metrics (elective_share, major_elective_share, …) come from the requirements, not the plans.",
         annotations(read_only_hint = true)
     )]
     fn analyze_degree(&self, Parameters(req): Parameters<AnalyzeDegreeRequest>) -> String {
@@ -491,7 +491,7 @@ impl NuAnalyticsMcpServer {
 
     /// Compare degrees side by side
     #[tool(
-        description = "Compare degrees side by side: each source is {label?, degree | content | path}. By default a stored program's metrics are its newest stored run of variant and any other source's are enumerated afresh; each entry's metrics_from says which. metrics=\"fresh\" enumerates every degree afresh, \"stored\" reads stored runs only, \"none\" gives neither. Every entry has document_metrics, such as elective_share, from its requirements.",
+        description = "Compare degrees side by side: each source is {label?, degree | content | path}. By default a stored program's metrics are its newest stored run of variant and any other source's are enumerated afresh; each entry's metrics_from says which. metrics=\"fresh\" enumerates every degree afresh, \"stored\" reads stored runs only, \"none\" gives neither. Every entry has document_metrics, such as elective_share and major_elective_share, from its requirements.",
         annotations(read_only_hint = true)
     )]
     fn compare_degrees(&self, Parameters(req): Parameters<CompareDegreesRequest>) -> String {

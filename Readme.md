@@ -36,8 +36,8 @@ changes.
   - **Chain length**: the number of courses in the longest prerequisite chain ending at
     the course.
 - **Metrics of a degree's requirements**, which need no plans:
-  - **Elective share**: the part of the credits a student chooses from a list of courses or
-    an open slot.
+  - **Elective share**, of the whole degree and of the major: the part of the credits a
+    student chooses from a list of courses or an open slot.
 - **Reports**: HTML (interactive, with box plots and a term-by-term schedule), PDF (through
   headless Chrome or Chromium) and Markdown.
 - **Database** (optional): a Supabase backend, cloud or self-hosted. It holds IPEDS data
